@@ -5,16 +5,25 @@ import os
 import textwrap
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
-MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
-MONTH_OR_PRESENT = r"^(\d{4}-(0[1-9]|1[0-2])|present)$"
+
+
+def _year_as_text(value):
+    """YAML reads `2022` as a number; a date is text."""
+    return str(value) if type(value) is int else value  # not bool, nor 0x7E8 or 2_024, which ruamel loads as int subclasses
+
+
+# A date is a year and month (2024-03), or just a year (2024) when the month isn't known.
+Date = Annotated[str, BeforeValidator(_year_as_text), Field(pattern=r"^\d{4}(-(0[1-9]|1[0-2]))?$")]
+DateOrPresent = Annotated[str, BeforeValidator(_year_as_text), Field(pattern=r"^(\d{4}(-(0[1-9]|1[0-2]))?|present)$")]
 
 
 class _Model(BaseModel):
@@ -35,9 +44,10 @@ class Statement(Entry):
 
 class Role(Entry):
     organization: str
+    url: str | None = None
     location: str | None = None
-    start: str = Field(pattern=MONTH)
-    end: str = Field(pattern=MONTH_OR_PRESENT)
+    start: Date
+    end: DateOrPresent
     titles: list[str] = Field(min_length=1)
     bullets: list[Bullet] = []
 
@@ -45,23 +55,24 @@ class Role(Entry):
 class Project(Entry):
     name: str
     url: str | None = None
-    start: str | None = Field(None, pattern=MONTH)
-    end: str | None = Field(None, pattern=MONTH_OR_PRESENT)
+    start: Date | None = None
+    end: DateOrPresent | None = None
     bullets: list[Bullet] = []
 
 
 class Education(Entry):
     institution: str
+    location: str | None = None
     degree: str
-    start: str | None = Field(None, pattern=MONTH)
-    end: str | None = Field(None, pattern=MONTH_OR_PRESENT)
+    start: Date | None = None
+    end: DateOrPresent | None = None
     bullets: list[Bullet] = []
 
 
 class Certification(Entry):
     name: str
     issuer: str
-    date: str | None = Field(None, pattern=MONTH)
+    date: Date | None = None
 
 
 class Language(Entry):
@@ -194,8 +205,8 @@ def _plain(err) -> str:
     """Pydantic's error, reworded for someone editing YAML by hand."""
     last = err["loc"][-1] if err["loc"] else ""
     if last in ("start", "end", "date") and err["type"] in ("string_pattern_mismatch", "string_type"):
-        allowed = "YYYY-MM (like 2024-03) or `present`" if last == "end" else "YYYY-MM (like 2024-03)"
-        return f"write the date as {allowed}."
+        present = ", or `present`" if last == "end" else ""
+        return f"write the date as YYYY-MM (like 2024-03), or just YYYY if you don't know the month{present}."
     if last == "id" and err["type"] == "string_pattern_mismatch":
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
     if err["type"] == "missing":
@@ -216,7 +227,7 @@ def _check(model: type[_Model], item, file: str, problems: list[Problem], fallba
         return None
 
 
-def _parse(root: Path) -> tuple[dict[str, list[Entry]], dict[str, _Model], list[Problem]]:
+def _parse(root: Path, today: date | None = None) -> tuple[dict[str, list[Entry]], dict[str, _Model], list[Problem]]:
     folder = profile_folder(root)
     sections: dict[str, list[Entry]] = {}
     singles: dict[str, _Model] = {}
@@ -251,6 +262,7 @@ def _parse(root: Path) -> tuple[dict[str, list[Entry]], dict[str, _Model], list[
             if single is not None:
                 singles[name] = single
     _check_ids(sections, problems)
+    _check_dates(sections, problems, (today or date.today()).strftime("%Y-%m"))
     _check_references(sections, problems, invalid_ids, unreadable)
     return sections, singles, problems
 
@@ -282,6 +294,27 @@ def _check_references(
             )
 
 
+def _check_dates(sections: dict[str, list[Entry]], problems: list[Problem], this_month: str) -> None:
+    for name, entries in sections.items():
+        for entry in entries:
+            start, end = getattr(entry, "start", None), getattr(entry, "end", None)
+            if start and end and end != "present" and _before(end, start):
+                problems.append(
+                    Problem(f"{name}.yaml", entry.id, f"`end` ({end}) is before `start` ({start}). Check both dates: one of them is wrong.")
+                )
+            # Only roles: an upcoming degree or project can rightly start later; a job on a CV has started.
+            if name == "experience" and _before(this_month, start):
+                problems.append(
+                    Problem(f"{name}.yaml", entry.id, f"`start` ({start}) is in the future. Check the year, or leave the role out until it starts.")
+                )
+
+
+def _before(a: str, b: str) -> bool:
+    """Whether date a is before date b. A bare year only compares by year, so 2026 is not before 2026-05."""
+    n = min(len(a), len(b))
+    return a[:n] < b[:n]
+
+
 def _ids_in(entry: Entry):
     yield entry.id
     for bullet in getattr(entry, "bullets", []):
@@ -302,8 +335,8 @@ def _check_ids(sections: dict[str, list[Entry]], problems: list[Problem]) -> Non
                     seen[entry_id] = file
 
 
-def validate(root: Path) -> list[Problem]:
-    return _parse(root)[2]
+def validate(root: Path, today: date | None = None) -> list[Problem]:
+    return _parse(root, today)[2]
 
 
 def load_profile(root: Path) -> Profile:
@@ -321,7 +354,8 @@ def add_entry(root: Path, section: str, data: dict) -> None:
     if section not in SECTIONS:
         raise ValueError(f"`{section}` is not a list section. Use one of: {', '.join(SECTIONS)}.")
     path = profile_folder(root) / f"{section}.yaml"
-    before = validate(root)
+    today = date.today()  # once, so both checks agree even if the month turns in between
+    before = validate(root, today)
     file_level = [p for p in before if p.file == path.name and p.entry is None]
     if file_level:  # the file can't be read as a list of entries, so there is nothing safe to append to
         raise ProfileInvalid(file_level)
@@ -332,7 +366,7 @@ def add_entry(root: Path, section: str, data: dict) -> None:
     _write(path, _with_entry_appended(old_text, data).encode("utf-8"))
 
     # Count problems rather than test membership: a second identical problem is still a new one.
-    added = list((Counter(validate(root)) - Counter(before)).elements())
+    added = list((Counter(validate(root, today)) - Counter(before)).elements())
     if added:
         if old_bytes is None:
             path.unlink()
