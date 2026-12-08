@@ -20,6 +20,7 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | `doctor` (health check) | Run `uv run jobfarming doctor`. If anything fails, show each failed check with its fix. If the data area is missing, offer to run `uv run jobfarming setup`. |
 | `setup` | Run `uv run jobfarming setup`. It never overwrites the user's data. |
 | `import` | Build the profile from the user's CV. Follow `prompts/import.md`. |
+| `check-import` | Run `uv run jobfarming check-import` and show each fact the profile has that the imported CV doesn't. Facts the user added themselves are fine; offer to fix any the import got wrong. |
 | `validate` | Run `uv run jobfarming validate` and show each problem with its file and entry. |
 | `master-cv` | Write a general CV from the whole profile, trace-check every line and render it to HTML. Follow `prompts/master-cv.md`. |
 | Edit the profile ("change my title at Acme", "add Spanish") | Edit the files in `data/profile/` following `docs/profile-format.md`. Change only what was asked, never invent facts, then run `uv run jobfarming validate` and fix anything it reports. |

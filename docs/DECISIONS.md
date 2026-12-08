@@ -14,7 +14,7 @@
   Users keep adding to it while they work, so they have plenty to draw on when they apply later.
 - **Quick capture:** `/jobfarming log "..."` files a new achievement or story into the right section with an id, asking a follow-up question if a fact is missing.
 - The master CV uses the same template, renderer and tracing as the tailored CVs.
-- **CV import:** Claude reads the user's CV file and writes the profile directly (lean option). Checking the profile against quotes from the original CV is future work.
+- **CV import:** Claude reads the user's CV file and writes the profile directly (lean option). The CV's text is saved to `data/profile/source/cv.txt`, and `jobfarming check-import` lists every fact in the profile that isn't in it, using the trace checker's fact rules (brought forward from future work after testing a real import).
 - The profile shows its **thin entries** (entries lacking detail). When an output needs a fact the profile doesn't have, Claude asks the user for the missing fact instead of inventing it.
 
 ## Architecture
@@ -85,7 +85,6 @@ These were cut from v1 to keep it lean, but they are planned. Revisit them first
 ## Out of scope for now (future work)
 - Interview stages other than technical: HR (workplace, hours, timing, logistics), hiring manager, behavioural, final.
 - Profile improvement: guided prompts to add more detail and write stories.
-- CV import with quotes from the original CV, checked against it.
 - Scheduled scans.
 - Application tracking or pipeline board.
 - A localhost page or other user interface.

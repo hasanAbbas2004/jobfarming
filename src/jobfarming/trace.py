@@ -52,7 +52,7 @@ NUMBER_WORDS = "two three four five six seven eight nine ten eleven twelve thirt
 NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(NUMBER_WORDS)})\b", re.IGNORECASE)
 
 
-WORD_SPLIT = re.compile(r"[\s/\-–—]+")
+WORD_SPLIT = re.compile(r"[\s/\-–—,|•·;]+")  # , | • · ; too: "Python,Go" and "Acme|Berlin" are separate words
 EDGE_PUNCTUATION = "\"'`,.;:!?()[]{}<>*"
 SENTENCE_END = (".", "!", "?")  # not ":": in "Skills: Haskell", Haskell is a name to check
 
@@ -81,18 +81,22 @@ MONTH_NAMES = (
     "January|February|March|April|May|June|July|August|September|October|November|December"
     "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
 )
-DATE = re.compile(rf"\b(?:({MONTH_NAMES})\.?\s+(\d{{4}})|(\d{{4}})-(0[1-9]|1[0-2]))\b", re.IGNORECASE)
+DATE = re.compile(
+    rf"\b(?:({MONTH_NAMES})\.?\s+(\d{{4}})|(\d{{4}})-(0[1-9]|1[0-2])|(0?[1-9]|1[0-2])[/.](\d{{4}}))\b", re.IGNORECASE
+)
 
 
 def _dates(text: str) -> tuple[dict[str, str], str]:
-    """Month-and-year dates in any common form, normalized to `date:YYYY-MM`, and the text without them."""
+    """Month-and-year dates (Mar 2021, 2021-03, 03/2021), normalized to `date:YYYY-MM`, and the text without them."""
     found = {}
     for m in DATE.finditer(text):
         if m.group(1):
             month = MONTHS.index(m.group(1)[:3].lower()) + 1
             found[f"date:{m.group(2)}-{month:02d}"] = m.group(0)
-        else:
+        elif m.group(3):
             found[f"date:{m.group(3)}-{m.group(4)}"] = m.group(0)
+        else:  # 03/2021 or 3.2021
+            found[f"date:{m.group(6)}-{int(m.group(5)):02d}"] = m.group(0)
     return found, DATE.sub(PLACEHOLDER, text)
 
 
@@ -205,3 +209,84 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
     lines = [item for _, item in found if isinstance(item, Line)]
     checked = iter(check_lines(lines, profile))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
+
+
+@dataclass(frozen=True)
+class Unsupported:
+    """A fact in the profile that the original CV doesn't contain."""
+
+    file: str
+    entry: str | None
+    fact: str
+
+
+def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
+    """Every fact in the profile that isn't in the CV it was imported from.
+
+    Preferences are left out (they come from the user, not the CV), and so are IDs, references and link
+    labels (never printed: the CV shows the address). A short field (a name, title or skill) is copied
+    whole, so every word in it must be in the CV. An address (URL, email) must appear whole."""
+    known = _known(source_text)
+    found: list[Unsupported] = []
+
+    def report(file: str, entry: str | None, prose: list[str], short: list[str] = (), addresses: list[str] = ()):
+        facts = [fact for value in prose for fact in _facts(value).items()]
+        for value in short:
+            facts += _facts(value).items()
+            words = (w.strip(EDGE_PUNCTUATION) for w in _words(value))
+            facts += [(_name_key(w), w) for w in words if any(c.isalpha() for c in w) and w.lower() != "present"]
+        reported = set()
+        for key, shown in facts:
+            if key not in reported and not _is_known(key, known):
+                found.append(Unsupported(file, entry, shown))
+                reported.add(key)
+        found.extend(Unsupported(file, entry, a) for a in addresses if not _address_in(a, source_text))
+
+    for name, entries in profile.sections.items():
+        for entry in entries:
+            report(f"{name}.yaml", entry.id, *_field_values(entry))
+            for bullet in getattr(entry, "bullets", []):
+                report(f"{name}.yaml", bullet.id, [bullet.text])
+    if profile.contact:
+        report("contact.yaml", None, *_field_values(profile.contact))
+    return found
+
+
+PROSE_FIELDS = {"text", "situation", "action", "result"}
+ADDRESS_FIELDS = {"url", "email"}
+NOT_FACTS = {"id", "proof", "role", "kind", "bullets", "label"}
+
+
+def _address(value: str) -> str:
+    """An address as a CV usually prints it: HTTPS://WWW.GitHub.com/x/ -> github.com/x."""
+    value = re.sub(r"^[a-z]+://", "", value.strip().lower())
+    return value.removeprefix("www.").rstrip("/")
+
+
+def _address_in(address: str, text: str) -> bool:
+    """Whether the whole address is in the text: github.com/maya is not in github.com/mayalin."""
+    pattern = rf"(?<![\w.@/-]){re.escape(address)}(?![\w/@-]|\.\w)"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def _field_values(model) -> tuple[list[str], list[str], list[str]]:
+    """The fields that hold facts: prose (like a story's result), short values (names, titles) and addresses."""
+    prose, short, addresses = [], [], []
+
+    def add(field_name: str, value):
+        if value is None:
+            return
+        if field_name in ADDRESS_FIELDS:
+            addresses.append(_address(str(value)))
+        else:
+            (prose if field_name in PROSE_FIELDS else short).append(str(value))
+
+    for field_name, value in model.model_dump(exclude=NOT_FACTS).items():
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, dict):  # a link: {label, url}
+                for key, inner in item.items():
+                    if key not in NOT_FACTS:
+                        add(key, inner)
+            else:
+                add(field_name, item)
+    return prose, short, addresses

@@ -10,6 +10,8 @@ Every entry has an `id`. Outputs cite IDs to show where each fact came from, so:
 - make each ID unique across the whole profile, not just its file
 - don't change an ID once you've generated outputs that cite it
 
+`data/profile/source/cv.txt` holds the text of the CV you imported. `uv run jobfarming check-import` lists every fact in your profile that isn't in it: useful right after an import to catch anything copied wrong. Facts you add yourself later will show up there too, and that's fine.
+
 Dates are `YYYY-MM`, like `2024-03`. If you only know the year, write just the year, like `2024`. An end date can also be `present`. `validate` reports an end date before its start date, and a role that starts in the future.
 
 ## Sections with entries
