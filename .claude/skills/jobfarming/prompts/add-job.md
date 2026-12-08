@@ -34,12 +34,12 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
     {"preference": "locations", "job_says": "This role is on-site in Berlin"}
   ],
   "verdict": "Skip",
-  "reason": {"text": "The role is on-site in Berlin, and you want remote work.", "cites": ["job"]}
+  "reason": {"text": "The job is on-site, and you want remote work.", "cites": []}
 }
 ```
 
 **Requirements**
-- List what the job asks of candidates, in the job's own words, one requirement per item: skills, tools, years of experience, education, languages, responsibilities that need a specific ability. Keep "nice to have" items too, and add "(nice to have)" to the wording.
+- List what the job asks of candidates, in the job's own words, one requirement per item (at least one): skills, tools, years of experience, education, languages, responsibilities that need a specific ability. Keep "nice to have" items too, and add "(nice to have)" to the wording. Every number and name in a requirement must be in the job description: the check rejects any that isn't.
 - For each one, look for evidence in the profile: entries that show the user meets it.
   - **Evidence** is one line, `{"text", "cites"}`, saying how the user meets it. Every number, date, name and tool in it must appear in the entries it cites (role, bullet, project, education, certification, skill). Cite a skill only together with an entry in its `proof`.
   - If nothing in the profile shows it, write `"gap": true`. Never stretch evidence to cover a requirement: a gap is honest and useful (it becomes "what to learn" in interview prep).
@@ -55,12 +55,12 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 - **Go** if there's no deal-breaker and every must-have requirement has evidence (gaps only in nice-to-haves, or none).
 - **Maybe** otherwise: no deal-breaker, but some must-haves are gaps.
 
-**Reason**: one sentence that agrees with the verdict and the requirements, written as a line. It may cite profile entries and `job` (the job description) for facts about the job, like the company name or a tool it asks for.
+**Reason**: one sentence that agrees with the verdict and the requirements, written as a line. It is about the user, so it may cite profile entries only, never the job. Either cite the entries behind every number and name it states ("Strong Python at Acme Corp, but a must-have is a gap", citing the Acme role), or state no numbers or names at all and cite nothing ("The job is on-site, and you want remote work"). The job's own details are already shown, checked, in the requirements and deal-breakers.
 
 ## 5. Check and render
 
 Run `uv run jobfarming fit data/jobs/<folder>`. For each `[FAIL]`:
-1. Fix that part of `fit.json`: reword the evidence from its cited entries, cite the entry that really holds the fact, or turn it into a gap. Never edit the profile to make it pass.
+1. Fix that part of `fit.json`: reword the evidence from its cited entries, cite the entry that really holds the fact, or turn it into a gap; copy a requirement or a deal-breaker's words from the job; set the verdict the rules above give; drop the job's details from the reason. Never edit the profile to make it pass.
 2. Run `fit` again. Allow at most **2 fixes** per item; if evidence still fails, mark that requirement `"gap": true`.
 
 ## 6. Tell the user

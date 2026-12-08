@@ -129,6 +129,17 @@ def _facts(text: str) -> dict[str, str]:
     return facts
 
 
+def facts_in(text: str) -> dict[str, str]:
+    """The facts the trace checker would check in a line: its numbers, dates and names, normalized -> as written."""
+    return _facts(text)
+
+
+def unbacked(text: str, source: str) -> list[str]:
+    """The facts in `text` (as written) that `source` doesn't hold, by the same rules as a cited line."""
+    known = _known(source)
+    return [shown for key, shown in _facts(text).items() if not _is_known(key, known)]
+
+
 def _known(text: str) -> set[str]:
     """Everything a line citing this text may use: its dates, numbers and words, in normalized form.
 
@@ -167,14 +178,14 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile, sources: dict[str, str]) -> Result:
+def _check(line: Line, profile: Profile) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
         return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
-    unknown = [i for i in line.cites if profile.get(i) is None and i not in sources]
+    unknown = [i for i in line.cites if profile.get(i) is None]
     reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
-    cited = [i for i in line.cites if i not in unknown and i not in sources]
+    cited = [i for i in line.cites if i not in unknown]
     skills = {e.id for e in profile.sections.get("skills", [])}
     # A line that cites more than skills is about something the user did: a skill backs it only
     # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
@@ -182,7 +193,7 @@ def _check(line: Line, profile: Profile, sources: dict[str, str]) -> Result:
     if any(i not in skills for i in cited):
         related = set().union(*(profile.family(i) for i in cited))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
-    texts = [_source_text(profile.get(i)) for i in cited if i not in unproven] + [sources[i] for i in line.cites if i in sources]
+    texts = [_source_text(profile.get(i)) for i in cited if i not in unproven]
     known = _known("\n".join(texts))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
     for key, shown in _facts(line.text).items():
@@ -196,10 +207,8 @@ def _check(line: Line, profile: Profile, sources: dict[str, str]) -> Result:
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile, sources: dict[str, str] | None = None) -> list[Result]:
-    """Check each line against the entries it cites. `sources` are other texts a line may cite by name,
-    such as `{"job": job description}`: facts about a job, never about the user."""
-    return [_check(line, profile, sources or {}) for line in lines]
+def check_lines(lines: list[Line], profile: Profile) -> list[Result]:
+    return [_check(line, profile) for line in lines]
 
 
 def check_document(document, profile: Profile) -> list[tuple[str, Result]]:

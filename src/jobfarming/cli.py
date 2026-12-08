@@ -189,10 +189,8 @@ def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
 def _fit(root: Path, job: str) -> int:
     import json
 
-    from ruamel.yaml import YAML
-
     from jobfarming.fit import check_fit
-    from jobfarming.jobs import record_output
+    from jobfarming.jobs import JobError, load_job, record_output
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.render import render_fit_report
 
@@ -200,10 +198,13 @@ def _fit(root: Path, job: str) -> int:
     try:
         report = json.loads((folder / "fit.json").read_text(encoding="utf-8"))
         description = (folder / "description.txt").read_text(encoding="utf-8")
-        state = YAML(typ="safe").load((folder / "state.yaml").read_text(encoding="utf-8"))
+        state = load_job(folder)
         profile = load_profile(root)
     except FileNotFoundError as e:
         print(f"[FAIL] {e.filename} doesn't exist. Add the job with `add-job` and write its fit.json first.")
+        return 1
+    except JobError as e:
+        print(f"[FAIL] {e}")
         return 1
     except ProfileInvalid as e:
         print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")

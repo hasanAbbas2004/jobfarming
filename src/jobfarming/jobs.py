@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 
 class JobError(Exception):
@@ -32,18 +33,45 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None) -> Job:
-    """Save a new job. A job already there (same company and role) is reused as it is: never overwritten."""
+    """Save a new job. A job already there (same company and role) is reused as it is: never overwritten.
+
+    Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     slug = slug_for(company, role)
     if not slug:
         raise JobError(f"Can't name a folder from `{company}` and `{role}`. Give the company and role in Latin letters, as they'd appear in an English listing.")
+    base, n = slug, 1
+    while (jobs_folder(root) / slug / "state.yaml").exists():
+        state = load_job(jobs_folder(root) / slug)
+        if _same_name(state.get("company"), company) and _same_name(state.get("role"), role):
+            return Job(slug, jobs_folder(root) / slug, created=False)
+        n += 1
+        slug = f"{base}-{n}"
     folder = jobs_folder(root) / slug
-    if (folder / "state.yaml").exists():
-        return Job(slug, folder, created=False)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "description.txt").write_text(description, encoding="utf-8", newline="")
+    if not (folder / "description.txt").exists():  # a save cut short keeps the description it already wrote
+        (folder / "description.txt").write_text(description, encoding="utf-8", newline="")
     state = {"company": company, "role": role, "added": (today or date.today()).isoformat(), "outputs": []}
     _write_state(folder, state)
     return Job(slug, folder, created=True)
+
+
+def _same_name(saved, given: str) -> bool:
+    """Whether two names are the same, ignoring case, spacing and punctuation but not `+` or `#` (C++, C#)."""
+    def key(name) -> str:
+        return " ".join(re.sub(r"[^\w+#]+", " ", str(name).lower()).split())
+    return key(saved) == key(given)
+
+
+def load_job(folder: Path) -> dict:
+    """A job's state file. Raises JobError, with the fix, if it is missing or broken."""
+    path = Path(folder) / "state.yaml"
+    try:
+        state = YAML().load(path.read_text(encoding="utf-8"))
+    except (OSError, YAMLError) as e:
+        raise JobError(f"Can't read {path}: {e}. Fix the file, or delete the job's folder and add the job again.") from e
+    if not isinstance(state, dict):
+        raise JobError(f"{path} isn't a job's state file. Delete the job's folder and add the job again.")
+    return state
 
 
 def _write_state(folder: Path, state: dict) -> None:
@@ -54,9 +82,8 @@ def _write_state(folder: Path, state: dict) -> None:
 
 def record_output(folder: Path, name: str) -> None:
     """Note in the job's state file that an output (such as `fit-report`) exists."""
-    path = Path(folder) / "state.yaml"
-    yaml = YAML()
-    state = yaml.load(path.read_text(encoding="utf-8"))
-    if name not in state["outputs"]:
-        state["outputs"].append(name)
+    state = load_job(folder)
+    outputs = state.setdefault("outputs", [])
+    if name not in outputs:
+        outputs.append(name)
         _write_state(Path(folder), state)

@@ -4,9 +4,10 @@ A fit report holds each requirement of the job with the evidence for it (a line 
 or marked as a gap, the deal-breakers the job hits, a verdict and a one-sentence reason."""
 
 from jobfarming.profile import Profile
-from jobfarming.trace import Line, Result, check_lines
+from jobfarming.trace import Line, Result, check_lines, facts_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
+NICE_TO_HAVE = "(nice to have)"  # how the prompt marks a requirement that is not a must-have
 
 
 def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[str, Result]]:
@@ -16,12 +17,24 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
     def fail(where: str, node, why: str):
         found.append((where, Result(Line(str(node)), "fail", [why])))
 
-    for n, item in enumerate(report.get("requirements", [])):
+    requirements = report.get("requirements")
+    if not isinstance(requirements, list) or not requirements:
+        fail("requirements", requirements, "list the job's requirements, each with its evidence or marked as a gap.")
+        requirements = []
+    must_have_gaps = 0
+    for n, item in enumerate(requirements):
         where = f"requirements[{n}]"
         if not isinstance(item, dict) or not isinstance(item.get("requirement"), str) or not item["requirement"].strip():
             fail(where, item, "a requirement is an object whose `requirement` is the job's wording of it, such as `5+ years of Python`.")
             continue
+        wording = item["requirement"].replace(NICE_TO_HAVE, "")
+        invented = unbacked(wording, description)
+        if invented:
+            found.append((where, Result(Line(item["requirement"]), "fail", [
+                f"`{fact}` is not in the job description. Write the requirement in the job's own words." for fact in invented
+            ])))
         has_evidence, is_gap = "evidence" in item, item.get("gap") is True
+        must_have_gaps += is_gap and NICE_TO_HAVE not in item["requirement"]
         if has_evidence == is_gap:
             fail(where, item, 'give a requirement either `evidence` (a line citing profile entries) or `"gap": true`, not both or neither.')
         elif has_evidence:
@@ -33,32 +46,45 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
 
     preferences = profile.preferences.model_dump() if profile.preferences else {}
     set_preferences = [name for name, value in preferences.items() if value not in (None, [], "")]
-    for n, hit in enumerate(report.get("deal_breakers", [])):
+    deal_breakers = report.get("deal_breakers", [])
+    if not isinstance(deal_breakers, list):
+        fail("deal_breakers", deal_breakers, "deal-breakers are a list: `[]` when the job hits none.")
+        deal_breakers = []
+    for n, hit in enumerate(deal_breakers):
         where = f"deal_breakers[{n}]"
         if not isinstance(hit, dict) or set(hit) != {"preference", "job_says"} or not all(isinstance(v, str) for v in hit.values()):
             fail(where, hit, 'a deal-breaker is {"preference": the preference it breaks, "job_says": the job\'s own words}.')
         elif hit["preference"] not in set_preferences:
             fail(where, hit, f"`{hit['preference']}` is not a preference you set. Use one of: {', '.join(set_preferences) or 'none set yet'}.")
+        elif not hit["job_says"].strip():
+            fail(where, hit, "quote the words of the job that break the preference, such as `on-site in Berlin`.")
         elif _plain(hit["job_says"]) not in _plain(description):
             fail(where, hit, f"`{hit['job_says']}` isn't in the job description. Quote the job's own words.")
 
     verdict = report.get("verdict")
     if verdict not in VERDICTS:
         fail("verdict", verdict, f"the verdict is one of {', '.join(VERDICTS)}.")
-    elif report.get("deal_breakers") and verdict != "Skip":
+    elif deal_breakers and verdict != "Skip":
         fail("verdict", verdict, "a job that hits a deal-breaker is a Skip, whatever else fits. Set the verdict to Skip.")
+    elif must_have_gaps and verdict == "Go":
+        fail("verdict", verdict, "a Go has no must-have gaps, and this job has some. Set the verdict to Maybe or Skip.")
 
     line = _line(report.get("reason"))
     if line is None:
-        fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [...]}. Cite `job` for facts from the job description.')
+        fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [profile entry IDs]}.')
+    elif not line.cites:  # a summing-up with no facts in it ("some must-haves are gaps") needs nothing to back it
+        stated = list(facts_in(line.text).values())
+        if stated:
+            fail("reason", line.text, f"the reason states {', '.join(f'`{f}`' for f in stated)}: cite the profile entries it comes from, or leave it out.")
     else:
         found.append(("reason", line))
 
-    # Evidence is about the user, so only profile entries back it; the reason may also cite the job.
+    # Evidence and the reason are about the user, so only profile entries back them: never the job's
+    # own words. The job's details are shown, checked, in the requirements and deal-breakers instead.
     def result(where: str, item: Line | Result) -> Result:
         if isinstance(item, Result):
             return item
-        [checked] = check_lines([item], profile, {"job": description} if where == "reason" else None)
+        [checked] = check_lines([item], profile)
         return checked
 
     return [(where, result(where, item)) for where, item in found]

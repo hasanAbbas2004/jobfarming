@@ -94,7 +94,7 @@ def test_a_fit_report_shows_the_verdict_each_requirement_and_the_deal_breakers()
         ],
         "deal_breakers": [{"preference": "locations", "job_says": "On-site in Berlin"}],
         "verdict": "Skip",
-        "reason": {"text": "Globex is on-site in Berlin & you want remote.", "cites": ["job"]},
+        "reason": {"text": "Globex is on-site in Berlin & you want remote.", "cites": []},
     }
 
     html = render_fit_report(report, company="Globex", role="Backend Engineer")
@@ -114,3 +114,21 @@ def test_a_fit_report_shows_the_verdict_each_requirement_and_the_deal_breakers()
     ]:
         assert expected in html
     assert "<in>" not in html
+
+
+def test_a_fit_report_escapes_everything_it_shows_and_marks_its_verdict_and_evidence():
+    report = {
+        "requirements": [{"requirement": "Python", "evidence": {"text": "Built <b>it</b>", "cites": ["<x>"]}}],
+        "deal_breakers": [{"preference": "locations", "job_says": "On-site <script>"}],
+        "verdict": "Skip",
+        "reason": {"text": "On-site only.", "cites": []},
+    }
+    html = render_fit_report(report, company="A&B <Co>", role="Dev")
+
+    for expected in ["A&amp;B &lt;Co&gt;", "Built &lt;b&gt;it&lt;/b&gt;", "(&lt;x&gt;)", "On-site &lt;script&gt;", "verdict-skip", "Evidence"]:
+        assert expected in html
+    assert "<script>" not in html and "<Co>" not in html
+
+    no_hits = render_fit_report({**report, "deal_breakers": [], "verdict": "Go"}, company="Acme", role="Dev")
+    assert "Deal-breakers" not in no_hits
+    assert "verdict-go" in no_hits
