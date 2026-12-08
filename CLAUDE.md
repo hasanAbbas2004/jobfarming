@@ -11,8 +11,9 @@ Python is managed by uv. Run everything from the repo root.
 - Run one test: `uv run pytest tests/test_setup_and_health.py::test_after_setup_every_check_passes`
 - Create the user data area and run the health check: `uv run jobfarming setup`
 - Health check only: `uv run jobfarming doctor` (exits 1 if any check fails)
+- Validate the profile: `uv run jobfarming validate` (lists each problem with its file and entry)
 
-No linter or formatter is configured yet.
+No linter or formatter is configured yet. CI (`.github/workflows/test.yml`) runs the tests and a real setup on Ubuntu and Windows for every PR.
 
 ## What this project is
 
@@ -26,10 +27,11 @@ Three layers, and files on disk are the only source of truth (no database):
 2. **Prompts** hold anything that needs judgment (import, fit report, CV wording, interview prep).
 3. **The Python CLI** (`src/jobfarming/`, entry point `jobfarming.cli:main`) holds anything that must be exact: validation, the trace checker, job fetching, rendering, setup. Prompts call it with `uv run jobfarming <command>`. Keep the CLI thin; logic belongs in the modules behind it.
 
-User data lives in `data/` at the repo root: `data/profile/` (one YAML file per section) and `data/jobs/<slug>/` (one folder per job). Its starting contents are copied from `src/jobfarming/templates/data/`.
+User data lives in `data/` at the repo root: `data/profile/` (one YAML file per section, format in `docs/profile-format.md`, models and validation in `src/jobfarming/profile.py`) and `data/jobs/<slug>/` (one folder per job). Its starting contents are copied from `src/jobfarming/templates/data/`.
 
 ## Rules that are easy to break
 
+- **Profile files are edited by hand, so keep their comments.** Read and write them with `ruamel.yaml` round-trip mode, never PyYAML. `add_entry` rolls a file back byte for byte if the new entry would add a validation problem.
 - **Never overwrite user data.** Setup only creates missing folders and files. Re-running any command must leave existing user files untouched.
 - **`/data/` in `.gitignore` is anchored to the root on purpose.** A bare `data/` also matched `src/jobfarming/templates/data/` and dropped the templates from git. The CLI finds the repo root by walking up to the `pyproject.toml` named `jobfarming`, so data never lands in an un-ignored subfolder.
 - **Every failure shown to the user carries its fix.** The health check returns `Check(name, ok, fix)`. Setup raises `SetupError` with a fix message, which the CLI prints as a `[FAIL]` line instead of a traceback.
@@ -39,6 +41,6 @@ User data lives in `data/` at the repo root: `data/profile/` (one YAML file per 
 
 ## Testing
 
-Development is test-first (red, then green), one test per cycle. Tests go only at seams agreed with the user beforehand, through public interfaces, using real temp folders rather than mocks. Mocks are only for system boundaries, such as saved HTTP responses for the job fetcher. Agreed so far: setup and the health check. Planned: profile store, trace checker, job fetcher, renderer.
+Development is test-first (red, then green), one test per cycle. Tests go only at seams agreed with the user beforehand, through public interfaces, using real temp folders rather than mocks. Mocks are only for system boundaries, such as saved HTTP responses for the job fetcher. Agreed so far: setup, the health check, and the profile store (`load_profile`, `validate`, `add_entry`). Planned: trace checker, job fetcher, renderer.
 
 After a change to setup or packaging, verify on a fresh clone as well. Tests running in the working copy can pass even when files are missing from git.

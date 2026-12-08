@@ -27,11 +27,31 @@ def _report(root: Path) -> int:
     return 1 if failed else 0
 
 
+def _validate(root: Path) -> int:
+    # Imported here, not at the top: it needs the dependencies, and `doctor` must still run without them.
+    from jobfarming.profile import load_profile, profile_folder, validate
+
+    if not any(profile_folder(root).glob("*.yaml")):
+        print("No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
+        return 0
+    problems = validate(root)
+    for p in problems:
+        where = f"{p.file} > {p.entry}" if p.entry else p.file
+        print(f"[FAIL] {where}: {p.message}")
+    if problems:
+        print(f"{len(problems)} problem(s) in {profile_folder(root)}.")
+        return 1
+    count = sum(len(entries) for entries in load_profile(root).sections.values())
+    print(f"Profile is valid ({count} entries).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jobfarming")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="Create the data area, then run the health check.")
     sub.add_parser("doctor", help="Check that everything is ready to use.")
+    sub.add_parser("validate", help="Check the profile and list every problem with its file and entry.")
     args = parser.parse_args(argv)
 
     root = _repo_root(Path.cwd())
@@ -45,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[FAIL] setup: {e}")
             return 1
         print(f"Data area ready at {root / 'data'}")
+    if args.command == "validate":
+        return _validate(root)
     return _report(root)
 
 
