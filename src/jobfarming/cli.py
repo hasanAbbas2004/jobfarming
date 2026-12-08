@@ -235,7 +235,6 @@ def _fit(root: Path, job: str) -> int:
 
 
 def _fit_not_done(folder: Path) -> int:
-    """A fit report that fails its check no longer counts as done, whatever passed before."""
     from jobfarming.jobs import record_output
 
     try:

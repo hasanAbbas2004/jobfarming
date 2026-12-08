@@ -347,13 +347,13 @@ def test_an_entrys_id_and_proof_are_not_facts_that_back_a_line(tmp_path):
     }
 
 
-def test_a_source_given_as_also_backs_its_facts_and_doesnt_make_a_cited_skill_need_proof(tmp_path):
+def test_an_extra_source_backs_its_facts_and_doesnt_make_a_cited_skill_need_proof(tmp_path):
     skills = "- {id: jira, name: Jira, proof: []}\n"
     prefs = profile(tmp_path, skills=skills, preferences="locations: [Remote, Karachi]\n")
-    also = {"preferences": prefs.preferences}
+    extra_sources = {"preferences": prefs.preferences}
 
     [skill_and_wish, invented] = check_lines(
-        [Line("Strong Jira, and you want Karachi.", ["jira", "preferences"]), Line("You want Lahore.", ["preferences"])], prefs, also
+        [Line("Strong Jira, and you want Karachi.", ["jira", "preferences"]), Line("You want Lahore.", ["preferences"])], prefs, extra_sources
     )
 
     assert (skill_and_wish.status, skill_and_wish.reasons) == ("pass", [])

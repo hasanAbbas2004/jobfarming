@@ -1,8 +1,3 @@
-"""Fit report check: the structured fit report Claude writes for a job (`fit.json`) states nothing it can't back.
-
-A fit report holds each requirement of the job with the evidence for it (a line citing profile entries)
-or marked as a gap, the deal-breakers the job hits, a verdict and a one-sentence reason."""
-
 import re
 import unicodedata
 
@@ -10,12 +5,12 @@ from jobfarming.profile import Profile
 from jobfarming.trace import Line, Result, check_lines, facts_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
-NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)  # how the prompt marks a requirement that is not a must-have
+NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
 
 
 def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[str, Result]]:
     """Every problem in a fit report, as (place in the report, result), in the same form as `check_document`."""
-    found: list[tuple[str, Line | Result]] = []
+    found: list[tuple[str, Result]] = []
 
     def fail(where: str, node, why: str):
         found.append((where, Result(Line(str(node)), "fail", [why])))
@@ -45,7 +40,7 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
             if line is None:
                 fail(f"{where}.evidence", item["evidence"], 'evidence is a line: {"text": ..., "cites": [profile entry IDs]}.')
             else:
-                found.append((f"{where}.evidence", line))
+                found.append((f"{where}.evidence", _checked(line, profile)))
 
     preferences = profile.preferences.model_dump() if profile.preferences else {}
     set_preferences = [name for name, value in preferences.items() if value not in (None, [], "")]
@@ -61,7 +56,7 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
             fail(where, hit, f"`{hit['preference']}` is not a preference you set. Use one of: {', '.join(set_preferences) or 'none set yet'}.")
         elif not hit["job_says"].strip():
             fail(where, hit, "quote the words of the job that break the preference, such as `on-site in Berlin`.")
-        elif _plain(hit["job_says"]) not in _plain(description):
+        elif _loose_key(hit["job_says"]) not in _loose_key(description):
             fail(where, hit, f"`{hit['job_says']}` isn't in the job description. Quote the job's own words.")
 
     verdict = report.get("verdict")
@@ -75,30 +70,24 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
     line = _line(report.get("reason"))
     if line is None:
         fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [profile entry IDs]}.')
-    elif not line.cites:  # a summing-up with no facts in it ("some must-haves are gaps") needs nothing to back it
+    elif not line.cites:
         stated = list(facts_in(line.text).values())
         if stated:
             fail("reason", line.text, f"the reason states {', '.join(f'`{f}`' for f in stated)}: cite the profile entries (or `preferences`) it comes from, or leave it out.")
     elif "preferences" in line.cites and profile.preferences is None:
         fail("reason", line.text, "cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only.")
     else:
-        found.append(("reason", line))
+        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences})))
 
-    # Evidence and the reason are about the user, so only profile entries back them: never the job's
-    # own words. The job's details are shown, checked, in the requirements and deal-breakers instead.
-    # The reason may also cite `preferences`, for what the user wants (a place, the pay).
-    def result(where: str, item: Line | Result) -> Result:
-        if isinstance(item, Result):
-            return item
-        also = {"preferences": profile.preferences} if where == "reason" else None
-        [checked] = check_lines([item], profile, also)
-        return checked
+    return found
 
-    return [(where, result(where, item)) for where, item in found]
+
+def _checked(line: Line, profile: Profile, extra_sources: dict | None = None) -> Result:
+    [result] = check_lines([line], profile, extra_sources)
+    return result
 
 
 def _line(node) -> Line | None:
-    """A line written as {"text": str, "cites": [str, ...]}, or None if it isn't one."""
     if not isinstance(node, dict) or set(node) != {"text", "cites"} or not isinstance(node["text"], str):
         return None
     if not isinstance(node["cites"], list) or not all(isinstance(c, str) for c in node["cites"]):
@@ -106,10 +95,9 @@ def _line(node) -> Line | None:
     return Line(node["text"], node["cites"])
 
 
-def _plain(text: str) -> str:
-    """Text compared loosely: lowercase, any quote mark or dash as a plain one, runs of whitespace as one space."""
-    text = unicodedata.normalize("NFKC", text).translate(TYPOGRAPHY)
+def _loose_key(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).translate(TYPOGRAPHIC_TO_ASCII)
     return " ".join(text.lower().split())
 
 
-TYPOGRAPHY = str.maketrans({c: '"' for c in "“”„«»"} | {c: "'" for c in "‘’‚"} | {c: "-" for c in "‐‑‒–—−"})
+TYPOGRAPHIC_TO_ASCII = str.maketrans({c: '"' for c in "“”„«»"} | {c: "'" for c in "‘’‚"} | {c: "-" for c in "‐‑‒–—−"})

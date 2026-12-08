@@ -68,7 +68,7 @@ def test_add_job_then_fit_writes_the_report_and_adding_it_again_reuses_it(tmp_pa
         "verdict": "Go",
         "reason": {"text": "Every requirement has evidence.", "cites": ["python"]},
     }
-    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8-sig")  # as some Windows editors save it
+    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8-sig")
     capsys.readouterr()
 
     assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
@@ -139,7 +139,7 @@ def test_add_job_reads_a_bom_file_from_a_subfolder_and_refuses_an_empty_file_or_
 
     assert main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "inbox/job.txt"]) == 0
     saved = root / "data" / "jobs" / "globex-backend-engineer" / "description.txt"
-    assert saved.read_bytes().startswith(b"Backend Engineer at Globex.")  # no BOM carried into the saved text
+    assert saved.read_bytes().startswith(b"Backend Engineer at Globex.")
 
     for company, role, file, says in [
         ("Initech", "Dev", "inbox/empty.txt", "is empty"),

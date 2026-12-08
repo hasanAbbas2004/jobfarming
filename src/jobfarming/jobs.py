@@ -1,5 +1,3 @@
-"""Job store: one folder per job in `data/jobs/<slug>/`, holding the job description as given and a small state file."""
-
 import io
 import re
 import unicodedata
@@ -19,7 +17,7 @@ class JobError(Exception):
 class Job:
     slug: str
     folder: Path
-    created: bool  # False when the job was already there and its folder was reused
+    created: bool
 
 
 def jobs_folder(root: Path) -> Path:
@@ -49,8 +47,8 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             state = load_job(folder)
             if _same_name(state["company"], company) and _same_name(state["role"], role):
                 return Job(slug, folder, created=False)
-        elif not (folder / "description.txt").exists() or _saved_description(folder) == description:
-            break  # a new folder, or this job's own save cut short
+        elif _free_or_interrupted_save(folder, description):
+            break
         n += 1
         slug = f"{base}-{n}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -60,15 +58,17 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     return Job(slug, folder, created=True)
 
 
-def _saved_description(folder: Path) -> str | None:
+def _free_or_interrupted_save(folder: Path, description: str) -> bool:
+    path = folder / "description.txt"
+    if not path.exists():
+        return True
     try:
-        return (folder / "description.txt").read_bytes().decode("utf-8")
+        return path.read_bytes().decode("utf-8") == description
     except (OSError, UnicodeDecodeError):
-        return None
+        return False
 
 
 def _same_name(saved, given: str) -> bool:
-    """Whether two names are the same, ignoring case, spacing and punctuation but not `+` or `#` (C++, C#)."""
     def key(name) -> str:
         return " ".join(re.sub(r"[^\w+#]+", " ", str(name).lower()).split())
     return key(saved) == key(given)
