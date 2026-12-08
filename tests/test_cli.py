@@ -54,3 +54,45 @@ def test_render_from_a_subfolder_writes_the_html_next_to_the_document(tmp_path, 
 
     assert main(["render", "data/master-cv/cv.json"]) == 0
     assert (root / "data" / "master-cv" / "cv.html").is_file()
+
+
+def test_add_job_then_fit_writes_the_report_and_adding_it_again_reuses_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n", preferences="locations: [Remote]\n")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python. Remote.\n", encoding="utf-8")
+    assert main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]) == 0
+    folder = root / "data" / "jobs" / "globex-backend-engineer"
+    report = {
+        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
+        "deal_breakers": [],
+        "verdict": "Go",
+        "reason": {"text": "Every requirement has evidence.", "cites": ["python"]},
+    }
+    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
+    assert (folder / "fit.html").is_file()
+    assert "fit-report" in (folder / "state.yaml").read_text(encoding="utf-8")
+
+    capsys.readouterr()
+    assert main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]) == 0
+    assert "already saved" in capsys.readouterr().out
+
+
+def test_fit_refuses_a_report_with_a_failing_line(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
+    main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"])
+    folder = root / "data" / "jobs" / "globex-backend-engineer"
+    report = {
+        "requirements": [{"requirement": "Python", "evidence": {"text": "Python and Kafka", "cites": ["python"]}}],
+        "deal_breakers": [],
+        "verdict": "Go",
+        "reason": {"text": "Every requirement has evidence.", "cites": ["python"]},
+    }
+    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["fit", str(folder)]) == 1
+    assert "requirements[0].evidence" in capsys.readouterr().out
+    assert not (folder / "fit.html").exists()

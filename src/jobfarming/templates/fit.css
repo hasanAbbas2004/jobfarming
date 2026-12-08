@@ -1,0 +1,20 @@
+/* A fit report is read in a browser, not by an applicant tracking system. */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif; font-size: 15px; line-height: 1.5; color: #1a1a1a; background: #f6f6f4; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
+.kicker { margin: 0; text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; color: #666; }
+h1 { margin: 4px 0 16px; font-size: 26px; line-height: 1.2; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #555; margin: 28px 0 10px; }
+.verdict { margin: 0; padding: 14px 16px; border-radius: 8px; background: #fff; border-left: 6px solid #999; }
+.verdict strong { margin-right: 8px; }
+.verdict-go { border-left-color: #2e7d32; }
+.verdict-maybe { border-left-color: #b26a00; }
+.verdict-skip { border-left-color: #c62828; }
+ul { margin: 0; padding: 0; list-style: none; }
+.deal-breakers li { padding: 10px 14px; margin-bottom: 6px; border-radius: 6px; background: #fdecea; }
+.requirement { padding: 12px 14px; margin-bottom: 8px; border-radius: 8px; background: #fff; }
+.requirement p { margin: 6px 0 0; }
+.mark { display: inline-block; min-width: 72px; margin-right: 6px; padding: 1px 8px; border-radius: 10px; font-size: 12px; text-align: center; }
+.met { background: #e6f4ea; color: #1e5e24; }
+.gap { background: #fff4e5; color: #8a4b00; }
+.cites { color: #777; font-size: 13px; }

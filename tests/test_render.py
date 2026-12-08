@@ -1,7 +1,7 @@
 import re
 
 from jobfarming.profile import Contact, Link
-from jobfarming.render import render_cv
+from jobfarming.render import render_cv, render_fit_report
 
 CONTACT = Contact(
     name="Maya Lin",
@@ -84,3 +84,33 @@ def test_a_link_written_without_https_is_still_clickable():
 
     assert '<a href="https://linkedin.com/in/maya">linkedin.com/in/maya</a>' in html
     assert 'href="https://not' not in html
+
+
+def test_a_fit_report_shows_the_verdict_each_requirement_and_the_deal_breakers():
+    report = {
+        "requirements": [
+            {"requirement": "5+ years of Python", "evidence": {"text": "Rebuilt billing in Python", "cites": ["acme-billing"]}},
+            {"requirement": "Kubernetes <in> production", "gap": True},
+        ],
+        "deal_breakers": [{"preference": "locations", "job_says": "On-site in Berlin"}],
+        "verdict": "Skip",
+        "reason": {"text": "Globex is on-site in Berlin & you want remote.", "cites": ["job"]},
+    }
+
+    html = render_fit_report(report, company="Globex", role="Backend Engineer")
+
+    for expected in [
+        "Globex",
+        "Backend Engineer",
+        "Skip",
+        "Globex is on-site in Berlin &amp; you want remote.",
+        "5+ years of Python",
+        "Rebuilt billing in Python",
+        "acme-billing",
+        "Kubernetes &lt;in&gt; production",
+        "Gap",
+        "locations",
+        "On-site in Berlin",
+    ]:
+        assert expected in html
+    assert "<in>" not in html

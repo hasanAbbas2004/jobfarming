@@ -83,3 +83,50 @@ def render_cv(document: dict, contact: Contact | None) -> str:
 </body>
 </html>
 """
+
+
+def render_fit_report(report: dict, company: str, role: str) -> str:
+    """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement."""
+    verdict = escape(str(report.get("verdict", "")))
+    title = f"{escape(role)} at {escape(company)}"
+    hits = "\n".join(
+        f'<li><strong>{escape(h["preference"])}</strong>: the job says “{escape(h["job_says"])}”</li>' for h in report.get("deal_breakers", [])
+    )
+    breakers = f'<section class="deal-breakers">\n<h2>Deal-breakers</h2>\n<ul>\n{hits}\n</ul>\n</section>' if hits else ""
+    rows = []
+    for item in report.get("requirements", []):
+        evidence = item.get("evidence")
+        if evidence:
+            cites = ", ".join(escape(c) for c in evidence.get("cites", []))
+            found = f'<p class="evidence">{_text(evidence)} <span class="cites">({cites})</span></p>'
+            mark = '<span class="mark met">Evidence</span>'
+        else:
+            found, mark = "", '<span class="mark gap">Gap</span>'
+        rows.append(f'<li class="requirement">{mark} <strong>{escape(item.get("requirement", ""))}</strong>\n{found}</li>')
+    css = (TEMPLATES / "fit.css").read_text(encoding="utf-8")
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fit report – {title}</title>
+<style>
+{css}</style>
+</head>
+<body>
+<main>
+<header>
+<p class="kicker">Fit report</p>
+<h1>{title}</h1>
+<p class="verdict verdict-{verdict.lower()}"><strong>{verdict}</strong> {_text(report.get("reason"))}</p>
+</header>
+{breakers}
+<section>
+<h2>Requirements</h2>
+<ul class="requirements">
+{chr(10).join(rows)}
+</ul>
+</section>
+</main>
+</body>
+</html>
+"""
