@@ -1,0 +1,64 @@
+import pytest
+
+from jobfarming.health import health_check
+from jobfarming.setup import SetupError, run_setup
+
+
+def failures(checks):
+    return [c for c in checks if not c.ok]
+
+
+def test_fresh_install_reports_missing_data_area_with_fix(tmp_path):
+    checks = health_check(tmp_path)
+
+    failed = failures(checks)
+    assert [c.name for c in failed] == ["data area"]
+    assert "jobfarming setup" in failed[0].fix
+
+
+def test_after_setup_every_check_passes(tmp_path):
+    run_setup(tmp_path)
+
+    assert failures(health_check(tmp_path)) == []
+    assert (tmp_path / "data" / "profile").is_dir()
+    assert (tmp_path / "data" / "jobs").is_dir()
+
+
+def test_running_setup_again_keeps_user_data(tmp_path):
+    run_setup(tmp_path)
+    readme = tmp_path / "data" / "profile" / "README.md"
+    readme.write_text("my own notes", encoding="utf-8")
+    (tmp_path / "data" / "profile" / "experience.yaml").write_text("roles: []", encoding="utf-8")
+
+    run_setup(tmp_path)
+
+    assert readme.read_text(encoding="utf-8") == "my own notes"
+    assert (tmp_path / "data" / "profile" / "experience.yaml").read_text(encoding="utf-8") == "roles: []"
+
+
+def test_missing_dependency_is_reported_with_fix(tmp_path):
+    run_setup(tmp_path)
+
+    checks = health_check(tmp_path, required_modules=["yaml", "no_such_module_xyz"])
+
+    failed = failures(checks)
+    assert [c.name for c in failed] == ["dependency: no_such_module_xyz"]
+    assert "uv sync" in failed[0].fix
+
+
+def test_data_file_in_the_way_is_reported_with_a_fix_that_works(tmp_path):
+    (tmp_path / "data").write_text("not a folder", encoding="utf-8")
+
+    failed = failures(health_check(tmp_path))
+
+    assert [c.name for c in failed] == ["data area"]
+    assert "not a folder" in failed[0].fix
+
+
+def test_setup_with_a_data_file_in_the_way_fails_with_a_fix(tmp_path):
+    (tmp_path / "data").write_text("not a folder", encoding="utf-8")
+
+    with pytest.raises(SetupError) as err:
+        run_setup(tmp_path)
+
+    assert "not a folder" in str(err.value)

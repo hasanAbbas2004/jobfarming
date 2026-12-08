@@ -1,0 +1,3 @@
+# Claude Code is the only LLM
+
+jobfarming never calls an AI API and needs no API key. All judgment work runs through the user's own Claude Code session, via the `/jobfarming` skill and its prompt files. Anyone with Claude Code can use it without setting up or paying for another provider, and nobody's data goes to a service they didn't choose. We considered a localhost page backed by headless `claude -p` runs, and separate API providers such as OpenRouter; we rejected both, the first to avoid building and maintaining a UI layer and the second because free models invented facts. The cost of this choice: jobfarming only works inside Claude Code, and nothing in it runs unattended.

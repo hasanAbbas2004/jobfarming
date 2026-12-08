@@ -8,14 +8,14 @@
   - contact details, headline, summary
   - experience (roles, with alternative titles for hybrid roles), projects, education, certifications
   - skills, each linked to the entries that prove it
-  - a story bank, metrics, key decisions
+  - a story bank. Metrics are facts inside bullets and stories, not a separate section. A key decision is a kind of story.
   - preferences: target roles, locations, minimum salary, work authorization, deal-breakers
 
   Users keep adding to it while they work, so they have plenty to draw on when they apply later.
 - **Quick capture:** `/jobfarming log "..."` files a new achievement or story into the right section with an id, asking a follow-up question if a fact is missing.
 - The master CV uses the same template, renderer and tracing as the tailored CVs.
 - **CV import:** Claude reads the user's CV file and writes the profile directly (lean option). Checking the profile against quotes from the original CV is future work.
-- The profile shows **what's missing**. When an output needs a fact the profile doesn't have, Claude asks the user to fill the gap instead of inventing it.
+- The profile shows its **thin entries** (entries lacking detail). When an output needs a fact the profile doesn't have, Claude asks the user for the missing fact instead of inventing it.
 
 ## Architecture
 - **The LLM is Claude Code.** jobfarming makes no API calls of its own.
