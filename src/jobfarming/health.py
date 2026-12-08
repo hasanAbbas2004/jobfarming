@@ -14,6 +14,7 @@ class Check:
     name: str
     ok: bool
     fix: str = ""
+    note: str = ""  # for a check that passes but has something to say
 
 
 def health_check(root: Path, required_modules: Iterable[str] = REQUIRED_MODULES) -> list[Check]:
@@ -27,8 +28,10 @@ def health_check(root: Path, required_modules: Iterable[str] = REQUIRED_MODULES)
 
 
 def _profile(root: Path) -> Check:
-    from jobfarming.profile import validate  # needs the dependencies, which are checked first
+    from jobfarming.profile import profile_folder, validate  # needs the dependencies, which are checked first
 
+    if not any(profile_folder(root).glob("*.yaml")):
+        return Check("profile", True, note="No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
     problems = validate(root)
     if not problems:
         return Check("profile", True)

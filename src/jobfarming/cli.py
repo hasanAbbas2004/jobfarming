@@ -22,6 +22,8 @@ def _report(root: Path) -> int:
     for c in checks:
         line = f"[ok]   {c.name}" if c.ok else f"[FAIL] {c.name}: {c.fix}"
         print(line)
+        if c.ok and c.note:
+            print(f"       {c.note}")
     failed = sum(not c.ok for c in checks)
     print("All checks passed." if not failed else f"{failed} check(s) failed.")
     return 1 if failed else 0
@@ -136,6 +138,9 @@ def _check_import(root: Path) -> int:
         return 1
     except (OSError, UnicodeDecodeError) as e:
         print(f"[FAIL] A file in {source} can't be read ({e}). Save it again as UTF-8 text.")
+        return 1
+    if not text.strip():
+        print(f"[FAIL] The saved CV text in {source} is empty. Run `/jobfarming import` again, or paste your CV's text into cv.txt.")
         return 1
     unsupported = check_source(profile, text)
     for u in unsupported:
