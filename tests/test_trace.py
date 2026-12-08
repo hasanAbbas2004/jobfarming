@@ -1,0 +1,245 @@
+import textwrap
+
+from jobfarming.profile import load_profile
+from jobfarming.trace import Line, check_document, check_lines
+
+EXPERIENCE = """\
+- id: acme
+  organization: Acme Corp
+  location: Berlin, Germany
+  start: 2021-03
+  end: present
+  titles: [Senior Engineer, Tech Lead]
+  bullets:
+    - id: acme-billing
+      text: Cut billing errors by 40% by rebuilding the invoicing service in Python and PostgreSQL
+    - id: acme-team
+      text: Led a team of six engineers across two time zones
+"""
+
+
+def profile(tmp_path, **files):
+    folder = tmp_path / "data" / "profile"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in {"experience": EXPERIENCE, **files}.items():
+        (folder / f"{name}.yaml").write_text(textwrap.dedent(text), encoding="utf-8")
+    return load_profile(tmp_path)
+
+
+def check(tmp_path, text, cites, **files):
+    [result] = check_lines([Line(text, cites)], profile(tmp_path, **files))
+    return result
+
+
+def test_reworded_line_with_facts_from_its_cited_entry_passes(tmp_path):
+    result = check(tmp_path, "Rebuilt the invoicing service in Python and PostgreSQL, cutting billing errors 40%", ["acme-billing"])
+
+    assert result.status == "pass"
+    assert result.reasons == []
+
+
+def test_invented_number_fails_and_names_the_number(tmp_path):
+    result = check(tmp_path, "Cut billing errors by 45% by rebuilding the invoicing service", ["acme-billing"])
+
+    assert result.status == "fail"
+    assert any("45%" in reason for reason in result.reasons)
+
+
+def test_citing_an_unknown_id_fails_and_names_it(tmp_path):
+    result = check(tmp_path, "Led a team of engineers", ["acme-teams"])
+
+    assert result.status == "fail"
+    assert any("acme-teams" in reason for reason in result.reasons)
+
+
+def test_invented_tool_fails_and_names_it(tmp_path):
+    result = check(tmp_path, "Rebuilt the invoicing service in Python and Kafka", ["acme-billing"])
+
+    assert result.status == "fail"
+    assert any("Kafka" in reason for reason in result.reasons)
+
+
+def test_invented_date_fails_and_names_the_date(tmp_path):
+    result = check(tmp_path, "Senior Engineer at Acme Corp since March 2020", ["acme"])
+
+    assert result.status == "fail"
+    assert result.reasons == ["`March 2020` is not in the cited entries (acme)."]
+
+
+def test_a_date_from_the_profile_passes_whichever_way_it_is_written(tmp_path):
+    lines = [Line("Tech Lead at Acme Corp since Mar. 2021", ["acme"]), Line("Tech Lead at Acme Corp since 2021", ["acme"])]
+
+    results = check_lines(lines, profile(tmp_path))
+
+    assert [r.status for r in results] == ["pass", "pass"]
+
+
+def test_facts_spread_across_several_cited_entries_pass(tmp_path):
+    result = check(tmp_path, "Led six engineers at Acme Corp and cut billing errors by 40%", ["acme", "acme-team", "acme-billing"])
+
+    assert result.status == "pass"
+
+
+def test_a_fact_from_an_entry_that_is_not_cited_fails(tmp_path):
+    result = check(tmp_path, "Led six engineers and cut billing errors by 40%", ["acme-team"])
+
+    assert result.reasons == ["`40%` is not in the cited entries (acme-team)."]
+
+
+def test_text_that_is_not_a_claim_is_marked_unchecked(tmp_path):
+    result = check_lines([Line("Key Projects 2024", claim=False)], profile(tmp_path))[0]
+
+    assert (result.status, result.reasons) == ("unchecked", [])
+
+
+def test_a_claim_that_cites_nothing_fails(tmp_path):
+    result = check(tmp_path, "Built things", [])
+
+    assert result.status == "fail"
+    assert "cites no profile entries" in result.reasons[0]
+
+
+def test_percent_written_as_a_word_matches_the_symbol(tmp_path):
+    result = check(tmp_path, "Cut billing errors by 40 percent", ["acme-billing"])
+
+    assert result.status == "pass"
+
+
+def test_money_formats_match_but_a_plain_number_is_not_a_percent(tmp_path):
+    projects = """\
+    - id: shop
+      name: Shop
+      bullets:
+        - id: shop-revenue
+          text: Raised monthly revenue to $12,000 and conversion by 3.5%
+    """
+    lines = [
+        Line("Grew monthly revenue to $12k", ["shop-revenue"]),
+        Line("Lifted conversion by 3.5 percent", ["shop-revenue"]),
+        Line("Grew monthly revenue to €12k", ["shop-revenue"]),
+        Line("Served 12 clients", ["shop-revenue"]),
+    ]
+
+    results = check_lines(lines, profile(tmp_path, projects=projects))
+
+    assert [r.status for r in results] == ["pass", "pass", "fail", "fail"]
+
+
+def test_first_word_of_a_sentence_after_a_number_is_not_taken_for_a_name(tmp_path):
+    result = check(tmp_path, "Cut billing errors by 40%. Then rebuilt the invoicing service", ["acme-billing"])
+
+    assert result.status == "pass"
+
+
+def test_numbers_written_as_words_match_digits_and_are_checked(tmp_path):
+    lines = [Line("Led a team of 6 engineers in 2 time zones", ["acme-team"]), Line("Led a team of seven engineers", ["acme-team"])]
+
+    results = check_lines(lines, profile(tmp_path))
+
+    assert [r.status for r in results] == ["pass", "fail"]
+    assert "seven" in results[1].reasons[0]
+
+
+def test_every_line_in_a_document_is_checked_and_a_failure_says_where_it_is(tmp_path):
+    document = {
+        "headline": {"text": "Senior Engineer", "cites": ["acme"]},
+        "sections": [
+            {
+                "heading": "Experience",
+                "items": [
+                    {
+                        "title": {"text": "Tech Lead, Acme Corp", "cites": ["acme"]},
+                        "bullets": [
+                            {"text": "Led six engineers", "cites": ["acme-team"]},
+                            {"text": "Led nine engineers", "cites": ["acme-team"]},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    results = check_document(document, profile(tmp_path))
+
+    assert len(results) == 4
+    assert [(where, r.status) for where, r in results if r.status != "pass"] == [("sections[0].items[0].bullets[1]", "fail")]
+
+
+def test_a_paragraph_item_is_checked_as_the_line_inside_it(tmp_path):
+    document = {"sections": [{"heading": "Summary", "items": [{"text": {"text": "Tech Lead at Acme Corp", "cites": ["acme"]}}]}]}
+
+    [(where, result)] = check_document(document, profile(tmp_path))
+
+    assert (where, result.status) == ("sections[0].items[0].text", "pass")
+
+
+def test_present_is_checked_even_right_after_a_date(tmp_path):
+    past_role = """\
+    - id: acme
+      organization: Acme Corp
+      start: 2021-03
+      end: 2023-06
+      titles: [Senior Engineer]
+    """
+
+    result = check(tmp_path, "Mar 2021 – Present", ["acme"], experience=past_role)
+
+    assert result.reasons == ["`Present` is not in the cited entries (acme)."]
+
+
+def test_anything_printed_that_is_not_a_cited_line_fails(tmp_path):
+    document = {
+        "sections": [
+            {
+                "heading": "Experience",
+                "items": [
+                    {"title": "CTO at Google", "bullets": ["Grew revenue 500%"]},
+                    {"text": {"text": "Led 900 people", "cites": ["acme"], "claim": False}},
+                    {"title": {"text": "Tech Lead", "cites": None}},
+                    {"title": {"text": "Tech Lead", "cites": ["acme"], "bullets": [{"text": "Led 900 people", "cites": ["acme"]}]}},
+                ],
+            }
+        ]
+    }
+
+    failed = [where for where, r in check_document(document, profile(tmp_path)) if r.status == "fail"]
+
+    assert failed == [
+        "sections[0].items[0].title",
+        "sections[0].items[0].bullets[0]",
+        "sections[0].items[1].text",
+        "sections[0].items[2].title",
+        "sections[0].items[3].title",
+    ]
+
+
+def test_a_name_right_after_a_colon_is_checked(tmp_path):
+    result = check(tmp_path, "Languages: Haskell, Python", ["acme-billing"])
+
+    assert result.reasons == ["`Haskell` is not in the cited entries (acme-billing)."]
+
+
+def test_the_month_of_a_date_does_not_back_a_number(tmp_path):
+    result = check(tmp_path, "Managed 3 engineers at Acme Corp", ["acme"])
+
+    assert result.reasons == ["`3` is not in the cited entries (acme)."]
+
+
+def test_multipliers_possessives_and_plurals_match_the_profile(tmp_path):
+    projects = """\
+    - id: shop
+      name: Shop
+      bullets:
+        - id: shop-growth
+          text: Grew Shopify revenue 3.5x by rebuilding the checkout API
+    """
+    lines = [
+        Line("Grew revenue 3.5x", ["shop-growth"]),
+        Line("Grew revenue 4.5x", ["shop-growth"]),
+        Line("Rebuilt Shopify's checkout APIs", ["shop-growth"]),
+    ]
+
+    results = check_lines(lines, profile(tmp_path, projects=projects))
+
+    assert [r.status for r in results] == ["pass", "fail", "pass"]
+    assert results[1].reasons == ["`4.5x` is not in the cited entries (shop-growth)."]

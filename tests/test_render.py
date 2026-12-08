@@ -1,0 +1,69 @@
+from jobfarming.profile import Contact, Link
+from jobfarming.render import render_cv
+
+CONTACT = Contact(
+    name="Maya Lin",
+    email="maya@example.com",
+    phone="+1 555 0100",
+    links=[Link(label="GitHub", url="https://github.com/mayalin")],
+)
+
+DOCUMENT = {
+    "headline": {"text": "Senior Engineer", "cites": ["acme"]},
+    "sections": [
+        {
+            "heading": "Experience",
+            "items": [
+                {
+                    "title": {"text": "Tech Lead, Acme Corp", "cites": ["acme"]},
+                    "dates": {"text": "Mar 2021 – Present", "cites": ["acme"]},
+                    "meta": {"text": "Berlin, Germany", "cites": ["acme"]},
+                    "bullets": [{"text": "Cut billing errors by 40%", "cites": ["acme-billing"]}],
+                }
+            ],
+        },
+        {"heading": "Summary", "items": [{"text": {"text": "Engineer who ships.", "cites": ["summary"]}}]},
+    ],
+}
+
+
+def test_cv_html_has_the_contact_details_headings_and_every_line(tmp_path):
+    html = render_cv(DOCUMENT, CONTACT)
+
+    for expected in [
+        "Maya Lin",
+        "maya@example.com",
+        "+1 555 0100",
+        'href="https://github.com/mayalin"',
+        "Senior Engineer",
+        "<h2>Experience</h2>",
+        "<h2>Summary</h2>",
+        "Tech Lead, Acme Corp",
+        "Mar 2021 – Present",
+        "Berlin, Germany",
+        "<li>Cut billing errors by 40%</li>",
+        "Engineer who ships.",
+    ]:
+        assert expected in html
+    assert html.index("<h2>Experience</h2>") < html.index("<h2>Summary</h2>")
+
+
+def test_special_characters_are_escaped_and_unsafe_links_are_not_linked():
+    contact = Contact(name="Maya <Lin>", links=[Link(label="Site", url="javascript:alert(1)")])
+    document = {"sections": [{"heading": "R&D", "items": [{"bullets": [{"text": "Built <script>alert(1)</script> & more", "cites": ["x"]}]}]}]}
+
+    html = render_cv(document, contact)
+
+    assert "Maya &lt;Lin&gt;" in html
+    assert "<h2>R&amp;D</h2>" in html
+    assert "Built &lt;script&gt;alert(1)&lt;/script&gt; &amp; more" in html
+    assert "<script>" not in html
+    assert 'href="javascript:' not in html
+
+
+def test_an_item_with_only_a_label_and_text_is_one_line():
+    document = {"sections": [{"heading": "Skills", "items": [{"title": "Voice AI", "text": {"text": "Vapi, Twilio", "cites": ["vapi", "twilio"]}}]}]}
+
+    html = render_cv(document, CONTACT)
+
+    assert "<p><strong>Voice AI:</strong> Vapi, Twilio</p>" in html

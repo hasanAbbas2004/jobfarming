@@ -1,0 +1,207 @@
+"""Trace checker: confirm every fact in a generated line appears in the profile entries it cites. No AI."""
+
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from jobfarming.profile import Profile
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line of generated output and the IDs of the profile entries it comes from."""
+
+    text: str
+    cites: list[str] = field(default_factory=list)
+    claim: bool = True  # False for text that states no fact, such as a heading
+
+
+@dataclass(frozen=True)
+class Result:
+    line: Line
+    status: str  # "pass", "fail" or "unchecked"
+    reasons: list[str] = field(default_factory=list)
+
+
+# A number standing on its own (not the 8 in n8n), with an optional currency, thousands commas,
+# decimals, a k/m/bn multiplier, a times sign (3.5x), or a percent written as `%` or as a word.
+NUMBER = re.compile(
+    r"(?<![\w.])([$€£])?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
+    r"(?:(k|m|bn)|(x|×)|\s?(%)|\s(percent|per cent))?(?!\w)",
+    re.IGNORECASE,
+)
+MULTIPLIERS = {"k": 1_000, "m": 1_000_000, "bn": 1_000_000_000}
+
+
+def _numbers(text: str) -> dict[str, str]:
+    """Numbers normalized so formats compare equal: 40% = 40 percent, $5k = $5,000. Kinds differ: 40 is not 40%."""
+    found = {}
+    for m in NUMBER.finditer(text):
+        currency, whole, decimals, multiplier, times, pct_sign, pct_word = m.groups()
+        value = Decimal(whole.replace(",", "") + (f".{decimals}" if decimals else ""))
+        value *= MULTIPLIERS.get((multiplier or "").lower(), 1)
+        kind = "percent" if pct_sign or pct_word else "times" if times else f"money{currency}" if currency else "number"
+        found[f"{kind}:{format(value.normalize(), 'f')}"] = m.group(0)
+    for m in NUMBER_WORD.finditer(text):
+        found.setdefault(f"number:{NUMBER_WORDS.index(m.group(0).lower()) + 2}", m.group(0))
+    return found
+
+
+# "one" is left out: it is too often not a count ("one of the first", "one-page").
+NUMBER_WORDS = "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(NUMBER_WORDS)})\b", re.IGNORECASE)
+
+
+WORD_SPLIT = re.compile(r"[\s/\-–—]+")
+EDGE_PUNCTUATION = "\"'`,.;:!?()[]{}<>*"
+SENTENCE_END = (".", "!", "?")  # not ":": in "Skills: Haskell", Haskell is a name to check
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in WORD_SPLIT.split(text) if w.strip(EDGE_PUNCTUATION)]
+
+
+def _is_name(word: str, sentence_start: bool) -> bool:
+    """A proper noun or tool name: has a capital (beyond a sentence's first letter) or mixes letters and digits."""
+    core = word.strip(EDGE_PUNCTUATION)
+    if not any(c.isalpha() for c in core):
+        return False
+    if any(c.isdigit() for c in core):
+        return True
+    capitals = core[1:] if sentence_start else core
+    return any(c.isupper() for c in capitals)
+
+
+# Stands in for a date or number taken out of a line. It is a word, so the word after it is
+# still mid-sentence: in "Mar 2021 - Present", `Present` is not the first word and gets checked.
+PLACEHOLDER = " § "
+
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+MONTH_NAMES = (
+    "January|February|March|April|May|June|July|August|September|October|November|December"
+    "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
+)
+DATE = re.compile(rf"\b(?:({MONTH_NAMES})\.?\s+(\d{{4}})|(\d{{4}})-(0[1-9]|1[0-2]))\b", re.IGNORECASE)
+
+
+def _dates(text: str) -> tuple[dict[str, str], str]:
+    """Month-and-year dates in any common form, normalized to `date:YYYY-MM`, and the text without them."""
+    found = {}
+    for m in DATE.finditer(text):
+        if m.group(1):
+            month = MONTHS.index(m.group(1)[:3].lower()) + 1
+            found[f"date:{m.group(2)}-{month:02d}"] = m.group(0)
+        else:
+            found[f"date:{m.group(3)}-{m.group(4)}"] = m.group(0)
+    return found, DATE.sub(PLACEHOLDER, text)
+
+
+def _facts(text: str) -> dict[str, str]:
+    """The facts in a line: normalized form -> as written."""
+    facts, text = _dates(text)
+    facts |= _numbers(text)
+    text = NUMBER.sub(PLACEHOLDER, text)  # so `12k` isn't read again as a name
+    sentence_start = True
+    # Punctuation-only pieces count too: a lone "." left where a number was still ends a sentence.
+    for word in filter(None, WORD_SPLIT.split(text)):
+        if _is_name(word, sentence_start):
+            core = word.strip(EDGE_PUNCTUATION)
+            facts.setdefault(_name_key(core), core)
+        sentence_start = word.endswith(SENTENCE_END)
+    return facts
+
+
+def _known(text: str) -> set[str]:
+    """Everything a line citing this text may use: its dates, numbers and words, in normalized form.
+
+    A date's year counts on its own too, so "since 2021" is backed by `start: 2021-03`."""
+    dates, rest = _dates(text)  # numbers are read from the rest, so the 03 in 2024-03 backs no count
+    years = {f"number:{key[5:9]}" for key in dates}
+    return set(dates) | years | set(_numbers(rest)) | {_name_key(w.strip(EDGE_PUNCTUATION)) for w in _words(text)}
+
+
+def _name_key(word: str) -> str:
+    """A word in the form it is compared in: lowercase, without a possessive ("Google's" -> "google")."""
+    word = word.lower()
+    return word[:-2] if word.endswith(("'s", "’s")) else word
+
+
+def _is_known(key: str, known: set[str]) -> bool:
+    """Whether a fact is backed. A plural is backed by its singular and the other way round (APIs, API)."""
+    return key in known or (key.endswith("s") and key[:-1] in known) or f"{key}s" in known
+
+
+def _source_text(entry) -> str:
+    """Every value written in an entry, its bullets included."""
+    values = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            for v in value.values():
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+        elif value is not None:
+            values.append(str(value))
+
+    walk(entry.model_dump())
+    return "\n".join(values)
+
+
+def _check(line: Line, profile: Profile) -> Result:
+    if not line.claim:
+        return Result(line, "unchecked")
+    if not line.cites:
+        return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
+    unknown = [i for i in line.cites if profile.get(i) is None]
+    reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
+    source = "\n".join(_source_text(profile.get(i)) for i in line.cites if i not in unknown)
+    known = _known(source)
+    missing = [shown for key, shown in _facts(line.text).items() if not _is_known(key, known)]
+    reasons += [f"`{fact}` is not in the cited entries ({', '.join(line.cites)})." for fact in missing]
+    return Result(line, "fail" if reasons else "pass", reasons)
+
+
+def check_lines(lines: list[Line], profile: Profile) -> list[Result]:
+    return [_check(line, profile) for line in lines]
+
+
+def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
+    """Check every line in a generated document, and that nothing else in it would be printed unchecked.
+
+    A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
+    allowed is a `heading` and the `title` label of an item that holds just `title` and `text` (like a
+    skill group). Any other text, number or malformed line fails, so nothing reaches the page unchecked.
+    Returns each line's place in the document (like `sections[0].items[2].bullets[1]`) with its result."""
+    found: list[tuple[str, Line | Result]] = []
+
+    def malformed(where: str, node, why: str):
+        found.append((where, Result(Line(str(node)), "fail", [why])))
+
+    def walk(node, where: str, label_ok: bool = False):
+        if isinstance(node, dict) and "text" in node and not isinstance(node["text"], (dict, list)):
+            cites = node.get("cites")
+            if set(node) != {"text", "cites"} or not isinstance(node["text"], str):
+                malformed(where, node, 'a line has exactly two fields, `text` (a string) and `cites` (a list of IDs).')
+            elif not isinstance(cites, list) or not all(isinstance(c, str) for c in cites):
+                malformed(where, node, "`cites` must be a list of entry IDs.")
+            else:
+                found.append((where, Line(node["text"], cites)))
+        elif isinstance(node, dict):
+            is_label_item = set(node) == {"title", "text"}
+            for key, value in node.items():
+                here = f"{where}.{key}" if where else key
+                if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
+                    continue  # a heading or label: states nothing about the user
+                walk(value, here)
+        elif isinstance(node, list):
+            for n, value in enumerate(node):
+                walk(value, f"{where}[{n}]")
+        else:
+            malformed(where, node, 'plain text would be printed unchecked: write it as a line, {"text": ..., "cites": [...]}.')
+
+    walk(document, "")
+    lines = [item for _, item in found if isinstance(item, Line)]
+    checked = iter(check_lines(lines, profile))
+    return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]

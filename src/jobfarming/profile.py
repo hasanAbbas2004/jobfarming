@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
 
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
@@ -375,13 +376,16 @@ def add_entry(root: Path, section: str, data: dict) -> None:
         raise ProfileInvalid(added)
 
 
-def _entry_yaml(data: dict) -> str:
-    """One entry as YAML, in the layout docs/profile-format.md uses, never wrapping long text."""
+def _entry_yaml(data: dict, one_line: bool = False) -> str:
+    """One entry as YAML, in the layout docs/profile-format.md uses (or as one `{...}` line), never wrapping long text."""
     yaml = YAML(typ="rt")
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.width = 4096
+    entry = CommentedMap(data)
+    if one_line:
+        entry.fa.set_flow_style()
     buffer = io.StringIO()
-    yaml.dump([data], buffer)
+    yaml.dump([entry], buffer)
     return textwrap.dedent(buffer.getvalue())  # ruamel offsets the top-level list too; entries start at column 0
 
 
@@ -389,10 +393,13 @@ def _with_entry_appended(old_text: str | None, data: dict) -> str:
     """The file's text with one entry added at the end. Existing text, comments included, is kept as written."""
     if not old_text:
         return _entry_yaml(data)
-    if YAML(typ="rt").load(old_text) == []:  # an explicit empty list, `[]`: appending a block after it would break
+    entries = YAML(typ="rt").load(old_text)
+    if entries == []:  # an explicit empty list, `[]`: appending a block after it would break
         return _entry_yaml(data)
+    # Match the file: if every entry is written on one line as `- {...}`, so is the new one.
+    one_line = bool(entries) and all(isinstance(e, CommentedMap) and e.fa.flow_style() for e in entries)
     separator = "" if old_text.endswith("\n") else "\n"
-    return old_text + separator + _entry_yaml(data)
+    return old_text + separator + _entry_yaml(data, one_line)
 
 
 def _write(path: Path, content: bytes) -> None:

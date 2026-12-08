@@ -46,12 +46,90 @@ def _validate(root: Path) -> int:
     return 0
 
 
+def _load_checked(root: Path, file: str):
+    """The document in `file` and its trace results, or None after printing what's wrong and how to fix it."""
+    import json
+
+    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.trace import check_document
+
+    path = Path(file)
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"[FAIL] {path} doesn't exist. Check the path.")
+        return None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        print(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.")
+        return None
+    if not isinstance(document, dict):
+        print(f"[FAIL] {path} should hold one JSON object with `headline` and `sections`.")
+        return None
+    try:
+        profile = load_profile(root)
+    except ProfileInvalid as e:
+        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        return None
+    return document, profile, check_document(document, profile)
+
+
+def _print_failures(results) -> int:
+    failed = [(where, r) for where, r in results if r.status == "fail"]
+    for where, r in failed:
+        print(f"[FAIL] {where}: {r.line.text}")
+        for reason in r.reasons:
+            print(f"       - {reason}")
+    return len(failed)
+
+
+def _trace(root: Path, file: str) -> int:
+    loaded = _load_checked(root, file)
+    if loaded is None:
+        return 1
+    _, _, results = loaded
+    failed = _print_failures(results)
+    checked = sum(r.status != "unchecked" for _, r in results)
+    print(f"{checked - failed} of {checked} line(s) passed." + (" Fix or remove the failing lines." if failed else ""))
+    return 1 if failed else 0
+
+
+def _render(root: Path, file: str) -> int:
+    from jobfarming.render import render_cv
+
+    if Path(file).suffix.lower() != ".json":
+        print(f"[FAIL] {file} should be the CV document, a .json file. The HTML is written next to it.")
+        return 1
+    loaded = _load_checked(root, file)
+    if loaded is None:
+        return 1
+    document, profile, results = loaded
+    if _print_failures(results):
+        print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
+        return 1
+    out = Path(file).with_suffix(".html")
+    try:
+        out.write_text(render_cv(document, profile.contact), encoding="utf-8")
+    except OSError as e:
+        print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    print(f"Written to {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles default to a legacy codepage: profile text in any script must print, never crash.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(prog="jobfarming")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="Create the data area, then run the health check.")
     sub.add_parser("doctor", help="Check that everything is ready to use.")
     sub.add_parser("validate", help="Check the profile and list every problem with its file and entry.")
+    trace = sub.add_parser("trace", help="Check that every line in a generated JSON document is backed by the entries it cites.")
+    trace.add_argument("file")
+    render = sub.add_parser("render", help="Render a CV document (JSON) to HTML next to it. Refuses if any line fails the trace check.")
+    render.add_argument("file")
     args = parser.parse_args(argv)
 
     root = _repo_root(Path.cwd())
@@ -67,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Data area ready at {root / 'data'}")
     if args.command == "validate":
         return _validate(root)
+    if args.command == "trace":
+        return _trace(root, args.file)
+    if args.command == "render":
+        return _render(root, args.file)
     return _report(root)
 
 
