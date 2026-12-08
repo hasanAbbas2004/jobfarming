@@ -20,9 +20,11 @@ echo
 echo "Recent commits:"
 git log --oneline -5 | sed 's/^/    /'
 
-gh=$(command -v gh || echo "/c/Program Files/GitHub CLI/gh.exe")
-if [ -x "$gh" ] || command -v gh >/dev/null 2>&1; then
-  prs=$(timeout 8 "$gh" pr list --state open --json number,title,headRefName,baseRefName \
+gh=$(command -v gh || command -v gh.exe)
+if [ -z "$gh" ] && [ -n "$PROGRAMFILES" ] && [ -x "$PROGRAMFILES/GitHub CLI/gh.exe" ]; then gh="$PROGRAMFILES/GitHub CLI/gh.exe"; fi
+if [ -n "$gh" ]; then
+  limit=$(command -v timeout >/dev/null 2>&1 && echo "timeout 8")  # macOS has no `timeout`: run without a limit there
+  prs=$($limit "$gh" pr list --state open --json number,title,headRefName,baseRefName \
     --template '{{range .}}    #{{.number}} {{.title}} ({{.headRefName}} -> {{.baseRefName}}){{"\n"}}{{end}}' 2>/dev/null)
   echo
   if [ -n "$prs" ]; then echo "Open pull requests:"; printf '%s\n' "$prs"; else echo "Open pull requests: none, or GitHub was unreachable."; fi

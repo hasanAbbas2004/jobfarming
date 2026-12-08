@@ -16,7 +16,7 @@ if ! output=$(uv run --quiet ruff check --output-format concise 2>&1); then
   exit 2
 fi
 
-changed=$(git status --porcelain -- src tests 2>/dev/null | awk '{print $NF}')
+changed=$(git status --porcelain -- src tests 2>/dev/null | cut -c4- | sed 's/.* -> //; s/^"//; s/"$//')  # paths may hold spaces
 [ -z "$changed" ] && exit 0
 
 if ! output=$(uv run --quiet pytest -q -x 2>&1); then
