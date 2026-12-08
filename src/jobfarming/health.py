@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-REQUIRED_MODULES = ("pydantic", "yaml")
+REQUIRED_MODULES = ("pydantic", "ruamel.yaml")
 
 
 @dataclass(frozen=True)
@@ -18,8 +18,21 @@ class Check:
 
 def health_check(root: Path, required_modules: Iterable[str] = REQUIRED_MODULES) -> list[Check]:
     checks = [_dependency(m) for m in required_modules]
-    checks.append(_data_area(Path(root)))
+    dependencies_ok = all(c.ok for c in checks)
+    data_area = _data_area(Path(root))
+    checks.append(data_area)
+    if data_area.ok and dependencies_ok:
+        checks.append(_profile(Path(root)))
     return checks
+
+
+def _profile(root: Path) -> Check:
+    from jobfarming.profile import validate  # needs the dependencies, which are checked first
+
+    problems = validate(root)
+    if not problems:
+        return Check("profile", True)
+    return Check("profile", False, f"{len(problems)} problem(s). Run `uv run jobfarming validate` to see them.")
 
 
 def _dependency(module: str) -> Check:

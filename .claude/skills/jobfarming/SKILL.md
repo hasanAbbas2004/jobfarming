@@ -19,8 +19,11 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 |---|---|
 | `doctor` (health check) | Run `uv run jobfarming doctor`. If anything fails, show each failed check with its fix. If the data area is missing, offer to run `uv run jobfarming setup`. |
 | `setup` | Run `uv run jobfarming setup`. It never overwrites the user's data. |
+| `import` | Build the profile from the user's CV. Follow `prompts/import.md`. |
+| `validate` | Run `uv run jobfarming validate` and show each problem with its file and entry. |
+| Edit the profile ("change my title at Acme", "add Spanish") | Edit the files in `data/profile/` following `docs/profile-format.md`. Change only what was asked, never invent facts, then run `uv run jobfarming validate` and fix anything it reports. |
 
-More tasks arrive as they are built: import, log, gaps, master CV, add job, CV, cover letter, answers, prep, mock. If the user asks for one that isn't listed above, say it isn't available yet.
+More tasks arrive as they are built: log, thin entries, master CV, add job, CV, cover letter, answers, prep, mock. If the user asks for one that isn't listed above, say it isn't available yet.
 
 ## Rules that always apply
 

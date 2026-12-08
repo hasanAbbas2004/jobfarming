@@ -1,0 +1,121 @@
+# Profile format
+
+Your profile lives in `data/profile/`, one YAML file per section. Every file is optional: add sections as you go. After editing by hand, run `uv run jobfarming validate`, which lists every problem with its file and entry.
+
+## IDs
+
+Every entry has an `id`. Outputs cite IDs to show where each fact came from, so:
+
+- use lowercase letters, numbers and single hyphens: `saynt`, `saynt-signup`, `python`
+- make each ID unique across the whole profile, not just its file
+- don't change an ID once you've generated outputs that cite it
+
+Dates are `YYYY-MM`, like `2024-03`. An end date can also be `present`.
+
+## Sections with entries
+
+Each of these files is a list. Every entry starts with `- id:`.
+
+### `summary.yaml`
+Short statements about you, such as a headline and a summary.
+```yaml
+- id: headline
+  text: Product manager who ships AI products end to end
+```
+
+### `experience.yaml`
+One entry per role. The first title is your main title; any others are alternative titles, used when they fit a job better. Put metrics in the bullet text.
+```yaml
+- id: saynt
+  organization: Saynt AI
+  location: Karachi, Pakistan (remote)   # optional
+  start: 2024-03
+  end: present
+  titles: [Co-Founder, Product Manager, AI Engineer]
+  bullets:
+    - id: saynt-signup
+      text: Cut onboarding time 40% by redesigning signup
+```
+
+### `projects.yaml`
+```yaml
+- id: resume-bot
+  name: Resume Bot
+  url: https://github.com/you/resume-bot   # optional
+  start: 2023-06                           # optional
+  end: 2023-09                             # optional
+  bullets:
+    - id: resume-bot-users
+      text: Grew to 2,000 weekly users in three months
+```
+
+### `education.yaml`
+```yaml
+- id: giki
+  institution: GIK Institute
+  degree: BSc Computer Science
+  start: 2019-09    # optional
+  end: 2023-06      # optional
+  bullets: []       # optional: honours, thesis, ...
+```
+
+### `certifications.yaml`
+```yaml
+- id: aws-saa
+  name: AWS Solutions Architect Associate
+  issuer: Amazon Web Services
+  date: 2024-01     # optional
+```
+
+### `languages.yaml`
+```yaml
+- id: english
+  name: English
+  level: Fluent
+```
+
+### `skills.yaml`
+`proof` lists the IDs of the entries that show you have the skill.
+```yaml
+- id: python
+  name: Python
+  proof: [saynt-signup, resume-bot-users]
+```
+
+### `stories.yaml`
+Longer accounts for interviews and application answers. `kind` is `story`, or `key-decision` for a story about a choice you made and why. `role` optionally links the story to a role's ID.
+```yaml
+- id: signup-redesign
+  kind: story
+  role: saynt
+  title: Redesigning signup
+  situation: New users dropped off during a long signup.
+  action: Cut the form to three fields and moved the rest after first use.
+  result: Onboarding time fell 40%.
+```
+
+## Sections without entries
+
+These are single blocks, not lists, and have no IDs.
+
+### `contact.yaml`
+```yaml
+name: Your Name
+email: you@example.com      # optional
+phone: "+1 555 0100"        # optional; quote it
+location: City, Country     # optional
+links:                      # optional
+  - {label: LinkedIn, url: https://linkedin.com/in/you}
+```
+
+### `preferences.yaml`
+Used to judge each job. A job that hits a deal-breaker gets a Skip.
+```yaml
+target_roles: [Product Manager, AI Engineer]
+locations: [Remote, Worldwide]
+min_salary: {amount: 30000, currency: USD, period: year}   # period: year, month or hour
+work_authorization: Citizen of Pakistan; needs sponsorship elsewhere
+deal_breakers:
+  - Roles limited to a country I can't work in
+  - Pay below my minimum
+```

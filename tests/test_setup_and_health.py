@@ -39,7 +39,7 @@ def test_running_setup_again_keeps_user_data(tmp_path):
 def test_missing_dependency_is_reported_with_fix(tmp_path):
     run_setup(tmp_path)
 
-    checks = health_check(tmp_path, required_modules=["yaml", "no_such_module_xyz"])
+    checks = health_check(tmp_path, required_modules=["pydantic", "no_such_module_xyz"])
 
     failed = failures(checks)
     assert [c.name for c in failed] == ["dependency: no_such_module_xyz"]
@@ -62,3 +62,13 @@ def test_setup_with_a_data_file_in_the_way_fails_with_a_fix(tmp_path):
         run_setup(tmp_path)
 
     assert "not a folder" in str(err.value)
+
+
+def test_invalid_profile_fails_the_health_check_with_a_fix(tmp_path):
+    run_setup(tmp_path)
+    (tmp_path / "data" / "profile" / "skills.yaml").write_text("- id: Not Valid\n  name: X\n", encoding="utf-8")
+
+    failed = failures(health_check(tmp_path))
+
+    assert [c.name for c in failed] == ["profile"]
+    assert "jobfarming validate" in failed[0].fix
