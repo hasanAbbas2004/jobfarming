@@ -72,3 +72,11 @@ def test_invalid_profile_fails_the_health_check_with_a_fix(tmp_path):
 
     assert [c.name for c in failed] == ["profile"]
     assert "jobfarming validate" in failed[0].fix
+
+
+def test_missing_package_with_a_dotted_name_is_reported(tmp_path):
+    run_setup(tmp_path)
+
+    checks = health_check(tmp_path, required_modules=["no_such_pkg_xyz.yaml"])
+
+    assert [c.name for c in failures(checks)] == ["dependency: no_such_pkg_xyz.yaml"]

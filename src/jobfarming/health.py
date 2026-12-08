@@ -37,7 +37,11 @@ def _profile(root: Path) -> Check:
 
 def _dependency(module: str) -> Check:
     name = f"dependency: {module}"
-    if importlib.util.find_spec(module) is not None:
+    try:
+        found = importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:  # a dotted name whose parent package is missing
+        found = False
+    if found:
         return Check(name, True)
     return Check(name, False, "Run `uv sync` to install dependencies.")
 

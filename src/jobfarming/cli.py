@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 from jobfarming.health import health_check
-from jobfarming.profile import load_profile, profile_folder, validate
 from jobfarming.setup import SetupError, run_setup
 
 
@@ -29,6 +28,9 @@ def _report(root: Path) -> int:
 
 
 def _validate(root: Path) -> int:
+    # Imported here, not at the top: it needs the dependencies, and `doctor` must still run without them.
+    from jobfarming.profile import load_profile, profile_folder, validate
+
     if not any(profile_folder(root).glob("*.yaml")):
         print("No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
         return 0

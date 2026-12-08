@@ -2,6 +2,8 @@
 
 import io
 import os
+import textwrap
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -161,6 +163,12 @@ class ProfileInvalid(Exception):
 def _read(path: Path, problems: list[Problem]):
     try:
         return YAML(typ="rt").load(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        problems.append(Problem(path.name, None, "This file isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding."))
+        return None
+    except OSError as e:
+        problems.append(Problem(path.name, None, f"This file can't be read ({e.strerror})."))
+        return None
     except YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark else ""
@@ -214,12 +222,16 @@ def _parse(root: Path) -> tuple[dict[str, list[Entry]], dict[str, _Model], list[
     singles: dict[str, _Model] = {}
     problems: list[Problem] = []
     invalid_ids: set[str] = set()  # IDs of entries that failed validation: still "exist" for references
+    unreadable: set[str] = set()  # sections whose IDs are unknown, so references into them can't be judged
     for name, model in SECTIONS.items():
         path = folder / f"{name}.yaml"
         if path.exists():
+            count = len(problems)
             data = _read(path, problems)
             if data is not None and not isinstance(data, list):
                 problems.append(Problem(path.name, None, "This file should be a list of entries, each starting with `- id:`."))
+            if len(problems) > count:  # the file itself couldn't be read as a list of entries
+                unreadable.add(name)
                 continue
             sections[name] = []
             for n, item in enumerate(data or [], 1):
@@ -232,11 +244,14 @@ def _parse(root: Path) -> tuple[dict[str, list[Entry]], dict[str, _Model], list[
         path = folder / f"{name}.yaml"
         if path.exists():
             data = _read(path, problems)
+            if data is not None and not isinstance(data, dict):
+                problems.append(Problem(path.name, None, "This file should be a single block of fields (like `name: ...`), not a list."))
+                continue
             single = _check(model, data or {}, path.name, problems, None)
             if single is not None:
                 singles[name] = single
     _check_ids(sections, problems)
-    _check_references(sections, problems, invalid_ids)
+    _check_references(sections, problems, invalid_ids, unreadable)
     return sections, singles, problems
 
 
@@ -251,14 +266,16 @@ def _raw_ids(item) -> set[str]:
     return ids
 
 
-def _check_references(sections: dict[str, list[Entry]], problems: list[Problem], invalid_ids: set[str]) -> None:
+def _check_references(
+    sections: dict[str, list[Entry]], problems: list[Problem], invalid_ids: set[str], unreadable: set[str]
+) -> None:
     all_ids = {i for entries in sections.values() for entry in entries for i in _ids_in(entry)} | invalid_ids
     role_ids = {role.id for role in sections.get("experience", [])} | invalid_ids
-    for skill in sections.get("skills", []):
+    for skill in sections.get("skills", []) if not unreadable else []:
         for ref in skill.proof:
             if ref not in all_ids:
                 problems.append(Problem("skills.yaml", skill.id, f"`proof` names `{ref}`, but no entry has that ID."))
-    for story in sections.get("stories", []):
+    for story in sections.get("stories", []) if "experience" not in unreadable else []:
         if story.role is not None and story.role not in role_ids:
             problems.append(
                 Problem("stories.yaml", story.id, f"`role` names `{story.role}`, but no role in experience.yaml has that ID.")
@@ -304,19 +321,18 @@ def add_entry(root: Path, section: str, data: dict) -> None:
     if section not in SECTIONS:
         raise ValueError(f"`{section}` is not a list section. Use one of: {', '.join(SECTIONS)}.")
     path = profile_folder(root) / f"{section}.yaml"
+    before = validate(root)
+    file_level = [p for p in before if p.file == path.name and p.entry is None]
+    if file_level:  # the file can't be read as a list of entries, so there is nothing safe to append to
+        raise ProfileInvalid(file_level)
     old_bytes = path.read_bytes() if path.exists() else None
     old_text = old_bytes.decode("utf-8") if old_bytes is not None else None
-    before = validate(root)
 
-    yaml = YAML(typ="rt")
-    entries = (yaml.load(old_text) if old_text is not None else None) or []
-    entries.append(data)
     path.parent.mkdir(parents=True, exist_ok=True)
-    buffer = io.StringIO()
-    yaml.dump(entries, buffer)
-    _write(path, buffer.getvalue().encode("utf-8"))
+    _write(path, _with_entry_appended(old_text, data).encode("utf-8"))
 
-    added = [p for p in validate(root) if p not in before]
+    # Count problems rather than test membership: a second identical problem is still a new one.
+    added = list((Counter(validate(root)) - Counter(before)).elements())
     if added:
         if old_bytes is None:
             path.unlink()
@@ -325,8 +341,31 @@ def add_entry(root: Path, section: str, data: dict) -> None:
         raise ProfileInvalid(added)
 
 
+def _entry_yaml(data: dict) -> str:
+    """One entry as YAML, in the layout docs/profile-format.md uses, never wrapping long text."""
+    yaml = YAML(typ="rt")
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    yaml.width = 4096
+    buffer = io.StringIO()
+    yaml.dump([data], buffer)
+    return textwrap.dedent(buffer.getvalue())  # ruamel offsets the top-level list too; entries start at column 0
+
+
+def _with_entry_appended(old_text: str | None, data: dict) -> str:
+    """The file's text with one entry added at the end. Existing text, comments included, is kept as written."""
+    if not old_text:
+        return _entry_yaml(data)
+    if YAML(typ="rt").load(old_text) == []:  # an explicit empty list, `[]`: appending a block after it would break
+        return _entry_yaml(data)
+    separator = "" if old_text.endswith("\n") else "\n"
+    return old_text + separator + _entry_yaml(data)
+
+
 def _write(path: Path, content: bytes) -> None:
     """Write via a temporary file, so a crash never leaves a half-written profile file."""
     tmp = path.with_suffix(".yaml.tmp")
-    tmp.write_bytes(content)
-    os.replace(tmp, path)
+    try:
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # only still there if the rename failed
