@@ -1,5 +1,7 @@
 import textwrap
 
+import pytest
+
 from jobfarming.profile import load_profile
 from jobfarming.trace import Line, check_document, check_lines
 
@@ -243,3 +245,24 @@ def test_multipliers_possessives_and_plurals_match_the_profile(tmp_path):
 
     assert [r.status for r in results] == ["pass", "fail", "pass"]
     assert results[1].reasons == ["`4.5x` is not in the cited entries (shop-growth)."]
+
+
+def test_a_name_after_an_abbreviation_and_a_comma_is_checked(tmp_path):
+    result = check(tmp_path, "Built tools at Acme Corp., Kafka included, e.g., Stripe", ["acme"])
+
+    assert result.status == "fail"
+    assert [r.split("`")[1] for r in result.reasons] == ["Kafka", "Stripe"]
+
+
+def test_a_decimal_number_is_not_read_as_a_date(tmp_path):
+    result = check(tmp_path, "Made builds 3.2021 times faster", ["acme"])
+
+    assert result.status == "fail"
+    assert any("3.2021" in reason for reason in result.reasons)
+
+
+@pytest.mark.parametrize("separator", [",", ";", "|", "•", "·"])
+def test_a_name_after_an_abbreviation_and_a_separator_is_checked(tmp_path, separator):
+    result = check(tmp_path, f"Built tools at Acme Corp. {separator} Kafka", ["acme"])
+
+    assert result.reasons == ["`Kafka` is not in the cited entries (acme)."]
