@@ -322,3 +322,14 @@ def test_a_number_that_is_not_written_as_a_plain_year_is_not_a_date(tmp_path):
 
     assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
     assert "YYYY" in problems[0].message
+
+
+def test_an_added_entry_matches_a_file_written_one_entry_per_line(tmp_path):
+    valid_profile(tmp_path)
+    folder = write_profile(tmp_path, skills="- {id: python, name: Python, proof: [saynt-signup]}\n")
+
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL", "proof": ["saynt-signup"]})
+
+    assert (folder / "skills.yaml").read_text(encoding="utf-8") == (
+        "- {id: python, name: Python, proof: [saynt-signup]}\n- {id: sql, name: SQL, proof: [saynt-signup]}\n"
+    )
