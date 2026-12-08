@@ -315,3 +315,17 @@ def test_a_skills_proof_counts_for_a_role_and_the_roles_own_bullets(tmp_path):
     lines = [Line("Cut errors with Kafka", ["acme-billing", "kafka"]), Line("Ran PostgreSQL at Acme Corp", ["acme", "postgres"])]
 
     assert [r.status for r in check_lines(lines, profile(tmp_path, skills=skills))] == ["pass", "pass"]
+
+
+def test_a_range_names_its_first_month_without_the_dash(tmp_path):
+    result = check(tmp_path, "Ran billing Jan–Feb 2019", ["acme-billing"])
+
+    assert result.reasons == ["`Jan` is not in the cited entries (acme-billing).", "`Feb 2019` is not in the cited entries (acme-billing)."]
+
+
+def test_a_skill_backs_a_role_line_that_cites_an_entry_in_its_proof(tmp_path):
+    skills = "- {id: jira, name: Jira, proof: [acme-billing]}\n"
+
+    [result] = check_lines([Line("Planned the billing rebuild in Jira", ["acme-billing", "jira"])], profile(tmp_path, skills=skills))
+
+    assert (result.status, result.reasons) == ("pass", [])
