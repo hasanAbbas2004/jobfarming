@@ -56,6 +56,7 @@
 - **Every generated line traces back to a profile entry.** This is a checked mechanism, not just a prompt rule.
 - **Rewording is allowed, but facts are locked.** Every number, date, company, title and tool in a generated line must appear in the profile entries it cites.
 - **When a line fails the check,** Claude rewrites it from the cited entries, up to 2 tries. A line that still fails is removed and listed in a "needs your input" note asking the user for the missing fact.
+- **The import check** compares the profile's numbers, dates, names and addresses with the saved text of the imported CV (every saved CV, so an older one can back a fact). Known limits: it can't see a wrong lowercase word, or a date given to the wrong role; and for a PDF the saved text is Claude's own reading, so a misreading appears in both. The import prompt asks the user whenever a flagged fact or a role's dates are unclear, instead of changing an entry.
 - Nothing is ever submitted, sent or delivered by the tool. It produces content; the user delivers it.
 - **Privacy:** the profile leaves the machine only through the user's own Claude Code session. The job-system APIs receive only the job URL. The README says so.
 - Basic protection against prompt injection in v1: job descriptions and pages are treated as untrusted, and tools are limited. Stricter security is future work.

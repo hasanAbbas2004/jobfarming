@@ -81,22 +81,31 @@ MONTH_NAMES = (
     "January|February|March|April|May|June|July|August|September|October|November|December"
     "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
 )
+MONTH = rf"(?:{MONTH_NAMES})\.?"
 DATE = re.compile(
-    rf"\b(?:({MONTH_NAMES})\.?\s+(\d{{4}})|(\d{{4}})-(0[1-9]|1[0-2])|(0?[1-9]|1[0-2])[/.](\d{{4}}))\b", re.IGNORECASE
+    rf"\b(?:"
+    rf"(?P<name>{MONTH}),?\s+(?P<name_year>\d{{4}})"  # Mar 2021, March, 2021, Mar. 2021
+    rf"|(?P<range>{MONTH})\s*[-–—]\s*(?={MONTH},?\s+(?P<range_year>\d{{4}}))"  # the Mar of Mar–Jun 2021
+    rf"|(?P<iso_year>\d{{4}})[-/](?P<iso_month>0[1-9]|1[0-2])"  # 2021-03, 2021/03
+    rf"|(?P<month>0?[1-9]|1[0-2])[/-](?P<year>\d{{4}})"  # 03/2021, 3/2021, 03-2021
+    rf"|(?P<dot_month>0[1-9]|1[0-2])\.(?P<dot_year>\d{{4}})"  # 03.2021, but not 3.2021: that is a decimal number
+    rf")(?:(?!\w)|(?<=[\s\-–—]))",  # a range's first month ends on the dash, right before the next month
+    re.IGNORECASE,
 )
 
 
 def _dates(text: str) -> tuple[dict[str, str], str]:
-    """Month-and-year dates (Mar 2021, 2021-03, 03/2021), normalized to `date:YYYY-MM`, and the text without them."""
+    """Month-and-year dates (Mar 2021, 2021-03, 03/2021, ...), normalized to `date:YYYY-MM`, and the text without them."""
     found = {}
     for m in DATE.finditer(text):
-        if m.group(1):
-            month = MONTHS.index(m.group(1)[:3].lower()) + 1
-            found[f"date:{m.group(2)}-{month:02d}"] = m.group(0)
-        elif m.group(3):
-            found[f"date:{m.group(3)}-{m.group(4)}"] = m.group(0)
-        else:  # 03/2021 or 3.2021
-            found[f"date:{m.group(6)}-{int(m.group(5)):02d}"] = m.group(0)
+        g = m.groupdict()
+        if g["name"] or g["range"]:
+            month = MONTHS.index((g["name"] or g["range"])[:3].lower()) + 1
+            year = g["name_year"] or g["range_year"]
+        else:
+            month = int(g["iso_month"] or g["month"] or g["dot_month"])
+            year = g["iso_year"] or g["year"] or g["dot_year"]
+        found[f"date:{year}-{month:02d}"] = m.group(0).strip(" -–—")
     return found, DATE.sub(PLACEHOLDER, text)
 
 
@@ -106,12 +115,15 @@ def _facts(text: str) -> dict[str, str]:
     facts |= _numbers(text)
     text = NUMBER.sub(PLACEHOLDER, text)  # so `12k` isn't read again as a name
     sentence_start = True
-    # Punctuation-only pieces count too: a lone "." left where a number was still ends a sentence.
-    for word in filter(None, WORD_SPLIT.split(text)):
+    # Split keeping the separators: "Corp., Kafka" does not end a sentence, the comma shows it goes on.
+    pieces = re.split(f"({WORD_SPLIT.pattern})", text)
+    for word, after in zip(pieces[::2], [*pieces[1::2], ""], strict=True):
+        if not word:
+            continue  # punctuation-only pieces still count: a lone "." left where a number was ends a sentence
         if _is_name(word, sentence_start):
             core = word.strip(EDGE_PUNCTUATION)
             facts.setdefault(_name_key(core), core)
-        sentence_start = word.endswith(SENTENCE_END)
+        sentence_start = word.endswith(SENTENCE_END) and not after.lstrip().startswith((",", ";"))
     return facts
 
 
@@ -223,8 +235,8 @@ class Unsupported:
 def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
     """Every fact in the profile that isn't in the CV it was imported from.
 
-    Preferences are left out (they come from the user, not the CV), and so are IDs, references and link
-    labels (never printed: the CV shows the address). A short field (a name, title or skill) is copied
+    Preferences and stories are left out (the user writes them; the CV doesn't hold them), and so are IDs,
+    references and link labels (never printed: the CV shows the address). A short field (a name, title or skill) is copied
     whole, so every word in it must be in the CV. An address (URL, email) must appear whole."""
     known = _known(source_text)
     found: list[Unsupported] = []
@@ -243,6 +255,8 @@ def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
         found.extend(Unsupported(file, entry, a) for a in addresses if not _address_in(a, source_text))
 
     for name, entries in profile.sections.items():
+        if name in USER_WRITTEN:
+            continue
         for entry in entries:
             report(f"{name}.yaml", entry.id, *_field_values(entry))
             for bullet in getattr(entry, "bullets", []):
@@ -252,9 +266,10 @@ def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
     return found
 
 
-PROSE_FIELDS = {"text", "situation", "action", "result"}
+USER_WRITTEN = {"stories"}  # sections the import doesn't copy from the CV
+PROSE_FIELDS = {"text"}
 ADDRESS_FIELDS = {"url", "email"}
-NOT_FACTS = {"id", "proof", "role", "kind", "bullets", "label"}
+NOT_FACTS = {"id", "proof", "bullets", "label"}
 
 
 def _address(value: str) -> str:
@@ -264,8 +279,10 @@ def _address(value: str) -> str:
 
 
 def _address_in(address: str, text: str) -> bool:
-    """Whether the whole address is in the text: github.com/maya is not in github.com/mayalin."""
-    pattern = rf"(?<![\w.@/-]){re.escape(address)}(?![\w/@-]|\.\w)"
+    """Whether the whole address is in the text: github.com/maya is not in github.com/mayalin.
+
+    The text may print it with a scheme, `www.` or a trailing slash: https://www.github.com/maya/."""
+    pattern = rf"(?<![\w.@/-])(?:[a-z]+://)?(?:www\.)?{re.escape(address)}/?(?![\w/@-]|\.\w)"
     return re.search(pattern, text, re.IGNORECASE) is not None
 
 

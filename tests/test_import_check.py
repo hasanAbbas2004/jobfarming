@@ -1,5 +1,7 @@
 import textwrap
 
+import pytest
+
 from jobfarming.profile import load_profile
 from jobfarming.trace import Unsupported, check_source
 
@@ -103,3 +105,69 @@ def test_every_word_of_a_short_field_is_checked_even_in_lowercase(tmp_path):
     skills = "- {id: terraform, name: terraform}\n- {id: python, name: python}\n"
 
     assert check_source(profile(tmp_path, skills=skills), CV) == [Unsupported("skills.yaml", "terraform", "terraform")]
+
+
+def test_an_address_printed_with_a_scheme_www_or_trailing_slash_matches(tmp_path):
+    cv = CV + "https://github.com/mayalin | www.linkedin.com/in/maya/ | GitLab.com/MayaLin\n"
+    contact = CONTACT + (
+        "links:\n"
+        "  - {label: GitHub, url: github.com/mayalin/}\n"
+        "  - {label: LinkedIn, url: https://linkedin.com/in/maya}\n"
+        "  - {label: GitLab, url: https://gitlab.com/mayalin}\n"
+    )
+
+    assert check_source(profile(tmp_path, contact=contact), cv) == []
+
+
+@pytest.mark.parametrize("written", ["March, 2021", "Mar. 2021", "03-2021", "2021/03", "03.2021", "Mar–Jun 2021", "Mar - Jun 2021"])
+def test_a_start_date_matches_however_the_cv_writes_it(tmp_path, written):
+    cv = CV.replace("Mar 2021 – Present", written)
+    experience = EXPERIENCE.replace("end: present", "end: 2021-06") if "Jun" in written else EXPERIENCE
+
+    assert check_source(profile(tmp_path, experience=experience), cv) == []
+
+
+def test_stories_are_not_checked_because_the_user_writes_them(tmp_path):
+    stories = """\
+    - id: billing-story
+      kind: story
+      role: acme
+      title: The Stripe migration
+      situation: Invoices failed for 300 customers
+      action: Moved billing to Stripe in 2022
+      result: Zero failed invoices since
+    """
+
+    assert check_source(profile(tmp_path, stories=stories), CV) == []
+
+
+def test_summary_prose_is_checked_for_facts_not_for_every_word(tmp_path):
+    summary = "- {id: about, text: Backend engineer who cut billing errors by 45%}\n"
+
+    assert check_source(profile(tmp_path, summary=summary), CV) == [Unsupported("summary.yaml", "about", "45%")]
+
+
+def test_a_skills_proof_references_are_not_facts(tmp_path):
+    experience = EXPERIENCE.replace("id: acme-billing", "id: invoice-rewrite")
+    skills = "- {id: python, name: Python, proof: [invoice-rewrite]}\n"
+
+    assert check_source(profile(tmp_path, experience=experience, skills=skills), CV) == []
+
+
+def test_an_end_of_present_needs_no_present_in_the_cv(tmp_path):
+    assert check_source(profile(tmp_path), CV.replace("Present", "Current")) == []
+
+
+def test_names_split_by_bullets_or_semicolons_in_the_cv_are_found(tmp_path):
+    cv = CV.replace("Acme Corp | Berlin, Germany", "Acme Corp•Berlin;Germany·")
+
+    assert check_source(profile(tmp_path), cv) == []
+
+
+def test_a_missing_word_is_reported_once_per_entry(tmp_path):
+    experience = EXPERIENCE.replace("titles: [Senior Engineer]", "titles: [Lead Engineer, Lead Developer]")
+
+    assert check_source(profile(tmp_path, experience=experience), CV) == [
+        Unsupported("experience.yaml", "acme", "Lead"),
+        Unsupported("experience.yaml", "acme", "Developer"),
+    ]
