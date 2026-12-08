@@ -194,6 +194,9 @@ def _read(path: Path, problems: list[Problem]):
     except YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark else ""
+        if "\\t" in str(getattr(e, "problem", "")) or "\t" in str(getattr(e, "problem", "")):
+            problems.append(Problem(path.name, None, f"This file has a tab{where}. YAML indents with spaces only: replace the tab with spaces."))
+            return None
         problems.append(
             Problem(
                 path.name,

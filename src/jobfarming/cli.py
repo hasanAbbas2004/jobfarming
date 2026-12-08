@@ -48,6 +48,14 @@ def _validate(root: Path) -> int:
     return 0
 
 
+def _user_path(root: Path, file: str) -> Path:
+    """A path as the user gave it; a relative one that isn't there from here is read from the repo root."""
+    path = Path(file)
+    if not path.is_absolute() and not path.exists() and (root / path).exists():
+        return root / path
+    return path
+
+
 def _load_checked(root: Path, file: str):
     """The document in `file` and its trace results, or None after printing what's wrong and how to fix it."""
     import json
@@ -55,7 +63,7 @@ def _load_checked(root: Path, file: str):
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.trace import check_document
 
-    path = Path(file)
+    path = _user_path(root, file)
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -108,7 +116,7 @@ def _render(root: Path, file: str) -> int:
     if _print_failures(results):
         print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
         return 1
-    out = Path(file).with_suffix(".html")
+    out = _user_path(root, file).with_suffix(".html")
     try:
         out.write_text(render_cv(document, profile.contact), encoding="utf-8")
     except OSError as e:

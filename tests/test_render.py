@@ -75,3 +75,12 @@ def test_a_title_and_its_dates_stay_apart_when_the_page_is_read_as_plain_text():
     plain = re.sub(r"<[^>]+>", "", render_cv(DOCUMENT, CONTACT))
 
     assert "Tech Lead, Acme Corp Mar 2021 – Present" in plain
+
+
+def test_a_link_written_without_https_is_still_clickable():
+    contact = Contact(name="Maya Lin", links=[Link(label="LinkedIn", url="linkedin.com/in/maya"), Link(label="X", url="not a link")])
+
+    html = render_cv({"sections": []}, contact)
+
+    assert '<a href="https://linkedin.com/in/maya">linkedin.com/in/maya</a>' in html
+    assert 'href="https://not' not in html

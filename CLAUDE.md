@@ -44,7 +44,7 @@ User data lives in `data/` at the repo root: `data/profile/` (one YAML file per 
 
 ## Testing
 
-Development is test-first (red, then green), one test per cycle. Tests go only at seams agreed with the user beforehand, through public interfaces, using real temp folders rather than mocks. Mocks are only for system boundaries, such as saved HTTP responses for the job fetcher. Agreed so far: setup, the health check, the profile store (`load_profile`, `validate`, `add_entry`), the trace checker (`check_lines`, `check_document`, `check_source`) and the renderer (`render_cv`). Planned: job fetcher.
+Development is test-first (red, then green), one test per cycle. Tests go only at seams agreed with the user beforehand, through public interfaces, using real temp folders rather than mocks. Mocks are only for system boundaries, such as saved HTTP responses for the job fetcher. Agreed so far: setup, the health check, the profile store (`load_profile`, `validate`, `add_entry`), the trace checker (`check_lines`, `check_document`, `check_source`), the renderer (`render_cv`), and the CLI (`main([...])` run in a temp repo, a few tests for exit codes and output). Agreed for #7: the job store, the fit report check (evidence cites real profile IDs, a deal-breaker forces Skip) and the fit report renderer. Planned: job fetcher.
 
 After a change to setup or packaging, verify on a fresh clone as well. Tests running in the working copy can pass even when files are missing from git.
 

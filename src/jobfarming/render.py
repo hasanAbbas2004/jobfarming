@@ -1,5 +1,6 @@
 """Renderer: turn a checked CV document into one self-contained, ATS-safe HTML page."""
 
+import re
 from html import escape
 from pathlib import Path
 
@@ -15,7 +16,12 @@ def _text(line) -> str:
     return escape(str(line or ""))
 
 
+BARE_DOMAIN = re.compile(r"^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(/\S*)?$", re.IGNORECASE)
+
+
 def _link(label: str, url: str) -> str:
+    if BARE_DOMAIN.match(url):  # printed on the CV as linkedin.com/in/maya: still a web address
+        url = f"https://{url}"
     if url.startswith(("https://", "http://", "mailto:")):
         return f'<a href="{escape(url)}">{escape(label)}</a>'
     return escape(label)  # anything else (javascript:, file:) is shown, never linked

@@ -300,7 +300,8 @@ def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
             if key not in reported and not _is_known(key, known):
                 found.append(Unsupported(file, entry, shown))
                 reported.add(key)
-        found.extend(Unsupported(file, entry, a) for a in addresses if not _address_in(a, source_text))
+        flagged = (re.sub(r"^[a-z]+://", "", a, flags=re.IGNORECASE).rstrip("/") for a in addresses if not _address_in(_address(a), source_text))
+        found.extend(Unsupported(file, entry, a) for a in flagged)  # as the profile writes it, so the user can find it
 
     for name, entries in profile.sections.items():
         if name in USER_WRITTEN:
@@ -342,7 +343,7 @@ def _field_values(model) -> tuple[list[str], list[str], list[str]]:
         if value is None:
             return
         if field_name in ADDRESS_FIELDS:
-            addresses.append(_address(str(value)))
+            addresses.append(str(value).strip())
         else:
             (prose if field_name in PROSE_FIELDS else short).append(str(value))
 

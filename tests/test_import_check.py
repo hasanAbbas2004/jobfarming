@@ -190,3 +190,9 @@ def test_an_address_inside_a_longer_domain_is_not_a_match(tmp_path):
 
 def test_an_email_written_as_a_mailto_link_in_the_cv_matches(tmp_path):
     assert check_source(profile(tmp_path), CV.replace("maya@example.com", "mailto:maya@example.com")) == []
+
+
+def test_a_flagged_address_is_shown_as_the_profile_writes_it(tmp_path):
+    contact = CONTACT + "links:\n  - {label: GitHub, url: https://www.GitHub.com/MayaLin/}\n"
+
+    assert check_source(profile(tmp_path, contact=contact), CV) == [Unsupported("contact.yaml", None, "www.GitHub.com/MayaLin")]
