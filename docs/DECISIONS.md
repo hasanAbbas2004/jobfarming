@@ -1,0 +1,97 @@
+# jobfarming: decisions so far
+
+## Product
+- Public repo, for anyone to use. MIT license (proposed). English only.
+- One profile per install.
+- Everything starts from a **master profile** that the user can edit. A master CV can be generated from it. The profile is the only source of facts behind every output.
+- The profile is a **career journal that grows over time**, not just a CV. It holds:
+  - contact details, headline, summary
+  - experience (roles, with alternative titles for hybrid roles), projects, education, certifications
+  - skills, each linked to the entries that prove it
+  - a story bank, metrics, key decisions
+  - preferences: target roles, locations, minimum salary, work authorization, deal-breakers
+
+  Users keep adding to it while they work, so they have plenty to draw on when they apply later.
+- **Quick capture:** `/jobfarming log "..."` files a new achievement or story into the right section with an id, asking a follow-up question if a fact is missing.
+- The master CV uses the same template, renderer and tracing as the tailored CVs.
+- **CV import:** Claude reads the user's CV file and writes the profile directly (lean option). Checking the profile against quotes from the original CV is future work.
+- The profile shows **what's missing**. When an output needs a fact the profile doesn't have, Claude asks the user to fill the gap instead of inventing it.
+
+## Architecture
+- **The LLM is Claude Code.** jobfarming makes no API calls of its own.
+- **No user interface.** Everything runs inside a Claude Code session. Commands are the only interface, since users need Claude Code anyway.
+- Files on disk are the only source of truth. Prompts live in Markdown files.
+- Language: Python, for the parts that need code.
+- Prerequisites: Claude Code and `uv`. One-command setup, `uv run setup`, installs dependencies and Chromium, creates `data/` from templates and runs a self-check. The README gives the setup steps and a basic check that everything works.
+- User data lives in a gitignored data folder and is never committed.
+- **The user clones the repo and runs Claude Code inside it.** The skill lives in `.claude/skills/`, and data lives in `data/`.
+- **One command, `/jobfarming`.** It handles subcommands and plain language, and loads one prompt file per task.
+- The profile is a `profile/` folder with one YAML file per section (`experience.yaml`, `stories.yaml`, `skills.yaml`, `preferences.yaml`, ...). Pydantic checks the format, and every entry has a stable `id`.
+
+## Job intake (v1)
+- The user pastes a job description or gives a URL for one posting.
+- For a URL, a small Python fetcher calls the public Greenhouse, Ashby or Lever API when the URL belongs to one of them. Otherwise Claude fetches the page itself. If that fails, it asks the user to paste the text.
+- Search preferences are set and updated by the user through Claude, before or during the job search.
+
+## Per-job outputs
+- **Every job added gets a fit report automatically.** If one already exists, it is reused. It contains:
+  - a breakdown of the job's requirements against the profile, which the CV, interview prep and gap notes build on
+  - a deal-breaker check
+  - a verdict, **Go**, **Maybe** or **Skip**, with one sentence explaining why. No numeric score in v1.
+- Outputs are snapshots: editing the profile doesn't regenerate them. Re-running an output overwrites it, with no version history.
+- CV template: one page where possible, single column, standard section headings, no tables or images, so applicant-tracking systems can read it.
+- **Only for jobs the user selects or shortlists** (by hand or by asking the agent):
+  - a tailored CV
+  - a cover letter
+  - answers to application questions: common questions are generated, and the user pastes the specific ones
+- The CV is generated only for jobs the user picks and asks for. One template.
+- Output formats (no Markdown):
+  - CV and cover letter: **PDF and HTML**
+  - application answers: `.txt`, ready to copy
+  - fit report and interview prep: HTML
+- PDFs are made with Playwright (Chromium).
+- Each job gets its own folder, `data/jobs/<slug>/`, holding the job description, fit report, outputs and a small `state.yaml` (date, and which outputs exist). No shortlist flag in v1; it returns with discovery in v1.1.
+
+## Trust and safety
+- **Every generated line traces back to a profile entry.** This is a checked mechanism, not just a prompt rule.
+- **Rewording is allowed, but facts are locked.** Every number, date, company, title and tool in a generated line must appear in the profile entries it cites.
+- **When a line fails the check,** Claude rewrites it from the cited entries, up to 2 tries. A line that still fails is removed and listed in a "needs your input" note asking the user for the missing fact.
+- Nothing is ever submitted, sent or delivered by the tool. It produces content; the user delivers it.
+- **Privacy:** the profile leaves the machine only through the user's own Claude Code session. The job-system APIs receive only the job URL. The README says so.
+- Basic protection against prompt injection in v1: job descriptions and pages are treated as untrusted, and tools are limited. Stricter security is future work.
+
+## Interview prep: v1 covers the technical stage only
+The technical stage means **questions about the job itself, for any profession**. A sales role gets questions like "what is a conversion rate" or "how do you open a cold call". An engineering role gets engineering questions.
+- Guidelines
+- What to prepare beforehand
+- What to revise (already in the CV)
+- What to learn (not in the CV)
+- Mock interview questions, listed in the prep document
+- An interactive mock interview session in Claude Code, started by command. Afterwards Claude saves a summary to the job's folder (questions, what went well, what to fix) and, with the user's OK, adds strong answers to the story bank.
+
+## Deferred: revisit after v1 (IMPORTANT)
+These were cut from v1 to keep it lean, but they are planned. Revisit them first.
+- **Discovery (v1.1):**
+  - Users add career-page links, and each link is validated before it is saved (can we actually extract jobs from it?). Saved links are reused in future scans.
+  - Start with the Greenhouse, Ashby and Lever APIs only. Generic CSS-selector recipes for other career pages come later.
+  - Scans run only when asked, with keyword filtering (title, location, posting age) by default.
+  - A Claude triage of scan results runs only when asked.
+  - Respect rate limits.
+- **Shortlist flag and 0–100 fit score:** return with discovery, when many jobs need ranking. Use one overall judgment over the dimensions skills, experience level, domain, preferences fit and gaps or risks, with a default threshold of 70 (apply) and 50 (maybe).
+- **Outreach drafts:** referral requests and a note to the hiring manager. Right after v1.
+- **Per-department scoring weights:** cut as overkill for now. Reconsider only if overall scores prove unreliable.
+- **Global install:** the skill installed globally, with data in a home folder such as `~/.jobfarming/`, so it works from any folder.
+
+## Out of scope for now (future work)
+- Interview stages other than technical: HR (workplace, hours, timing, logistics), hiring manager, behavioural, final.
+- Profile improvement: guided prompts to add more detail and write stories.
+- CV import with quotes from the original CV, checked against it.
+- Scheduled scans.
+- Application tracking or pipeline board.
+- A localhost page or other user interface.
+- Cross-platform polish.
+- Stricter security against prompt injection.
+- Languages other than English.
+
+## Development tooling (not a feature)
+- A small set of test cases for the prompts (sample jobs and profiles with expected results), run whenever the prompts change.
