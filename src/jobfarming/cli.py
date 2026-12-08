@@ -5,7 +5,16 @@ import sys
 from pathlib import Path
 
 from jobfarming.health import health_check
-from jobfarming.setup import run_setup
+from jobfarming.setup import SetupError, run_setup
+
+
+def _repo_root(start: Path) -> Path | None:
+    """The jobfarming checkout containing `start`, so data never lands in a subfolder."""
+    for folder in (start, *start.parents):
+        project = folder / "pyproject.toml"
+        if project.is_file() and 'name = "jobfarming"' in project.read_text(encoding="utf-8"):
+            return folder
+    return None
 
 
 def _report(root: Path) -> int:
@@ -25,9 +34,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor", help="Check that everything is ready to use.")
     args = parser.parse_args(argv)
 
-    root = Path.cwd()
+    root = _repo_root(Path.cwd())
+    if root is None:
+        print("[FAIL] Run this from inside your jobfarming folder (the cloned repo).")
+        return 1
     if args.command == "setup":
-        run_setup(root)
+        try:
+            run_setup(root)
+        except SetupError as e:
+            print(f"[FAIL] setup: {e}")
+            return 1
         print(f"Data area ready at {root / 'data'}")
     return _report(root)
 

@@ -1,5 +1,7 @@
+import pytest
+
 from jobfarming.health import health_check
-from jobfarming.setup import run_setup
+from jobfarming.setup import SetupError, run_setup
 
 
 def failures(checks):
@@ -42,3 +44,21 @@ def test_missing_dependency_is_reported_with_fix(tmp_path):
     failed = failures(checks)
     assert [c.name for c in failed] == ["dependency: no_such_module_xyz"]
     assert "uv sync" in failed[0].fix
+
+
+def test_data_file_in_the_way_is_reported_with_a_fix_that_works(tmp_path):
+    (tmp_path / "data").write_text("not a folder", encoding="utf-8")
+
+    failed = failures(health_check(tmp_path))
+
+    assert [c.name for c in failed] == ["data area"]
+    assert "not a folder" in failed[0].fix
+
+
+def test_setup_with_a_data_file_in_the_way_fails_with_a_fix(tmp_path):
+    (tmp_path / "data").write_text("not a folder", encoding="utf-8")
+
+    with pytest.raises(SetupError) as err:
+        run_setup(tmp_path)
+
+    assert "not a folder" in str(err.value)

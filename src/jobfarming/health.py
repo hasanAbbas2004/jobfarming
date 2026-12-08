@@ -1,6 +1,7 @@
 """Health check: is this install ready to use?"""
 
 import importlib.util
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,11 @@ def _dependency(module: str) -> Check:
 
 
 def _data_area(root: Path) -> Check:
-    if (root / "data").is_dir():
+    data = root / "data"
+    if data.is_dir():
         return Check("data area", True)
+    if os.path.lexists(data):
+        return Check(
+            "data area", False, f"`{data}` exists but is not a folder. Move or rename it, then run setup."
+        )
     return Check("data area", False, "Run `uv run jobfarming setup` to create it.")
