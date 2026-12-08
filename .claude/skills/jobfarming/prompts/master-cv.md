@@ -42,7 +42,7 @@ Write `data/master-cv/cv.json` (create the folder if needed; replace the file if
 ```
 
 - **A line** is `{"text": ..., "cites": [IDs]}`. Every line that states anything about the user cites the profile entries it comes from: a role ID, a bullet ID, a skill ID, and so on. Cite every entry a line draws a fact from.
-- **Headings and labels** are plain strings, not lines: they cite nothing, so they must state nothing new. Any name or number in one must be somewhere in the profile (its comments included); `trace` fails one that isn't. A skill group's name (like `AI & LLMs`, usually a comment in `skills.yaml`) is a label: put it in the item's `title` as a plain string, and the skills in `text`. An item with only `title` and `text` prints on one line.
+- **Headings and labels** are plain strings, not lines: they cite nothing, so they state nothing. A `heading` uses only usual CV section words (Summary, Experience, Technical Skills). The only label is a skill group's name: put it in the `title` of an item that holds just `title` and `text`, written exactly as its comment line in `skills.yaml` (`# AI & LLMs` gives `AI & LLMs`), with the skills as a cited line in `text`. Every other `title` (a role, a project) is a cited line, not a plain string. An item with only `title` and `text` prints on one line. `trace` fails a heading or label that breaks these rules.
 - **Contact details are not in the document.** The renderer takes them from `contact.yaml` itself.
 - **Item fields** are all optional: `title`, `dates`, `meta` (place, organization, short context), `text` (a paragraph) and `bullets`.
 - **Section order:** Summary, Experience, Projects, Skills, Education, Certifications, Languages. Leave out a section the profile has nothing for. Use these standard headings; they are what applicant tracking systems look for.
@@ -60,7 +60,7 @@ Write `data/master-cv/cv.json` (create the folder if needed; replace the file if
 
 Run `uv run jobfarming trace data/master-cv/cv.json`. For each `[FAIL]` line:
 
-1. Rewrite it using only its cited entries (or cite the entry that really holds the fact; never add a citation just to make a word pass), then run `trace` again. A failing heading or label: use the profile's own words for it.
+1. Rewrite it using only its cited entries (or cite the entry that really holds the fact; never add a citation just to make a word pass), then run `trace` again. A failing heading: use a standard section name. A failing label: use the skill group's comment line exactly, or drop the label.
 2. Allow at most **2 rewrites** per line.
 3. If it still fails, remove the line and record it in `data/master-cv/needs-your-input.txt`.
 

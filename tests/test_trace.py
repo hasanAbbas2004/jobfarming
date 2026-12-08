@@ -308,3 +308,10 @@ def test_a_name_after_an_abbreviation_and_a_separator_is_checked(tmp_path, separ
     result = check(tmp_path, f"Built tools at Acme Corp. {separator} Kafka", ["acme"])
 
     assert result.reasons == ["`Kafka` is not in the cited entries (acme)."]
+
+
+def test_a_skills_proof_counts_for_a_role_and_the_roles_own_bullets(tmp_path):
+    skills = "- {id: kafka, name: Kafka, proof: [acme]}\n- {id: postgres, name: PostgreSQL, proof: [acme-billing]}\n"
+    lines = [Line("Cut errors with Kafka", ["acme-billing", "kafka"]), Line("Ran PostgreSQL at Acme Corp", ["acme", "postgres"])]
+
+    assert [r.status for r in check_lines(lines, profile(tmp_path, skills=skills))] == ["pass", "pass"]

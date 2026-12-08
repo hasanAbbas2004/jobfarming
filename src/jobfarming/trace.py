@@ -180,7 +180,8 @@ def _check(line: Line, profile: Profile) -> Result:
     # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
     unproven = set()
     if any(i not in skills for i in cited):
-        unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & set(cited)}
+        related = set().union(*(profile.family(i) for i in cited))  # a role and its bullets prove alike
+        unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
     known = _known("\n".join(_source_text(profile.get(i)) for i in cited if i not in unproven))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
     for key, shown in _facts(line.text).items():

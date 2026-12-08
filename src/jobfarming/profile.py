@@ -145,14 +145,22 @@ class Profile:
         self.contact: Contact | None = singles.get("contact")
         self.preferences: Preferences | None = singles.get("preferences")
         self._by_id: dict[str, Entry] = {}
+        self._family: dict[str, set[str]] = {}  # an entry and its bullets, or a bullet and its entry
         for entries in sections.values():
             for entry in entries:
                 self._by_id[entry.id] = entry
+                bullet_ids = {b.id for b in getattr(entry, "bullets", [])}
+                self._family[entry.id] = {entry.id} | bullet_ids
                 for bullet in getattr(entry, "bullets", []):
                     self._by_id[bullet.id] = bullet
+                    self._family[bullet.id] = {bullet.id, entry.id}
 
     def get(self, entry_id: str) -> Entry | None:
         return self._by_id.get(entry_id)
+
+    def family(self, entry_id: str) -> set[str]:
+        """The entry's ID with its bullets' IDs, or a bullet's ID with its entry's: they are about the same work."""
+        return self._family.get(entry_id, {entry_id})
 
 
 def profile_folder(root: Path) -> Path:
