@@ -1,8 +1,7 @@
 import re
-import unicodedata
 
 from jobfarming.profile import Profile
-from jobfarming.trace import Line, Result, check_lines, facts_in, unbacked
+from jobfarming.trace import Line, Result, check_lines, facts_in, quoted_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
@@ -12,8 +11,8 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
     """Every problem in a fit report, as (place in the report, result), in the same form as `check_document`."""
     found: list[tuple[str, Result]] = []
 
-    def fail(where: str, node, why: str):
-        found.append((where, Result(Line(str(node)), "fail", [why])))
+    def fail(where: str, node, *why: str):
+        found.append((where, Result(Line(str(node)), "fail", list(why))))
 
     requirements = report.get("requirements")
     if not isinstance(requirements, list) or not requirements:
@@ -28,11 +27,9 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
         wording = NICE_TO_HAVE.sub("", item["requirement"])
         invented = unbacked(wording, description)
         if invented:
-            found.append((where, Result(Line(item["requirement"]), "fail", [
-                f"`{fact}` is not in the job description. Write the requirement in the job's own words." for fact in invented
-            ])))
+            fail(where, item["requirement"], *(f"`{fact}` is not in the job description. Write the requirement in the job's own words." for fact in invented))
         has_evidence, is_gap = "evidence" in item, item.get("gap") is True
-        must_have_gaps += is_gap and not NICE_TO_HAVE.search(item["requirement"])
+        must_have_gaps += is_gap and wording == item["requirement"]
         if has_evidence == is_gap:
             fail(where, item, 'give a requirement either `evidence` (a line citing profile entries) or `"gap": true`, not both or neither.')
         elif has_evidence:
@@ -56,7 +53,7 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
             fail(where, hit, f"`{hit['preference']}` is not a preference you set. Use one of: {', '.join(set_preferences) or 'none set yet'}.")
         elif not hit["job_says"].strip():
             fail(where, hit, "quote the words of the job that break the preference, such as `on-site in Berlin`.")
-        elif _loose_key(hit["job_says"]) not in _loose_key(description):
+        elif not quoted_in(hit["job_says"], description):
             fail(where, hit, f"`{hit['job_says']}` isn't in the job description. Quote the job's own words.")
 
     verdict = report.get("verdict")
@@ -94,10 +91,3 @@ def _line(node) -> Line | None:
         return None
     return Line(node["text"], node["cites"])
 
-
-def _loose_key(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).translate(TYPOGRAPHIC_TO_ASCII)
-    return " ".join(text.lower().split())
-
-
-TYPOGRAPHIC_TO_ASCII = str.maketrans({c: '"' for c in "“”„«»"} | {c: "'" for c in "‘’‚"} | {c: "-" for c in "‐‑‒–—−"})

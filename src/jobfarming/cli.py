@@ -78,7 +78,7 @@ def _load_checked(root: Path, file: str):
     try:
         profile = load_profile(root)
     except ProfileInvalid as e:
-        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        print(_profile_invalid(e))
         return None
     return document, profile, check_document(document, profile)
 
@@ -142,7 +142,7 @@ def _check_import(root: Path) -> int:
         profile = load_profile(root)
         text = "\n".join(f.read_text(encoding="utf-8-sig") for f in files)  # -sig: Windows tools often add a BOM
     except ProfileInvalid as e:
-        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        print(_profile_invalid(e))
         return 1
     except (OSError, UnicodeDecodeError) as e:
         print(f"[FAIL] A file in {source} can't be read ({e}). Save it again as UTF-8 text.")
@@ -162,7 +162,7 @@ def _check_import(root: Path) -> int:
 
 
 def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
-    from jobfarming.jobs import JobError, add_job, load_job
+    from jobfarming.jobs import JobError, add_job, fit_status
 
     path = _user_path(root, description_file)
     try:
@@ -180,14 +180,13 @@ def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
         return 1
     if job.created:
         print(f"Saved the job in {job.folder}")
-    else:
-        if "fit-report" in load_job(job.folder).get("outputs", []):
-            report = "It already has a fit report: reuse it."
-        elif (job.folder / "fit.json").exists():
-            report = "Its fit.json hasn't passed the check yet: run `fit` on it and fix what fails."
-        else:
-            report = "It has no fit report yet."
-        print(f"This job is already saved in {job.folder}; nothing was changed. {report}")
+        return 0
+    report = {
+        "done": "It already has a fit report: reuse it.",
+        "unchecked": "Its fit.json hasn't passed the check yet: run `fit` on it and fix what fails.",
+        "none": "It has no fit report yet.",
+    }[fit_status(job.folder)]
+    print(f"This job is already saved in {job.folder}; nothing was changed. {report}")
     return 0
 
 
@@ -195,7 +194,7 @@ def _fit(root: Path, job: str) -> int:
     import json
 
     from jobfarming.fit import check_fit
-    from jobfarming.jobs import JobError, load_job, record_output
+    from jobfarming.jobs import FIT_REPORT, JobError, load_job, record_output
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.render import render_fit_report
 
@@ -212,36 +211,33 @@ def _fit(root: Path, job: str) -> int:
         print(f"[FAIL] {e}")
         return 1
     except ProfileInvalid as e:
-        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        print(_profile_invalid(e))
         return 1
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         print(f"[FAIL] Can't read the job's files in {folder} ({e}). Write fit.json again as JSON.")
         return 1
-    if not isinstance(report, dict):
-        print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
-        return _fit_not_done(folder)
-    if _print_failures(check_fit(report, profile, description)):
-        print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
-        return _fit_not_done(folder)
+    passed = False
     out = folder / "fit.html"
     try:
-        out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
-        record_output(folder, "fit-report")
+        if not isinstance(report, dict):
+            print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
+        elif _print_failures(check_fit(report, profile, description)):
+            print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
+        else:
+            out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
+            passed = True
+        record_output(folder, FIT_REPORT, done=passed)
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    if not passed:
         return 1
     print(f"Verdict: {report['verdict']}. Written to {out}")
     return 0
 
 
-def _fit_not_done(folder: Path) -> int:
-    from jobfarming.jobs import record_output
-
-    try:
-        record_output(folder, "fit-report", done=False)
-    except OSError as e:
-        print(f"[FAIL] Can't update {e.filename} ({e.strerror}). Close it if it's open in another program.")
-    return 1
+def _profile_invalid(e) -> str:
+    return f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them."
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,6 +1,7 @@
 """Trace checker: confirm every fact in a generated line appears in the profile entries it cites. No AI."""
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -140,6 +141,19 @@ def unbacked(text: str, source: str) -> list[str]:
     return [shown for key, shown in _facts(text).items() if not _is_known(key, known)]
 
 
+def quoted_in(quote: str, source: str) -> bool:
+    """Whether `source` holds `quote`, ignoring case, spacing, and which quote marks and dashes are used."""
+    return _loose_key(quote) in _loose_key(source)
+
+
+TYPOGRAPHIC_TO_ASCII = str.maketrans({c: '"' for c in "“”„«»"} | {c: "'" for c in "‘’‚"} | {c: "-" for c in "‐‑‒–—−"})
+
+
+def _loose_key(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).translate(TYPOGRAPHIC_TO_ASCII)
+    return " ".join(text.lower().split())
+
+
 def _known(text: str) -> set[str]:
     """Everything a line citing this text may use: its dates, numbers and words, in normalized form.
 
@@ -164,6 +178,7 @@ ID_FIELDS = {"id", "proof"}
 
 
 def _source_text(entry) -> str:
+    """Every value written in an entry, its bullets included, except the IDs."""
     values = []
 
     def walk(value):
@@ -339,7 +354,7 @@ def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
 USER_WRITTEN = {"stories"}  # sections the import doesn't copy from the CV
 PROSE_FIELDS = {"text"}
 ADDRESS_FIELDS = {"url", "email"}
-NOT_FACTS = {"id", "proof", "bullets", "label"}
+NOT_FACTS = ID_FIELDS | {"bullets", "label"}
 
 
 def _address(value: str) -> str:

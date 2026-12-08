@@ -102,11 +102,17 @@ def _write_state(folder: Path, state: dict) -> None:
 def record_output(folder: Path, name: str, done: bool = True) -> None:
     """Note in the job's state file that an output (such as `fit-report`) is done, or with done=False, that it no longer is."""
     state = load_job(folder)
-    outputs = state["outputs"]
-    if done and name not in outputs:
-        outputs.append(name)
-    elif not done and name in outputs:
-        outputs.remove(name)
-    else:
+    if (name in state["outputs"]) == done:
         return
+    state["outputs"] = [*state["outputs"], name] if done else [o for o in state["outputs"] if o != name]
     _write_state(Path(folder), state)
+
+
+FIT_REPORT = "fit-report"
+
+
+def fit_status(folder: Path) -> str:
+    """`done` once a fit report has passed its check, `unchecked` while its fit.json hasn't, or `none`."""
+    if FIT_REPORT in load_job(folder)["outputs"]:
+        return "done"
+    return "unchecked" if (Path(folder) / "fit.json").exists() else "none"

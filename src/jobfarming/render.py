@@ -102,8 +102,8 @@ def render_fit_report(report: dict, company: str, role: str) -> str:
         f'<li><strong>{escape(PREFERENCE_NAMES.get(h["preference"], h["preference"]))}</strong>: the job says “{escape(h["job_says"])}”</li>'
         for h in report.get("deal_breakers", [])
     )
-    found = f"<ul>\n{hits}\n</ul>" if hits else '<p class="none">The job breaks none of your preferences.</p>'
-    breakers = f'<section class="deal-breakers">\n<h2>Deal-breakers</h2>\n{found}\n</section>'
+    hit_list = f"<ul>\n{hits}\n</ul>" if hits else '<p class="none">The job breaks none of your preferences.</p>'
+    breakers = f'<section class="deal-breakers">\n<h2>Deal-breakers</h2>\n{hit_list}\n</section>'
     requirements = report.get("requirements", [])
     summary = f'<p class="summary">Evidence for {sum(1 for r in requirements if r.get("evidence"))} of {len(requirements)} requirements.</p>'
     rows = []
@@ -111,11 +111,11 @@ def render_fit_report(report: dict, company: str, role: str) -> str:
         evidence = item.get("evidence")
         if evidence:
             cites = ", ".join(escape(c) for c in evidence.get("cites", []))
-            found = f'<p class="evidence">{_text(evidence)} <span class="cites">({cites})</span></p>'
+            evidence_html = f'<p class="evidence">{_text(evidence)} <span class="cites">({cites})</span></p>'
             mark = '<span class="mark met">Evidence</span>'
         else:
-            found, mark = "", '<span class="mark gap">Gap</span>'
-        rows.append(f'<li class="requirement">{mark} <strong>{escape(item.get("requirement", ""))}</strong>\n{found}</li>')
+            evidence_html, mark = "", '<span class="mark gap">Gap</span>'
+        rows.append(f'<li class="requirement">{mark} <strong>{escape(item.get("requirement", ""))}</strong>\n{evidence_html}</li>')
     css = (TEMPLATES / "fit.css").read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="en">

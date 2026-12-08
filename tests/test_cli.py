@@ -57,18 +57,29 @@ def test_render_from_a_subfolder_writes_the_html_next_to_the_document(tmp_path, 
     assert (root / "data" / "master-cv" / "cv.html").is_file()
 
 
-def test_add_job_then_fit_writes_the_report_and_adding_it_again_reuses_it(tmp_path, monkeypatch, capsys):
-    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n", preferences="locations: [Remote]\n")
-    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python. Remote.\n", encoding="utf-8")
-    assert main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]) == 0
+PYTHON = "- {id: python, name: Python}\n"
+ADD_GLOBEX = ["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]
+GOOD_REPORT = {
+    "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
+    "deal_breakers": [],
+    "verdict": "Go",
+    "reason": {"text": "Every requirement has evidence.", "cites": []},
+}
+
+
+def add_globex(root, report=None, encoding="utf-8"):
+    """Add the Globex job from a pasted file and, if given, write its fit.json; returns the job's folder."""
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
+    assert main(ADD_GLOBEX) == 0
     folder = root / "data" / "jobs" / "globex-backend-engineer"
-    report = {
-        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
-        "deal_breakers": [],
-        "verdict": "Go",
-        "reason": {"text": "Every requirement has evidence.", "cites": ["python"]},
-    }
-    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8-sig")
+    if report is not None:
+        (folder / "fit.json").write_text(json.dumps(report), encoding=encoding)
+    return folder
+
+
+def test_add_job_then_fit_writes_the_report_and_adding_it_again_reuses_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT, encoding="utf-8-sig")
     capsys.readouterr()
 
     assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
@@ -76,23 +87,13 @@ def test_add_job_then_fit_writes_the_report_and_adding_it_again_reuses_it(tmp_pa
     assert (folder / "fit.html").is_file()
     assert "fit-report" in (folder / "state.yaml").read_text(encoding="utf-8")
 
-    capsys.readouterr()
-    assert main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]) == 0
+    assert main(ADD_GLOBEX) == 0
     assert capsys.readouterr().out == f"This job is already saved in {folder}; nothing was changed. It already has a fit report: reuse it.\n"
 
 
 def test_fit_refuses_a_report_with_a_failing_line(tmp_path, monkeypatch, capsys):
-    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
-    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
-    main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"])
-    folder = root / "data" / "jobs" / "globex-backend-engineer"
-    report = {
-        "requirements": [{"requirement": "Python", "evidence": {"text": "Python and Kafka", "cites": ["python"]}}],
-        "deal_breakers": [],
-        "verdict": "Go",
-        "reason": {"text": "Every requirement has evidence.", "cites": ["python"]},
-    }
-    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, {**GOOD_REPORT, "requirements": [{"requirement": "Python", "evidence": {"text": "Python and Kafka", "cites": ["python"]}}]})
     capsys.readouterr()
 
     assert main(["fit", str(folder)]) == 1
@@ -101,23 +102,15 @@ def test_fit_refuses_a_report_with_a_failing_line(tmp_path, monkeypatch, capsys)
 
 
 def test_fit_explains_a_missing_or_broken_file_instead_of_crashing(tmp_path, monkeypatch, capsys):
-    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
-    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
-    main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"])
-    folder = root / "data" / "jobs" / "globex-backend-engineer"
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
     state = (folder / "state.yaml").read_text(encoding="utf-8")
-    good = json.dumps({
-        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
-        "deal_breakers": [],
-        "verdict": "Go",
-        "reason": {"text": "Every requirement has evidence.", "cites": []},
-    })
 
     for fit_json, state_yaml, says in [
         (None, state, "doesn't exist"),
         ("{not json", state, "as JSON"),
         ("[]", state, "one JSON object"),
-        (good, "company: [unclosed\n", "add the job again"),
+        (json.dumps(GOOD_REPORT), "company: [unclosed\n", "add the job again"),
     ]:
         (folder / "fit.json").unlink(missing_ok=True)
         if fit_json is not None:
@@ -151,55 +144,32 @@ def test_add_job_reads_a_bom_file_from_a_subfolder_and_refuses_an_empty_file_or_
         assert out.startswith("[FAIL]") and says in out, out
 
 
-
-
 def test_adding_a_job_again_counts_its_fit_report_only_once_it_has_passed_the_check(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
-    (root / "pasted.txt").write_text("Backend Engineer at Globex.\n", encoding="utf-8")
-    add = ["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]
-    main(add)
-    (root / "data" / "jobs" / "globex-backend-engineer" / "fit.json").write_text("{}", encoding="utf-8")
+    add_globex(root, {})
     capsys.readouterr()
 
-    assert main(add) == 0
+    assert main(ADD_GLOBEX) == 0
     out = capsys.readouterr().out
     assert "hasn't passed the check" in out and "reuse it" not in out
 
 
 def test_a_fit_report_that_fails_a_later_check_no_longer_counts_as_done(tmp_path, monkeypatch, capsys):
-    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
-    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
-    add = ["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]
-    main(add)
-    folder = root / "data" / "jobs" / "globex-backend-engineer"
-    report = {
-        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
-        "deal_breakers": [],
-        "verdict": "Go",
-        "reason": {"text": "Every requirement has evidence.", "cites": []},
-    }
-    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
     assert main(["fit", str(folder)]) == 0
-    (folder / "fit.json").write_text(json.dumps({**report, "verdict": "Perhaps"}), encoding="utf-8")
+    (folder / "fit.json").write_text(json.dumps({**GOOD_REPORT, "verdict": "Perhaps"}), encoding="utf-8")
     assert main(["fit", str(folder)]) == 1
     capsys.readouterr()
 
-    main(add)
+    main(ADD_GLOBEX)
 
     assert "hasn't passed the check" in capsys.readouterr().out
 
 
 def test_fit_explains_a_state_file_it_cant_update_instead_of_crashing(tmp_path, monkeypatch, capsys):
-    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
-    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
-    main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"])
-    folder = root / "data" / "jobs" / "globex-backend-engineer"
-    (folder / "fit.json").write_text(json.dumps({
-        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
-        "deal_breakers": [],
-        "verdict": "Go",
-        "reason": {"text": "Every requirement has evidence.", "cites": []},
-    }), encoding="utf-8")
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
     state = folder / "state.yaml"
     state.chmod(stat.S_IREAD)
     capsys.readouterr()
