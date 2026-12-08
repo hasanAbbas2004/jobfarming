@@ -139,9 +139,9 @@ SINGLES: dict[str, type[_Model]] = {"contact": Contact, "preferences": Preferenc
 
 
 class Profile:
-    def __init__(self, sections: dict[str, list[Entry]], singles: dict[str, _Model], comments: str = ""):
+    def __init__(self, sections: dict[str, list[Entry]], singles: dict[str, _Model], comments: list[str] | None = None):
         self.sections = sections
-        self.comments = comments  # the files' comment text, such as the name of a group of skills
+        self.comments = comments or []  # whole-line comments, such as the name of a group of skills
         self.contact: Contact | None = singles.get("contact")
         self.preferences: Preferences | None = singles.get("preferences")
         self._by_id: dict[str, Entry] = {}
@@ -357,14 +357,14 @@ def load_profile(root: Path) -> Profile:
     return Profile(sections, singles, _comments(root))
 
 
-COMMENT = re.compile(r"(?:^|\s)#(.*)$", re.MULTILINE)  # not the # in C# or in a link's page#part
+COMMENT = re.compile(r"^[ \t]*#(.*)$", re.MULTILINE)  # whole-line comments only: not `name: X  # a note`
 
 
-def _comments(root: Path) -> str:
-    """The text of every comment in the list sections' files."""
+def _comments(root: Path) -> list[str]:
+    """Every whole-line comment in the list sections' files, such as the name of a group of skills."""
     folder = profile_folder(root)
     texts = [path.read_text(encoding="utf-8") for name in SECTIONS if (path := folder / f"{name}.yaml").exists()]
-    return "\n".join(m.group(1).strip() for text in texts for m in COMMENT.finditer(text))
+    return [m.group(1).strip() for text in texts for m in COMMENT.finditer(text) if m.group(1).strip()]
 
 
 def add_entry(root: Path, section: str, data: dict) -> None:

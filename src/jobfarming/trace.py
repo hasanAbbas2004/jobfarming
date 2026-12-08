@@ -85,7 +85,7 @@ MONTH = rf"(?:{MONTH_NAMES})\.?"
 DATE = re.compile(
     rf"\b(?:"
     rf"(?P<name>{MONTH}),?\s+(?P<name_year>\d{{4}})"  # Mar 2021, March, 2021, Mar. 2021
-    rf"|(?P<range>{MONTH})\s*[-–—]\s*(?={MONTH},?\s+(?P<range_year>\d{{4}}))"  # the Mar of Mar–Jun 2021
+    rf"|(?P<range>{MONTH})\s*[-–—]\s*(?=(?P<range_end>{MONTH}),?\s+(?P<range_year>\d{{4}}))"  # the Mar of Mar–Jun 2021
     rf"|(?P<iso_year>\d{{4}})[-/](?P<iso_month>0[1-9]|1[0-2])"  # 2021-03, 2021/03
     rf"|(?P<month>0?[1-9]|1[0-2])[/-](?P<year>\d{{4}})"  # 03/2021, 3/2021, 03-2021
     rf"|(?P<dot_month>0[1-9]|1[0-2])\.(?P<dot_year>\d{{4}})"  # 03.2021, but not 3.2021: that is a decimal number
@@ -102,6 +102,8 @@ def _dates(text: str) -> tuple[dict[str, str], str]:
         if g["name"] or g["range"]:
             month = MONTHS.index((g["name"] or g["range"])[:3].lower()) + 1
             year = g["name_year"] or g["range_year"]
+            if g["range"] and month > MONTHS.index(g["range_end"][:3].lower()) + 1:
+                year = str(int(year) - 1)  # Nov–Feb 2021: November is 2020
         else:
             month = int(g["iso_month"] or g["month"] or g["dot_month"])
             year = g["iso_year"] or g["year"] or g["dot_year"]
@@ -115,7 +117,7 @@ def _facts(text: str) -> dict[str, str]:
     facts |= _numbers(text)
     text = NUMBER.sub(PLACEHOLDER, text)  # so `12k` isn't read again as a name
     sentence_start = True
-    # Split keeping the separators: "Corp., Kafka" does not end a sentence, the comma shows it goes on.
+    # Split keeping the separators: only whitespace after a full stop starts a sentence ("Corp., Kafka" goes on).
     pieces = re.split(f"({WORD_SPLIT.pattern})", text)
     for word, after in zip(pieces[::2], [*pieces[1::2], ""], strict=True):
         if not word:
@@ -123,7 +125,7 @@ def _facts(text: str) -> dict[str, str]:
         if _is_name(word, sentence_start):
             core = word.strip(EDGE_PUNCTUATION)
             facts.setdefault(_name_key(core), core)
-        sentence_start = word.endswith(SENTENCE_END) and not after.lstrip().startswith((",", ";"))
+        sentence_start = word.endswith(SENTENCE_END) and not after.strip()  # "Corp. | Kafka" goes on
     return facts
 
 
@@ -224,7 +226,7 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
             for key, value in node.items():
                 here = f"{where}.{key}" if where else key
                 if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
-                    result = _check_label(value, profile)
+                    result = _check_label(value, profile, heading=key == "heading")
                     if result.status == "fail":  # a heading is not a line: it is listed only when it fails
                         found.append((here, result))
                     continue
@@ -249,13 +251,23 @@ SECTION_WORDS = set(
 )
 
 
-def _check_label(text: str, profile: Profile) -> Result:
-    """A heading or label: every name and number in it must be somewhere in the profile, its comments included."""
-    texts = [_source_text(e) for entries in profile.sections.values() for e in entries] + [profile.comments]
-    known = _known("\n".join(texts)) | SECTION_WORDS
-    missing = [shown for key, shown in _facts(text).items() if not _is_known(key, known)]
-    reasons = [f"`{fact}` is not anywhere in your profile. A heading or label can only use what the profile says." for fact in missing]
-    return Result(Line(text, claim=False), "fail" if reasons else "pass", reasons)
+def _check_label(text: str, profile: Profile, heading: bool) -> Result:
+    """A heading or label cites nothing, so it may state nothing: it is either made only of usual CV section
+    words (Technical Skills), or, for a label, exactly a comment line in the profile (a skill group, `# AI & LLMs`)."""
+    words = [w.strip(EDGE_PUNCTUATION).lower() for w in _words(text) if w.strip(EDGE_PUNCTUATION) not in ("&", "and")]
+    if words and all(w in SECTION_WORDS for w in words):
+        return Result(Line(text, claim=False), "pass")
+    if not heading and _plain(text) in {_plain(c) for c in profile.comments}:
+        return Result(Line(text, claim=False), "pass")
+    if heading:
+        why = "A heading can only name a usual CV section (like Experience or Technical Skills). Write anything else as a cited line."
+    else:
+        why = "A label must match a comment line in your profile exactly (a skill group in skills.yaml, like `# AI & LLMs`), or be written as a cited line."
+    return Result(Line(text, claim=False), "fail", [f"`{text}`: {why}"])
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.lower().split())
 
 
 @dataclass(frozen=True)

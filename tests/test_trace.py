@@ -1,5 +1,7 @@
 import textwrap
 
+import pytest
+
 from jobfarming.profile import load_profile
 from jobfarming.trace import Line, check_document, check_lines
 
@@ -259,29 +261,30 @@ def test_a_decimal_number_is_not_read_as_a_date(tmp_path):
     assert any("3.2021" in reason for reason in result.reasons)
 
 
-def test_a_heading_or_label_may_only_use_names_and_numbers_from_the_profile(tmp_path):
+def test_a_heading_may_only_be_usual_cv_section_words(tmp_path):
     document = {
         "sections": [
-            {"heading": "10 years at Google", "items": []},
-            {"heading": "Technical Skills", "items": [{"title": "Ex-Google Staff Engineer", "text": {"text": "Python", "cites": ["acme"]}}]},
-            {"heading": "Experience", "items": [{"title": "Billing in Python", "text": {"text": "Python", "cites": ["acme"]}}]},
+            {"heading": "10 years at Acme", "items": []},
+            {"heading": "Summary 2021", "items": []},
+            {"heading": "Technical Skills", "items": []},
+            {"heading": "Experience", "items": []},
         ]
     }
 
     failed = [(where, r.reasons) for where, r in check_document(document, profile(tmp_path)) if r.status == "fail"]
 
-    why = "is not anywhere in your profile. A heading or label can only use what the profile says."
-    assert failed == [
-        ("sections[0].heading", [f"`10` {why}", f"`Google` {why}"]),
-        ("sections[1].items[0].title", [f"`Google` {why}", f"`Staff` {why}"]),
-    ]
+    why = "A heading can only name a usual CV section (like Experience or Technical Skills). Write anything else as a cited line."
+    assert failed == [("sections[0].heading", [f"`10 years at Acme`: {why}"]), ("sections[1].heading", [f"`Summary 2021`: {why}"])]
 
 
-def test_a_skill_group_named_in_a_profile_comment_backs_a_label(tmp_path):
-    skills = "# Frameworks and Kubernetes\n- {id: python, name: Python}\n"
-    document = {"sections": [{"heading": "Skills", "items": [{"title": "Kubernetes Frameworks", "text": {"text": "Python", "cites": ["python"]}}]}]}
+def test_a_label_must_match_a_comment_line_in_the_profile(tmp_path):
+    skills = "# AI & LLMs\n- {id: python, name: Python}  # Ranked #1 at Acme\n"
+    item = lambda title: {"title": title, "text": {"text": "Python", "cites": ["python"]}}  # noqa: E731
+    document = {"sections": [{"heading": "Skills", "items": [item("ai & llms"), item("Kubernetes"), item("Cloud"), item("1 at Acme")]}]}
 
-    assert [r.status for _, r in check_document(document, profile(tmp_path, skills=skills))] == ["pass"]
+    failed = [(where, r.status) for where, r in check_document(document, profile(tmp_path, skills=skills)) if r.status == "fail"]
+
+    assert failed == [("sections[0].items[1].title", "fail"), ("sections[0].items[2].title", "fail"), ("sections[0].items[3].title", "fail")]
 
 
 def test_a_skill_backs_a_line_about_a_role_only_if_the_line_cites_its_proof(tmp_path):
@@ -298,3 +301,10 @@ def test_a_skill_backs_a_line_about_a_role_only_if_the_line_cites_its_proof(tmp_
     assert results[0].reasons == [
         "`Jira` comes only from the skill `jira`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out."
     ]
+
+
+@pytest.mark.parametrize("separator", [",", ";", "|", "•", "·"])
+def test_a_name_after_an_abbreviation_and_a_separator_is_checked(tmp_path, separator):
+    result = check(tmp_path, f"Built tools at Acme Corp. {separator} Kafka", ["acme"])
+
+    assert result.reasons == ["`Kafka` is not in the cited entries (acme)."]
