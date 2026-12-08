@@ -1,5 +1,7 @@
 import textwrap
 
+import pytest
+
 from jobfarming.profile import load_profile
 from jobfarming.trace import Line, check_document, check_lines
 
@@ -257,3 +259,10 @@ def test_a_decimal_number_is_not_read_as_a_date(tmp_path):
 
     assert result.status == "fail"
     assert any("3.2021" in reason for reason in result.reasons)
+
+
+@pytest.mark.parametrize("separator", [",", ";", "|", "•", "·"])
+def test_a_name_after_an_abbreviation_and_a_separator_is_checked(tmp_path, separator):
+    result = check(tmp_path, f"Built tools at Acme Corp. {separator} Kafka", ["acme"])
+
+    assert result.reasons == ["`Kafka` is not in the cited entries (acme)."]

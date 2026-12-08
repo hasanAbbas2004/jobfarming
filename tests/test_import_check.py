@@ -171,3 +171,12 @@ def test_a_missing_word_is_reported_once_per_entry(tmp_path):
         Unsupported("experience.yaml", "acme", "Lead"),
         Unsupported("experience.yaml", "acme", "Developer"),
     ]
+
+
+def test_a_month_range_across_new_year_puts_the_first_month_in_the_year_before(tmp_path):
+    cv = CV.replace("Mar 2021 – Present", "Nov–Feb 2021")
+    experience = EXPERIENCE.replace("start: 2021-03", "start: 2020-11").replace("end: present", "end: 2021-02")
+    wrong = EXPERIENCE.replace("start: 2021-03", "start: 2021-11")
+
+    assert check_source(profile(tmp_path, experience=experience), cv) == []
+    assert check_source(profile(tmp_path, experience=wrong), cv) == [Unsupported("experience.yaml", "acme", "2021-11")]

@@ -85,7 +85,7 @@ MONTH = rf"(?:{MONTH_NAMES})\.?"
 DATE = re.compile(
     rf"\b(?:"
     rf"(?P<name>{MONTH}),?\s+(?P<name_year>\d{{4}})"  # Mar 2021, March, 2021, Mar. 2021
-    rf"|(?P<range>{MONTH})\s*[-–—]\s*(?={MONTH},?\s+(?P<range_year>\d{{4}}))"  # the Mar of Mar–Jun 2021
+    rf"|(?P<range>{MONTH})\s*[-–—]\s*(?=(?P<range_end>{MONTH}),?\s+(?P<range_year>\d{{4}}))"  # the Mar of Mar–Jun 2021
     rf"|(?P<iso_year>\d{{4}})[-/](?P<iso_month>0[1-9]|1[0-2])"  # 2021-03, 2021/03
     rf"|(?P<month>0?[1-9]|1[0-2])[/-](?P<year>\d{{4}})"  # 03/2021, 3/2021, 03-2021
     rf"|(?P<dot_month>0[1-9]|1[0-2])\.(?P<dot_year>\d{{4}})"  # 03.2021, but not 3.2021: that is a decimal number
@@ -102,6 +102,8 @@ def _dates(text: str) -> tuple[dict[str, str], str]:
         if g["name"] or g["range"]:
             month = MONTHS.index((g["name"] or g["range"])[:3].lower()) + 1
             year = g["name_year"] or g["range_year"]
+            if g["range"] and month > MONTHS.index(g["range_end"][:3].lower()) + 1:
+                year = str(int(year) - 1)  # Nov–Feb 2021: November is 2020
         else:
             month = int(g["iso_month"] or g["month"] or g["dot_month"])
             year = g["iso_year"] or g["year"] or g["dot_year"]
@@ -115,7 +117,7 @@ def _facts(text: str) -> dict[str, str]:
     facts |= _numbers(text)
     text = NUMBER.sub(PLACEHOLDER, text)  # so `12k` isn't read again as a name
     sentence_start = True
-    # Split keeping the separators: "Corp., Kafka" does not end a sentence, the comma shows it goes on.
+    # Split keeping the separators: only whitespace after a full stop starts a sentence ("Corp., Kafka" goes on).
     pieces = re.split(f"({WORD_SPLIT.pattern})", text)
     for word, after in zip(pieces[::2], [*pieces[1::2], ""], strict=True):
         if not word:
@@ -123,7 +125,7 @@ def _facts(text: str) -> dict[str, str]:
         if _is_name(word, sentence_start):
             core = word.strip(EDGE_PUNCTUATION)
             facts.setdefault(_name_key(core), core)
-        sentence_start = word.endswith(SENTENCE_END) and not after.lstrip().startswith((",", ";"))
+        sentence_start = word.endswith(SENTENCE_END) and not after.strip()  # "Corp. | Kafka" goes on
     return facts
 
 
