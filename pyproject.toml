@@ -1,0 +1,24 @@
+[project]
+name = "jobfarming"
+version = "0.1.0"
+description = "Tailored CVs, cover letters and interview prep from one traced career profile, run inside Claude Code."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+jobfarming = "jobfarming.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

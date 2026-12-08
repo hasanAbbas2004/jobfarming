@@ -1,0 +1,28 @@
+---
+name: jobfarming
+description: "jobfarming: build a traced career profile and turn it into tailored CVs, cover letters, application answers and technical interview prep for specific jobs. Use when the user types /jobfarming, or asks in this repo to set up jobfarming, check that it works, import their CV, add a job, check fit, or prepare an application or interview."
+---
+
+# /jobfarming
+
+jobfarming runs inside this repository. Run every command from the repo root with `uv run jobfarming <command>`.
+
+## How to handle a request
+
+1. Work out the task from the subcommand (`/jobfarming doctor`) or from plain language ("is everything set up?").
+2. If the task has a prompt file in this skill's `prompts/` folder, read that file and follow it. Load only the file for the current task.
+3. If the user typed `/jobfarming` with no task, run the health check, then say in two or three sentences what jobfarming does and list the tasks available now.
+
+## Tasks available now
+
+| Task | What to do |
+|---|---|
+| `doctor` (health check) | Run `uv run jobfarming doctor`. If anything fails, show each failed check with its fix. If the data area is missing, offer to run `uv run jobfarming setup`. |
+| `setup` | Run `uv run jobfarming setup`. It never overwrites the user's data. |
+
+More tasks arrive as they are built: import, log, gaps, master CV, add job, CV, cover letter, answers, prep, mock. If the user asks for one that isn't listed above, say it isn't available yet.
+
+## Rules that always apply
+
+- jobfarming never submits an application or sends a message. It writes content; the user delivers it.
+- The user's data lives in `data/`, which is never committed to git.
