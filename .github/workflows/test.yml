@@ -14,6 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - name: Lint
+        run: uv run ruff check
       - name: Run tests
         run: uv run pytest -q
       - name: Setup and health check on a fresh checkout
