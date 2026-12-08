@@ -160,14 +160,18 @@ def _is_known(key: str, known: set[str]) -> bool:
     return key in known or (key.endswith("s") and key[:-1] in known) or f"{key}s" in known
 
 
+IDS = {"id", "proof"}
+
+
 def _source_text(entry) -> str:
-    """Every value written in an entry, its bullets included."""
+    """Every value written in an entry, its bullets included: not its ID or the IDs in its proof, which are names, not facts."""
     values = []
 
     def walk(value):
         if isinstance(value, dict):
-            for v in value.values():
-                walk(v)
+            for key, v in value.items():
+                if key not in IDS:
+                    walk(v)
         elif isinstance(value, list):
             for v in value:
                 walk(v)
@@ -178,12 +182,15 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile) -> Result:
+def _check(line: Line, profile: Profile, also: dict) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
         return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
-    unknown = [i for i in line.cites if profile.get(i) is None]
+    def entry(i):
+        return also[i] if i in also else profile.get(i)
+
+    unknown = [i for i in line.cites if entry(i) is None]
     reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
     cited = [i for i in line.cites if i not in unknown]
     skills = {e.id for e in profile.sections.get("skills", [])}
@@ -193,7 +200,7 @@ def _check(line: Line, profile: Profile) -> Result:
     if any(i not in skills for i in cited):
         related = set().union(*(profile.family(i) for i in cited))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
-    texts = [_source_text(profile.get(i)) for i in cited if i not in unproven]
+    texts = [_source_text(entry(i)) for i in cited if i not in unproven]
     known = _known("\n".join(texts))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
     for key, shown in _facts(line.text).items():
@@ -207,8 +214,10 @@ def _check(line: Line, profile: Profile) -> Result:
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile) -> list[Result]:
-    return [_check(line, profile) for line in lines]
+def check_lines(lines: list[Line], profile: Profile, also: dict | None = None) -> list[Result]:
+    """Check each line against the profile entries it cites. `also` names other parts of the profile a
+    line may cite here, such as {"preferences": profile.preferences} for a fit report's reason."""
+    return [_check(line, profile, also or {}) for line in lines]
 
 
 def check_document(document, profile: Profile) -> list[tuple[str, Result]]:

@@ -109,7 +109,7 @@ def test_a_fit_report_shows_the_verdict_each_requirement_and_the_deal_breakers()
         "acme-billing",
         "Kubernetes &lt;in&gt; production",
         "Gap",
-        "locations",
+        "Location",
         "On-site in Berlin",
     ]:
         assert expected in html
@@ -130,5 +130,25 @@ def test_a_fit_report_escapes_everything_it_shows_and_marks_its_verdict_and_evid
     assert "<script>" not in html and "<Co>" not in html
 
     no_hits = render_fit_report({**report, "deal_breakers": [], "verdict": "Go"}, company="Acme", role="Dev")
-    assert "Deal-breakers" not in no_hits
+    assert "breaks none of your preferences" in no_hits
     assert "verdict-go" in no_hits
+
+
+def test_a_fit_report_counts_the_evidence_names_preferences_plainly_and_says_when_nothing_breaks_them():
+    report = {
+        "requirements": [
+            {"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}},
+            {"requirement": "Kubernetes", "gap": True},
+            {"requirement": "Go (nice to have)", "gap": True},
+        ],
+        "deal_breakers": [{"preference": "min_salary", "job_says": "$2,000/month"}],
+        "verdict": "Skip",
+        "reason": {"text": "The pay is too low.", "cites": []},
+    }
+
+    html = render_fit_report(report, company="Acme", role="Dev")
+    clean = render_fit_report({**report, "deal_breakers": [], "verdict": "Maybe"}, company="Acme", role="Dev")
+
+    assert "Evidence for 1 of 3 requirements" in html
+    assert "Minimum pay" in html and "min_salary" not in html
+    assert "The job breaks none of your preferences." in clean

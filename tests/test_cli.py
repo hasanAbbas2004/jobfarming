@@ -67,7 +67,7 @@ def test_add_job_then_fit_writes_the_report_and_adding_it_again_reuses_it(tmp_pa
         "verdict": "Go",
         "reason": {"text": "Every requirement has evidence.", "cites": ["python"]},
     }
-    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8-sig")  # as some Windows editors save it
     capsys.readouterr()
 
     assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
@@ -150,3 +150,16 @@ def test_add_job_reads_a_bom_file_from_a_subfolder_and_refuses_an_empty_file_or_
         assert out.startswith("[FAIL]") and says in out, out
 
 
+
+
+def test_adding_a_job_again_counts_its_fit_report_only_once_it_has_passed_the_check(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "pasted.txt").write_text("Backend Engineer at Globex.\n", encoding="utf-8")
+    add = ["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]
+    main(add)
+    (root / "data" / "jobs" / "globex-backend-engineer" / "fit.json").write_text("{}", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(add) == 0
+    out = capsys.readouterr().out
+    assert "hasn't passed the check" in out and "reuse it" not in out

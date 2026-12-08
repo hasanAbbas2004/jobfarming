@@ -36,9 +36,12 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     """Save a new job. A job already there (same company and role) is reused as it is: never overwritten.
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
+    for what, name in (("company", company), ("role", role)):
+        if not name.strip():
+            raise JobError(f"Give the {what}: it names the job's folder and heads its documents.")
+        if not slug_for(name, ""):
+            raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     slug = slug_for(company, role)
-    if not slug:
-        raise JobError(f"Can't name a folder from `{company}` and `{role}`. Give the company and role in Latin letters, as they'd appear in an English listing.")
     base, n = slug, 1
     while (jobs_folder(root) / slug / "state.yaml").exists():
         state = load_job(jobs_folder(root) / slug)

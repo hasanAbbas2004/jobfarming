@@ -82,3 +82,15 @@ def test_a_broken_state_file_is_reported_with_its_fix_and_a_missing_outputs_list
     (job.folder / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
     with pytest.raises(JobError, match="add the job again"):
         record_output(job.folder, "fit-report")
+
+
+def test_a_blank_company_or_role_or_one_with_no_latin_letters_is_refused(tmp_path):
+    for company, role, says in [
+        ("  ", "Data Engineer", "Give the company"),
+        ("Acme Corp", "", "Give the role"),
+        ("株式会社", "Data Engineer", "Latin letters"),
+        ("Acme Corp", "エンジニア", "Latin letters"),
+    ]:
+        with pytest.raises(JobError, match=says):
+            add_job(tmp_path, company, role, DESCRIPTION)
+    assert not (tmp_path / "data" / "jobs").exists()

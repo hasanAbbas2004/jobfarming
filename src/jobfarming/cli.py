@@ -162,7 +162,7 @@ def _check_import(root: Path) -> int:
 
 
 def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
-    from jobfarming.jobs import JobError, add_job
+    from jobfarming.jobs import JobError, add_job, load_job
 
     path = _user_path(root, description_file)
     try:
@@ -181,7 +181,12 @@ def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
     if job.created:
         print(f"Saved the job in {job.folder}")
     else:
-        report = "It already has a fit report: reuse it." if (job.folder / "fit.json").exists() else "It has no fit report yet."
+        if "fit-report" in load_job(job.folder).get("outputs", []):
+            report = "It already has a fit report: reuse it."
+        elif (job.folder / "fit.json").exists():
+            report = "Its fit.json hasn't passed the check yet: run `fit` on it and fix what fails."
+        else:
+            report = "It has no fit report yet."
         print(f"This job is already saved in {job.folder}; nothing was changed. {report}")
     return 0
 
@@ -196,7 +201,7 @@ def _fit(root: Path, job: str) -> int:
 
     folder = _user_path(root, job)
     try:
-        report = json.loads((folder / "fit.json").read_text(encoding="utf-8"))
+        report = json.loads((folder / "fit.json").read_text(encoding="utf-8-sig"))
         description = (folder / "description.txt").read_text(encoding="utf-8")
         state = load_job(folder)
         profile = load_profile(root)

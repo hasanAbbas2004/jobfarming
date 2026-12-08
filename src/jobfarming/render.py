@@ -85,16 +85,29 @@ def render_cv(document: dict, contact: Contact | None) -> str:
 """
 
 
+PREFERENCE_NAMES = {
+    "target_roles": "Target roles",
+    "locations": "Location",
+    "min_salary": "Minimum pay",
+    "work_authorization": "Work authorization",
+    "deal_breakers": "Your deal-breakers",
+}
+
+
 def render_fit_report(report: dict, company: str, role: str) -> str:
     """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement."""
     verdict = escape(str(report.get("verdict", "")))
     title = f"{escape(role)} at {escape(company)}"
     hits = "\n".join(
-        f'<li><strong>{escape(h["preference"])}</strong>: the job says “{escape(h["job_says"])}”</li>' for h in report.get("deal_breakers", [])
+        f'<li><strong>{escape(PREFERENCE_NAMES.get(h["preference"], h["preference"]))}</strong>: the job says “{escape(h["job_says"])}”</li>'
+        for h in report.get("deal_breakers", [])
     )
-    breakers = f'<section class="deal-breakers">\n<h2>Deal-breakers</h2>\n<ul>\n{hits}\n</ul>\n</section>' if hits else ""
+    found = f"<ul>\n{hits}\n</ul>" if hits else '<p class="none">The job breaks none of your preferences.</p>'
+    breakers = f'<section class="deal-breakers">\n<h2>Deal-breakers</h2>\n{found}\n</section>'
+    requirements = report.get("requirements", [])
+    summary = f'<p class="summary">Evidence for {sum(1 for r in requirements if r.get("evidence"))} of {len(requirements)} requirements.</p>'
     rows = []
-    for item in report.get("requirements", []):
+    for item in requirements:
         evidence = item.get("evidence")
         if evidence:
             cites = ", ".join(escape(c) for c in evidence.get("cites", []))
@@ -122,6 +135,7 @@ def render_fit_report(report: dict, company: str, role: str) -> str:
 {breakers}
 <section>
 <h2>Requirements</h2>
+{summary}
 <ul class="requirements">
 {chr(10).join(rows)}
 </ul>

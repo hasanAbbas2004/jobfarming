@@ -180,3 +180,12 @@ def test_a_gap_is_exactly_true_and_evidence_is_exactly_a_line(tmp_path):
     failed = failures(check_fit(changed, profile(tmp_path), DESCRIPTION))
 
     assert [where for where, _ in failed] == ["requirements[2]", "requirements[3].evidence", "requirements[4].evidence"]
+
+
+def test_the_reason_may_cite_the_users_preferences_for_what_they_want(tmp_path):
+    def reason_failures(text, cites):
+        return [w for w, _ in failures(check_fit(report(reason={"text": text, "cites": cites}), profile(tmp_path), DESCRIPTION))]
+
+    assert reason_failures("Strong Python at Acme Corp, and you want Karachi or remote work.", ["acme", "preferences"]) == []
+    assert reason_failures("You want Karachi or remote work.", []) == ["reason"]
+    assert reason_failures("You want Berlin or remote work.", ["preferences"]) == ["reason"]

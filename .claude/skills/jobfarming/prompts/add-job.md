@@ -16,7 +16,9 @@ Run `uv run jobfarming add-job --company "<company>" --role "<job title>" --desc
 
 - **"Saved the job in …"**: a new job. Go on to step 3.
 - **"already saved … It already has a fit report"**: don't redo it. Tell the user the verdict and reason from that folder's `fit.json`, and give them the path to `fit.html`. Stop here.
+- **"already saved … hasn't passed the check yet"**: a fit report was started but never passed. Read that folder's `description.txt` (not the new paste) and `fit.json`, then go on to step 5 to check and fix it.
 - **"already saved … no fit report yet"**: go on to step 3 with the saved `description.txt` in that folder (not the new paste).
+- **"[FAIL] Give the company / role"** or **"Latin letters"**: ask the user for the company or job title as it would appear in an English listing, and run it again.
 
 ## 3. Read the profile
 
@@ -55,7 +57,7 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 - **Go** if there's no deal-breaker and every must-have requirement has evidence (gaps only in nice-to-haves, or none).
 - **Maybe** otherwise: no deal-breaker, but some must-haves are gaps.
 
-**Reason**: one sentence that agrees with the verdict and the requirements, written as a line. It is about the user, so it may cite profile entries only, never the job. Either cite the entries behind every number and name it states ("Strong Python at Acme Corp, but a must-have is a gap", citing the Acme role), or state no numbers or names at all and cite nothing ("The job is on-site, and you want remote work"). The job's own details are already shown, checked, in the requirements and deal-breakers.
+**Reason**: one sentence that agrees with the verdict and the requirements, written as a line. It is about the user, so it may cite profile entries and `preferences` (what the user wants, from `preferences.yaml`), never the job. Either cite what backs every number and name it states ("Strong Python at Acme Corp, but you want Karachi or remote work", citing the Acme role and `preferences`), or state no numbers or names at all and cite nothing ("The job is on-site, and you want remote work"). The job's own details are already shown, checked, in the requirements and deal-breakers.
 
 ## 5. Check and render
 

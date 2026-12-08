@@ -75,16 +75,18 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
     elif not line.cites:  # a summing-up with no facts in it ("some must-haves are gaps") needs nothing to back it
         stated = list(facts_in(line.text).values())
         if stated:
-            fail("reason", line.text, f"the reason states {', '.join(f'`{f}`' for f in stated)}: cite the profile entries it comes from, or leave it out.")
+            fail("reason", line.text, f"the reason states {', '.join(f'`{f}`' for f in stated)}: cite the profile entries (or `preferences`) it comes from, or leave it out.")
     else:
         found.append(("reason", line))
 
     # Evidence and the reason are about the user, so only profile entries back them: never the job's
     # own words. The job's details are shown, checked, in the requirements and deal-breakers instead.
+    # The reason may also cite `preferences`, for what the user wants (a place, the pay).
     def result(where: str, item: Line | Result) -> Result:
         if isinstance(item, Result):
             return item
-        [checked] = check_lines([item], profile)
+        also = {"preferences": profile.preferences} if where == "reason" else None
+        [checked] = check_lines([item], profile, also)
         return checked
 
     return [(where, result(where, item)) for where, item in found]
