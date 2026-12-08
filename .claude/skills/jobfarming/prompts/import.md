@@ -22,9 +22,11 @@ Run `uv run jobfarming validate`.
 
 Follow these rules exactly:
 - **Copy facts, don't improve them.** Keep every number, date, name, title and tool as the CV states it. Don't add metrics, don't upgrade titles, don't merge two bullets into a stronger claim.
-- **Never guess.** If the CV gives only a year, or no date, don't make up a month: leave the field out if it's optional, or ask the user if it's required (role `start` and `end`).
+- **Never guess.** If the CV gives only a year, write just the year (`2022`), never a made-up month. If it gives no date, leave the field out if it's optional, or ask the user if it's required (role `start` and `end`).
 - **One role per position.** If the CV lists one position with several titles, put the main title first in `titles` and the others after it.
-- **Bullets:** one fact-bearing statement each, worded as in the CV. Metrics stay inside the text.
+- **Bullets: copy the text exactly**, character for character, punctuation included (keep dashes, don't turn them into brackets or commas). The only thing you may drop is a pointer to another part of the CV, like "detailed below under Key Projects". Metrics stay inside the text.
+- **Use every field the format has.** A role's website goes in `url`; a school's town goes in education `location`, not in `institution`.
+- **Anything with no place in the format:** list it in the hand-over rather than squeezing it into another field.
 - **IDs:** short, readable and unique across the whole profile, like `acme` for a role and `acme-billing` for its bullet.
 - **Skills:** add the skills the CV names. Fill `proof` only with entries that actually show the skill being used; otherwise leave `proof: []`.
 - **Stories:** don't invent them. Add a story only if the CV itself tells one (situation, action and result).
@@ -38,7 +40,7 @@ Run `uv run jobfarming validate`. Fix every problem it lists, then run it again,
 ## 5. Hand over for review
 
 Tell the user, briefly:
-- how many entries were added to each section
+- how many entries were added to each section. Count them from the files you wrote, not from memory, and when you list items (like skills with no proof), check that the list matches the number you give
 - anything you left out or weren't sure about, and why (for example "no dates for the internship")
 - that the files are in `data/profile/` and they should check them, especially titles and dates
 - that they can edit the files by hand (see `docs/profile-format.md`) or ask you to change anything in plain language

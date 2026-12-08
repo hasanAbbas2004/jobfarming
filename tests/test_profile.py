@@ -1,4 +1,5 @@
 import textwrap
+from datetime import date
 
 import pytest
 
@@ -111,7 +112,7 @@ def test_proof_and_role_pointing_to_unknown_ids_are_reported(tmp_path):
 
 def test_bad_dates_are_reported_in_plain_words(tmp_path):
     valid_profile(tmp_path)
-    write_profile(tmp_path, experience=EXPERIENCE.replace("start: 2024-03", "start: March 2024").replace("end: present", "end: 2025"))
+    write_profile(tmp_path, experience=EXPERIENCE.replace("start: 2024-03", "start: March 2024").replace("end: present", "end: 2025/06"))
 
     problems = validate(tmp_path)
 
@@ -228,3 +229,96 @@ def test_contact_written_as_a_list_gets_a_message_about_the_shape(tmp_path):
 
     assert [p.file for p in problems] == ["contact.yaml"]
     assert "not a list" in problems[0].message
+
+
+def test_end_date_before_start_date_is_reported(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, experience=EXPERIENCE.replace("end: present", "end: 2023-11"))
+
+    problems = validate(tmp_path)
+
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert "2023-11" in problems[0].message and "2024-03" in problems[0].message
+
+
+def test_start_date_in_the_future_is_reported(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, experience=EXPERIENCE.replace("start: 2024-03", "start: 2027-01"))
+
+    problems = validate(tmp_path, today=date(2026, 12, 8))
+
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert "future" in problems[0].message
+
+
+def test_dates_can_be_just_a_year_when_the_month_is_unknown(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(
+        tmp_path,
+        education="""\
+        - id: giki
+          institution: GIKI
+          degree: BSc Computer Science
+          start: 2022
+          end: 2026
+        """,
+    )
+
+    assert validate(tmp_path) == []
+
+
+def test_a_year_is_not_before_a_month_in_that_same_year(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, experience=EXPERIENCE.replace("start: 2024-03", "start: 2026-05").replace("end: present", "end: 2026"))
+
+    assert validate(tmp_path, today=date(2026, 12, 8)) == []
+
+
+def test_role_can_have_a_url(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(
+        tmp_path,
+        experience=EXPERIENCE.replace("  location:", "  url: https://saynt.org\n  location:"),
+    )
+
+    assert load_profile(tmp_path).get("saynt").url == "https://saynt.org"
+
+
+def test_education_can_have_a_location(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(
+        tmp_path,
+        education="""\
+        - id: giki
+          institution: GIKI
+          location: Topi, KPK, Pakistan
+          degree: BSc Computer Science
+        """,
+    )
+
+    assert load_profile(tmp_path).get("giki").location == "Topi, KPK, Pakistan"
+
+
+def test_upcoming_education_can_start_in_the_future(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(
+        tmp_path,
+        education="""\
+        - id: msc
+          institution: GIKI
+          degree: MSc Computer Science
+          start: 2027-09
+        """,
+    )
+
+    assert validate(tmp_path, today=date(2026, 12, 8)) == []
+
+
+def test_a_number_that_is_not_written_as_a_plain_year_is_not_a_date(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, experience=EXPERIENCE.replace("start: 2024-03", "start: 0x7E8"))
+
+    problems = validate(tmp_path)
+
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert "YYYY" in problems[0].message

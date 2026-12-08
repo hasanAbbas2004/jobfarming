@@ -10,7 +10,7 @@ Every entry has an `id`. Outputs cite IDs to show where each fact came from, so:
 - make each ID unique across the whole profile, not just its file
 - don't change an ID once you've generated outputs that cite it
 
-Dates are `YYYY-MM`, like `2024-03`. An end date can also be `present`.
+Dates are `YYYY-MM`, like `2024-03`. If you only know the year, write just the year, like `2024`. An end date can also be `present`. `validate` reports an end date before its start date, and a role that starts in the future.
 
 ## Sections with entries
 
@@ -28,6 +28,7 @@ One entry per role. The first title is your main title; any others are alternati
 ```yaml
 - id: saynt
   organization: Saynt AI
+  url: https://saynt.org                 # optional
   location: Karachi, Pakistan (remote)   # optional
   start: 2024-03
   end: present
@@ -53,8 +54,9 @@ One entry per role. The first title is your main title; any others are alternati
 ```yaml
 - id: giki
   institution: GIK Institute
+  location: Topi, Pakistan   # optional
   degree: BSc Computer Science
-  start: 2019-09    # optional
+  start: 2019       # optional: just the year is fine
   end: 2023-06      # optional
   bullets: []       # optional: honours, thesis, ...
 ```
