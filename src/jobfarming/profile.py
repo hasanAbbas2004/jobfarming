@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import textwrap
 from collections import Counter
 from dataclasses import dataclass
@@ -138,8 +139,9 @@ SINGLES: dict[str, type[_Model]] = {"contact": Contact, "preferences": Preferenc
 
 
 class Profile:
-    def __init__(self, sections: dict[str, list[Entry]], singles: dict[str, _Model]):
+    def __init__(self, sections: dict[str, list[Entry]], singles: dict[str, _Model], comments: str = ""):
         self.sections = sections
+        self.comments = comments  # the files' comment text, such as the name of a group of skills
         self.contact: Contact | None = singles.get("contact")
         self.preferences: Preferences | None = singles.get("preferences")
         self._by_id: dict[str, Entry] = {}
@@ -184,7 +186,15 @@ def _read(path: Path, problems: list[Problem]):
     except YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark else ""
-        problems.append(Problem(path.name, None, f"This file is not valid YAML{where}: {getattr(e, 'problem', e)}."))
+        problems.append(
+            Problem(
+                path.name,
+                None,
+                f"This file is not valid YAML{where}: {getattr(e, 'problem', e)}. Check the indentation of that line and the "
+                "one before it (entries line up under each other; each `- id:` starts at the same column), and that "
+                "every opened bracket or quote is closed.",
+            )
+        )
         return None
 
 
@@ -344,7 +354,17 @@ def load_profile(root: Path) -> Profile:
     sections, singles, problems = _parse(root)
     if problems:
         raise ProfileInvalid(problems)
-    return Profile(sections, singles)
+    return Profile(sections, singles, _comments(root))
+
+
+COMMENT = re.compile(r"(?:^|\s)#(.*)$", re.MULTILINE)  # not the # in C# or in a link's page#part
+
+
+def _comments(root: Path) -> str:
+    """The text of every comment in the list sections' files."""
+    folder = profile_folder(root)
+    texts = [path.read_text(encoding="utf-8") for name in SECTIONS if (path := folder / f"{name}.yaml").exists()]
+    return "\n".join(m.group(1).strip() for text in texts for m in COMMENT.finditer(text))
 
 
 def add_entry(root: Path, section: str, data: dict) -> None:

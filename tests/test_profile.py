@@ -333,3 +333,12 @@ def test_an_added_entry_matches_a_file_written_one_entry_per_line(tmp_path):
     assert (folder / "skills.yaml").read_text(encoding="utf-8") == (
         "- {id: python, name: Python, proof: [saynt-signup]}\n- {id: sql, name: SQL, proof: [saynt-signup]}\n"
     )
+
+
+def test_a_yaml_indentation_error_says_where_and_how_to_fix_it(tmp_path):
+    write_profile(tmp_path, skills="- id: python\n  name: Python\n - id: go\n  name: Go\n")
+
+    [problem] = validate(tmp_path)
+
+    assert "line 3" in problem.message
+    assert "indentation" in problem.message

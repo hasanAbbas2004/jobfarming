@@ -257,3 +257,44 @@ def test_a_decimal_number_is_not_read_as_a_date(tmp_path):
 
     assert result.status == "fail"
     assert any("3.2021" in reason for reason in result.reasons)
+
+
+def test_a_heading_or_label_may_only_use_names_and_numbers_from_the_profile(tmp_path):
+    document = {
+        "sections": [
+            {"heading": "10 years at Google", "items": []},
+            {"heading": "Technical Skills", "items": [{"title": "Ex-Google Staff Engineer", "text": {"text": "Python", "cites": ["acme"]}}]},
+            {"heading": "Experience", "items": [{"title": "Billing in Python", "text": {"text": "Python", "cites": ["acme"]}}]},
+        ]
+    }
+
+    failed = [(where, r.reasons) for where, r in check_document(document, profile(tmp_path)) if r.status == "fail"]
+
+    why = "is not anywhere in your profile. A heading or label can only use what the profile says."
+    assert failed == [
+        ("sections[0].heading", [f"`10` {why}", f"`Google` {why}"]),
+        ("sections[1].items[0].title", [f"`Google` {why}", f"`Staff` {why}"]),
+    ]
+
+
+def test_a_skill_group_named_in_a_profile_comment_backs_a_label(tmp_path):
+    skills = "# Frameworks and Kubernetes\n- {id: python, name: Python}\n"
+    document = {"sections": [{"heading": "Skills", "items": [{"title": "Kubernetes Frameworks", "text": {"text": "Python", "cites": ["python"]}}]}]}
+
+    assert [r.status for _, r in check_document(document, profile(tmp_path, skills=skills))] == ["pass"]
+
+
+def test_a_skill_backs_a_line_about_a_role_only_if_the_line_cites_its_proof(tmp_path):
+    skills = "- {id: jira, name: Jira, proof: []}\n- {id: python, name: Python, proof: [acme-billing]}\n"
+    lines = [
+        Line("Planned the billing rebuild in Jira", ["acme-billing", "jira"]),
+        Line("Rebuilt billing in Python", ["acme-billing", "python"]),
+        Line("Jira, Python", ["jira", "python"]),
+    ]
+
+    results = check_lines(lines, profile(tmp_path, skills=skills))
+
+    assert [r.status for r in results] == ["fail", "pass", "pass"]
+    assert results[0].reasons == [
+        "`Jira` comes only from the skill `jira`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out."
+    ]

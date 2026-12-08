@@ -80,3 +80,11 @@ def test_missing_package_with_a_dotted_name_is_reported(tmp_path):
     checks = health_check(tmp_path, required_modules=["no_such_pkg_xyz.yaml"])
 
     assert [c.name for c in failures(checks)] == ["dependency: no_such_pkg_xyz.yaml"]
+
+
+def test_with_no_profile_yet_the_check_passes_and_says_how_to_import(tmp_path):
+    run_setup(tmp_path)
+
+    [profile] = [c for c in health_check(tmp_path) if c.name == "profile"]
+    assert profile.ok
+    assert "/jobfarming import" in profile.note

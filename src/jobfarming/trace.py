@@ -172,10 +172,23 @@ def _check(line: Line, profile: Profile) -> Result:
         return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
     unknown = [i for i in line.cites if profile.get(i) is None]
     reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
-    source = "\n".join(_source_text(profile.get(i)) for i in line.cites if i not in unknown)
-    known = _known(source)
-    missing = [shown for key, shown in _facts(line.text).items() if not _is_known(key, known)]
-    reasons += [f"`{fact}` is not in the cited entries ({', '.join(line.cites)})." for fact in missing]
+    cited = [i for i in line.cites if i not in unknown]
+    skills = {e.id for e in profile.sections.get("skills", [])}
+    # A line that cites more than skills is about something the user did: a skill backs it only
+    # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
+    unproven = set()
+    if any(i not in skills for i in cited):
+        unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & set(cited)}
+    known = _known("\n".join(_source_text(profile.get(i)) for i in cited if i not in unproven))
+    from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
+    for key, shown in _facts(line.text).items():
+        if _is_known(key, known):
+            continue
+        skill = next((i for i, k in from_unproven.items() if _is_known(key, k)), None)
+        if skill:
+            reasons.append(f"`{shown}` comes only from the skill `{skill}`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out.")
+        else:
+            reasons.append(f"`{shown}` is not in the cited entries ({', '.join(line.cites)}).")
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
@@ -188,7 +201,9 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
     allowed is a `heading` and the `title` label of an item that holds just `title` and `text` (like a
-    skill group). Any other text, number or malformed line fails, so nothing reaches the page unchecked.
+    skill group). A heading or label cites nothing, so its names and numbers must be somewhere in the
+    profile (or be a usual CV section word). Any other text, number or malformed line fails, so nothing
+    reaches the page unchecked.
     Returns each line's place in the document (like `sections[0].items[2].bullets[1]`) with its result."""
     found: list[tuple[str, Line | Result]] = []
 
@@ -209,7 +224,10 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
             for key, value in node.items():
                 here = f"{where}.{key}" if where else key
                 if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
-                    continue  # a heading or label: states nothing about the user
+                    result = _check_label(value, profile)
+                    if result.status == "fail":  # a heading is not a line: it is listed only when it fails
+                        found.append((here, result))
+                    continue
                 walk(value, here)
         elif isinstance(node, list):
             for n, value in enumerate(node):
@@ -221,6 +239,23 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
     lines = [item for _, item in found if isinstance(item, Line)]
     checked = iter(check_lines(lines, profile))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
+
+
+# Words a CV uses to name its own sections: a heading made of them states nothing about the user.
+SECTION_WORDS = set(
+    "about achievements awards career certifications competencies contact core education employment experience "
+    "expertise history interests key languages other professional profile projects publications qualifications "
+    "selected skills summary technical tools volunteering work".split()
+)
+
+
+def _check_label(text: str, profile: Profile) -> Result:
+    """A heading or label: every name and number in it must be somewhere in the profile, its comments included."""
+    texts = [_source_text(e) for entries in profile.sections.values() for e in entries] + [profile.comments]
+    known = _known("\n".join(texts)) | SECTION_WORDS
+    missing = [shown for key, shown in _facts(text).items() if not _is_known(key, known)]
+    reasons = [f"`{fact}` is not anywhere in your profile. A heading or label can only use what the profile says." for fact in missing]
+    return Result(Line(text, claim=False), "fail" if reasons else "pass", reasons)
 
 
 @dataclass(frozen=True)
