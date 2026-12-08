@@ -16,7 +16,7 @@ No linter or formatter is configured yet.
 
 ## What this project is
 
-jobfarming turns one career profile into tailored CVs, cover letters, application answers and technical interview prep, all inside Claude Code. `docs/PRD.md` (also GitHub issue #1) is the spec. `docs/DECISIONS.md` records every product decision, plus the deferred and future-work lists: check it before adding scope. Implementation is tracked as one GitHub issue per vertical slice (#2 to #16), each naming what it is blocked by.
+jobfarming turns one career profile into tailored CVs, cover letters, application answers and technical interview prep, all inside Claude Code. `docs/PRD.md` (also GitHub issue #1) is the spec. `docs/DECISIONS.md` records every product decision, plus the deferred and future-work lists: check it before adding scope. `CONTEXT.md` is the glossary: use its terms in code, tests, prompts and docs (for example "gap" means only a requirement the profile has no evidence for). `docs/adr/` records the hard-to-reverse decisions. Implementation is tracked as one GitHub issue per vertical slice (#2 to #16), each naming what it is blocked by.
 
 ## Architecture
 
