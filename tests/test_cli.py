@@ -50,7 +50,7 @@ def test_render_from_a_subfolder_writes_the_html_next_to_the_document(tmp_path, 
     root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n", contact="name: Maya Lin\n")
     (root / "data" / "master-cv").mkdir()
     document = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python", "cites": ["python"]}}]}]}
-    (root / "data" / "master-cv" / "cv.json").write_text(json.dumps(document), encoding="utf-8")
+    (root / "data" / "master-cv" / "cv.json").write_text(json.dumps(document), encoding="utf-8-sig")  # saved by a Windows editor
     monkeypatch.chdir(root / "data" / "profile")
 
     assert main(["render", "data/master-cv/cv.json"]) == 0

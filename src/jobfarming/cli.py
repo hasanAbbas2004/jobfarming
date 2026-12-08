@@ -65,7 +65,7 @@ def _load_checked(root: Path, file: str):
 
     path = _user_path(root, file)
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         print(f"[FAIL] {path} doesn't exist. Check the path.")
         return None
