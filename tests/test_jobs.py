@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.jobs import JobError, add_job, record_output
+from jobfarming.jobs import JobError, add_job, load_job, record_output
 
 DESCRIPTION = "Senior Backend Engineer at Acme Corp\r\n\r\nWe need 5+ years of Python, café-style.\n"
 
@@ -61,16 +61,21 @@ def test_a_different_job_with_the_same_folder_name_gets_its_own_folder(tmp_path)
     assert (cpp.folder / "description.txt").read_bytes() == DESCRIPTION.encode()
 
 
-def test_a_half_saved_job_keeps_the_description_already_there(tmp_path):
-    folder = tmp_path / "data" / "jobs" / "acme-corp-senior-backend-engineer"
-    folder.mkdir(parents=True)
-    (folder / "description.txt").write_bytes(b"the first paste\r\n")
+def test_a_half_saved_job_is_finished_but_a_half_saved_other_job_is_left_alone(tmp_path):
+    jobs = tmp_path / "data" / "jobs"
+    (jobs / "acme-corp-senior-backend-engineer").mkdir(parents=True)
+    (jobs / "acme-corp-senior-backend-engineer" / "description.txt").write_bytes(DESCRIPTION.encode())
+    (jobs / "acme-c-developer").mkdir()
+    (jobs / "acme-c-developer" / "description.txt").write_bytes(b"We need C#.")
 
-    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    same = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    other = add_job(tmp_path, "Acme", "C++ Developer", "We need C++.")
 
-    assert job.folder == folder
-    assert (folder / "description.txt").read_bytes() == b"the first paste\r\n"
-    assert (folder / "state.yaml").exists()
+    assert (same.slug, same.created) == ("acme-corp-senior-backend-engineer", True)
+    assert (same.folder / "state.yaml").exists()
+    assert other.slug == "acme-c-developer-2"
+    assert (jobs / "acme-c-developer" / "description.txt").read_bytes() == b"We need C#."
+    assert not (jobs / "acme-c-developer" / "state.yaml").exists()
 
 
 def test_a_broken_state_file_is_reported_with_its_fix_and_a_missing_outputs_list_is_started(tmp_path):
@@ -94,3 +99,14 @@ def test_a_blank_company_or_role_or_one_with_no_latin_letters_is_refused(tmp_pat
         with pytest.raises(JobError, match=says):
             add_job(tmp_path, company, role, DESCRIPTION)
     assert not (tmp_path / "data" / "jobs").exists()
+
+
+def test_a_state_file_without_its_company_or_role_is_reported_and_a_blank_outputs_list_is_started(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    (job.folder / "state.yaml").write_text("company: Acme Corp\nrole: Engineer\noutputs:\n", encoding="utf-8")
+    record_output(job.folder, "fit-report")
+    assert load_job(job.folder)["outputs"] == ["fit-report"]
+
+    (job.folder / "state.yaml").write_text("role: Engineer\noutputs: []\n", encoding="utf-8")
+    with pytest.raises(JobError, match="company"):
+        load_job(job.folder)

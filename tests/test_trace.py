@@ -345,3 +345,16 @@ def test_an_entrys_id_and_proof_are_not_facts_that_back_a_line(tmp_path):
         "`Kubernetes` is not in the cited entries (kubernetes-on-gcp).",
         "`GCP` is not in the cited entries (kubernetes-on-gcp).",
     }
+
+
+def test_a_source_given_as_also_backs_its_facts_and_doesnt_make_a_cited_skill_need_proof(tmp_path):
+    skills = "- {id: jira, name: Jira, proof: []}\n"
+    prefs = profile(tmp_path, skills=skills, preferences="locations: [Remote, Karachi]\n")
+    also = {"preferences": prefs.preferences}
+
+    [skill_and_wish, invented] = check_lines(
+        [Line("Strong Jira, and you want Karachi.", ["jira", "preferences"]), Line("You want Lahore.", ["preferences"])], prefs, also
+    )
+
+    assert (skill_and_wish.status, skill_and_wish.reasons) == ("pass", [])
+    assert invented.reasons == ["`Lahore` is not in the cited entries (preferences)."]

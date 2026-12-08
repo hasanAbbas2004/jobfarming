@@ -197,8 +197,9 @@ def _check(line: Line, profile: Profile, also: dict) -> Result:
     # A line that cites more than skills is about something the user did: a skill backs it only
     # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
     unproven = set()
-    if any(i not in skills for i in cited):
-        related = set().union(*(profile.family(i) for i in cited))  # a role and its bullets prove alike
+    about_work = [i for i in cited if i not in skills and i not in also]  # `also` sources aren't work a skill was used in
+    if about_work:
+        related = set().union(*(profile.family(i) for i in about_work))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
     texts = [_source_text(entry(i)) for i in cited if i not in unproven]
     known = _known("\n".join(texts))

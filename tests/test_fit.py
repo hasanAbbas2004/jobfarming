@@ -189,3 +189,26 @@ def test_the_reason_may_cite_the_users_preferences_for_what_they_want(tmp_path):
     assert reason_failures("Strong Python at Acme Corp, and you want Karachi or remote work.", ["acme", "preferences"]) == []
     assert reason_failures("You want Karachi or remote work.", []) == ["reason"]
     assert reason_failures("You want Berlin or remote work.", ["preferences"]) == ["reason"]
+
+
+def test_citing_preferences_with_no_preferences_file_says_to_fill_it_in(tmp_path):
+    (folder := tmp_path / "data" / "profile").mkdir(parents=True)
+    (folder / "experience.yaml").write_text(textwrap.dedent(EXPERIENCE), encoding="utf-8")
+
+    failed = failures(check_fit(report(reason={"text": "You want remote work.", "cites": ["preferences"]}), load_profile(tmp_path), DESCRIPTION))
+
+    assert failed == [("reason", ["cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only."])]
+
+
+def test_the_nice_to_have_mark_is_read_in_any_case(tmp_path):
+    changed = report(verdict="Go")
+    changed["requirements"][1]["requirement"] = "Kubernetes in production (Nice to Have)"
+
+    assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == []
+
+
+def test_a_deal_breaker_quote_may_differ_from_the_job_in_quote_marks_dashes_and_spaces(tmp_path):
+    job = "Backend Engineer at Globex. On‑site in “Berlin” – 5 days a week.\n"
+    hit = {"preference": "locations", "job_says": 'on-site in "Berlin" - 5 days'}
+
+    assert failures(check_fit(report(deal_breakers=[hit], verdict="Skip", requirements=[{"requirement": "Backend", "gap": True}]), profile(tmp_path), job)) == []

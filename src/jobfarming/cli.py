@@ -219,19 +219,30 @@ def _fit(root: Path, job: str) -> int:
         return 1
     if not isinstance(report, dict):
         print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
-        return 1
+        return _fit_not_done(folder)
     if _print_failures(check_fit(report, profile, description)):
         print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
-        return 1
+        return _fit_not_done(folder)
     out = folder / "fit.html"
     try:
         out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
+        record_output(folder, "fit-report")
     except OSError as e:
-        print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
-    record_output(folder, "fit-report")
     print(f"Verdict: {report['verdict']}. Written to {out}")
     return 0
+
+
+def _fit_not_done(folder: Path) -> int:
+    """A fit report that fails its check no longer counts as done, whatever passed before."""
+    from jobfarming.jobs import record_output
+
+    try:
+        record_output(folder, "fit-report", done=False)
+    except OSError as e:
+        print(f"[FAIL] Can't update {e.filename} ({e.strerror}). Close it if it's open in another program.")
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:

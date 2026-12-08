@@ -1,4 +1,5 @@
 import json
+import stat
 
 from jobfarming.cli import main
 
@@ -163,3 +164,47 @@ def test_adding_a_job_again_counts_its_fit_report_only_once_it_has_passed_the_ch
     assert main(add) == 0
     out = capsys.readouterr().out
     assert "hasn't passed the check" in out and "reuse it" not in out
+
+
+def test_a_fit_report_that_fails_a_later_check_no_longer_counts_as_done(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
+    add = ["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"]
+    main(add)
+    folder = root / "data" / "jobs" / "globex-backend-engineer"
+    report = {
+        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
+        "deal_breakers": [],
+        "verdict": "Go",
+        "reason": {"text": "Every requirement has evidence.", "cites": []},
+    }
+    (folder / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    assert main(["fit", str(folder)]) == 0
+    (folder / "fit.json").write_text(json.dumps({**report, "verdict": "Perhaps"}), encoding="utf-8")
+    assert main(["fit", str(folder)]) == 1
+    capsys.readouterr()
+
+    main(add)
+
+    assert "hasn't passed the check" in capsys.readouterr().out
+
+
+def test_fit_explains_a_state_file_it_cant_update_instead_of_crashing(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills="- {id: python, name: Python}\n")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. Python.\n", encoding="utf-8")
+    main(["add-job", "--company", "Globex", "--role", "Backend Engineer", "--description-file", "pasted.txt"])
+    folder = root / "data" / "jobs" / "globex-backend-engineer"
+    (folder / "fit.json").write_text(json.dumps({
+        "requirements": [{"requirement": "Python", "evidence": {"text": "Python", "cites": ["python"]}}],
+        "deal_breakers": [],
+        "verdict": "Go",
+        "reason": {"text": "Every requirement has evidence.", "cites": []},
+    }), encoding="utf-8")
+    state = folder / "state.yaml"
+    state.chmod(stat.S_IREAD)
+    capsys.readouterr()
+    try:
+        assert main(["fit", str(folder)]) == 1
+    finally:
+        state.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert capsys.readouterr().out.startswith(f"[FAIL] Can't write {state}")

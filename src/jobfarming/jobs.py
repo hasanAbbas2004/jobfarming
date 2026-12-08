@@ -43,19 +43,28 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     slug = slug_for(company, role)
     base, n = slug, 1
-    while (jobs_folder(root) / slug / "state.yaml").exists():
-        state = load_job(jobs_folder(root) / slug)
-        if _same_name(state.get("company"), company) and _same_name(state.get("role"), role):
-            return Job(slug, jobs_folder(root) / slug, created=False)
+    while True:
+        folder = jobs_folder(root) / slug
+        if (folder / "state.yaml").exists():
+            state = load_job(folder)
+            if _same_name(state["company"], company) and _same_name(state["role"], role):
+                return Job(slug, folder, created=False)
+        elif not (folder / "description.txt").exists() or _saved_description(folder) == description:
+            break  # a new folder, or this job's own save cut short
         n += 1
         slug = f"{base}-{n}"
-    folder = jobs_folder(root) / slug
     folder.mkdir(parents=True, exist_ok=True)
-    if not (folder / "description.txt").exists():  # a save cut short keeps the description it already wrote
-        (folder / "description.txt").write_text(description, encoding="utf-8", newline="")
+    (folder / "description.txt").write_text(description, encoding="utf-8", newline="")
     state = {"company": company, "role": role, "added": (today or date.today()).isoformat(), "outputs": []}
     _write_state(folder, state)
     return Job(slug, folder, created=True)
+
+
+def _saved_description(folder: Path) -> str | None:
+    try:
+        return (folder / "description.txt").read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _same_name(saved, given: str) -> bool:
@@ -74,6 +83,13 @@ def load_job(folder: Path) -> dict:
         raise JobError(f"Can't read {path}: {e}. Fix the file, or delete the job's folder and add the job again.") from e
     if not isinstance(state, dict):
         raise JobError(f"{path} isn't a job's state file. Delete the job's folder and add the job again.")
+    for key in ("company", "role"):
+        if not isinstance(state.get(key), str) or not state[key].strip():
+            raise JobError(f"{path} has no `{key}`. Add a line `{key}: ...` to it, or delete the job's folder and add the job again.")
+    if state.get("outputs") is None:
+        state["outputs"] = []
+    elif not isinstance(state["outputs"], list):
+        raise JobError(f"In {path}, `outputs` should be a list, such as `outputs: [fit-report]`.")
     return state
 
 
@@ -83,10 +99,14 @@ def _write_state(folder: Path, state: dict) -> None:
     (folder / "state.yaml").write_text(out.getvalue(), encoding="utf-8")
 
 
-def record_output(folder: Path, name: str) -> None:
-    """Note in the job's state file that an output (such as `fit-report`) exists."""
+def record_output(folder: Path, name: str, done: bool = True) -> None:
+    """Note in the job's state file that an output (such as `fit-report`) is done, or with done=False, that it no longer is."""
     state = load_job(folder)
-    outputs = state.setdefault("outputs", [])
-    if name not in outputs:
+    outputs = state["outputs"]
+    if done and name not in outputs:
         outputs.append(name)
-        _write_state(Path(folder), state)
+    elif not done and name in outputs:
+        outputs.remove(name)
+    else:
+        return
+    _write_state(Path(folder), state)

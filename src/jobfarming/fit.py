@@ -3,11 +3,14 @@
 A fit report holds each requirement of the job with the evidence for it (a line citing profile entries)
 or marked as a gap, the deal-breakers the job hits, a verdict and a one-sentence reason."""
 
+import re
+import unicodedata
+
 from jobfarming.profile import Profile
 from jobfarming.trace import Line, Result, check_lines, facts_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
-NICE_TO_HAVE = "(nice to have)"  # how the prompt marks a requirement that is not a must-have
+NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)  # how the prompt marks a requirement that is not a must-have
 
 
 def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[str, Result]]:
@@ -27,14 +30,14 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
         if not isinstance(item, dict) or not isinstance(item.get("requirement"), str) or not item["requirement"].strip():
             fail(where, item, "a requirement is an object whose `requirement` is the job's wording of it, such as `5+ years of Python`.")
             continue
-        wording = item["requirement"].replace(NICE_TO_HAVE, "")
+        wording = NICE_TO_HAVE.sub("", item["requirement"])
         invented = unbacked(wording, description)
         if invented:
             found.append((where, Result(Line(item["requirement"]), "fail", [
                 f"`{fact}` is not in the job description. Write the requirement in the job's own words." for fact in invented
             ])))
         has_evidence, is_gap = "evidence" in item, item.get("gap") is True
-        must_have_gaps += is_gap and NICE_TO_HAVE not in item["requirement"]
+        must_have_gaps += is_gap and not NICE_TO_HAVE.search(item["requirement"])
         if has_evidence == is_gap:
             fail(where, item, 'give a requirement either `evidence` (a line citing profile entries) or `"gap": true`, not both or neither.')
         elif has_evidence:
@@ -76,6 +79,8 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
         stated = list(facts_in(line.text).values())
         if stated:
             fail("reason", line.text, f"the reason states {', '.join(f'`{f}`' for f in stated)}: cite the profile entries (or `preferences`) it comes from, or leave it out.")
+    elif "preferences" in line.cites and profile.preferences is None:
+        fail("reason", line.text, "cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only.")
     else:
         found.append(("reason", line))
 
@@ -102,5 +107,9 @@ def _line(node) -> Line | None:
 
 
 def _plain(text: str) -> str:
-    """Text compared loosely: lowercase, runs of whitespace as one space."""
+    """Text compared loosely: lowercase, any quote mark or dash as a plain one, runs of whitespace as one space."""
+    text = unicodedata.normalize("NFKC", text).translate(TYPOGRAPHY)
     return " ".join(text.lower().split())
+
+
+TYPOGRAPHY = str.maketrans({c: '"' for c in "“”„«»"} | {c: "'" for c in "‘’‚"} | {c: "-" for c in "‐‑‒–—−"})
