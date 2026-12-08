@@ -119,7 +119,7 @@ def test_an_address_printed_with_a_scheme_www_or_trailing_slash_matches(tmp_path
     assert check_source(profile(tmp_path, contact=contact), cv) == []
 
 
-@pytest.mark.parametrize("written", ["March, 2021", "Mar. 2021", "03-2021", "2021/03", "03.2021", "Mar–Jun 2021", "Mar - Jun 2021"])
+@pytest.mark.parametrize("written", ["March, 2021", "3/2021", "Mar. 2021", "03-2021", "2021/03", "03.2021", "Mar–Jun 2021", "Mar - Jun 2021"])
 def test_a_start_date_matches_however_the_cv_writes_it(tmp_path, written):
     cv = CV.replace("Mar 2021 – Present", written)
     experience = EXPERIENCE.replace("end: present", "end: 2021-06") if "Jun" in written else EXPERIENCE
@@ -180,3 +180,13 @@ def test_a_month_range_across_new_year_puts_the_first_month_in_the_year_before(t
 
     assert check_source(profile(tmp_path, experience=experience), cv) == []
     assert check_source(profile(tmp_path, experience=wrong), cv) == [Unsupported("experience.yaml", "acme", "2021-11")]
+
+
+def test_an_address_inside_a_longer_domain_is_not_a_match(tmp_path):
+    cv = CV.replace("maya@example.com", "maya@example.com.au")
+
+    assert check_source(profile(tmp_path), cv) == [Unsupported("contact.yaml", None, "maya@example.com")]
+
+
+def test_an_email_written_as_a_mailto_link_in_the_cv_matches(tmp_path):
+    assert check_source(profile(tmp_path), CV.replace("maya@example.com", "mailto:maya@example.com")) == []

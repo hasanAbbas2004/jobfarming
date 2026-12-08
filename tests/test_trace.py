@@ -266,3 +266,9 @@ def test_a_name_after_an_abbreviation_and_a_separator_is_checked(tmp_path, separ
     result = check(tmp_path, f"Built tools at Acme Corp. {separator} Kafka", ["acme"])
 
     assert result.reasons == ["`Kafka` is not in the cited entries (acme)."]
+
+
+def test_a_range_names_its_first_month_without_the_dash(tmp_path):
+    result = check(tmp_path, "Ran billing Jan–Feb 2019", ["acme-billing"])
+
+    assert result.reasons == ["`Jan` is not in the cited entries (acme-billing).", "`Feb 2019` is not in the cited entries (acme-billing)."]
