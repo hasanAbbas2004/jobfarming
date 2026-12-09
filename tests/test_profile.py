@@ -342,3 +342,12 @@ def test_a_yaml_indentation_error_says_where_and_how_to_fix_it(tmp_path):
 
     assert "line 3" in problem.message
     assert "indentation" in problem.message
+
+
+def test_a_tab_in_a_yaml_file_is_named_as_the_problem(tmp_path):
+    write_profile(tmp_path, skills="- id: python\n\tname: Python\n")
+
+    [problem] = validate(tmp_path)
+
+    assert "line 2" in problem.message
+    assert "tab" in problem.message and "spaces" in problem.message
