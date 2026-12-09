@@ -427,3 +427,42 @@ def test_a_claim_that_cites_nothing_names_the_facts_it_states(tmp_path):
         "cites no profile entries, so `AI`, `Acme` and `2021` cannot be checked. "
         "Cite the entries they come from, or leave them out."
     ]
+
+
+def test_number_words_above_twenty_are_checked(tmp_path):
+    experience = """\
+    - id: ops
+      organization: Quetzal
+      start: 2022-03
+      end: present
+      titles: [Engineer]
+      bullets:
+        - id: ops-services
+          text: On call for 40+ services
+    """
+    files = {"experience": experience}
+
+    assert check(tmp_path, "On call for forty services", ["ops-services"], **files).status == "pass"
+    for inflated in ["fifty", "hundreds of", "a dozen", "a thousand", "a million"]:
+        result = check(tmp_path, f"On call for {inflated} services", ["ops-services"], **files)
+        assert result.status == "fail", inflated
+
+
+def test_a_unit_or_amount_written_out_in_full_matches_its_short_form(tmp_path):
+    experience = """\
+    - id: pay
+      organization: Quetzal
+      start: 2022-03
+      end: present
+      titles: [Engineer]
+      bullets:
+        - id: pay-wins
+          text: Cut p99 latency from 1.4s to 250ms, saving $1.2M a year over 3h of nightly jobs
+    """
+    files = {"experience": experience}
+
+    faithful = "Cut p99 latency from 1.4 seconds to 250 milliseconds, saving $1.2 million a year over 3 hours of nightly jobs"
+    assert check(tmp_path, faithful, ["pay-wins"], **files).status == "pass"
+    assert check(tmp_path, "Cut p99 latency from 1.4 seconds to 250ms, saving $1.5 million", ["pay-wins"], **files).reasons == [
+        "`$1.5 million` is not in the cited entries (pay-wins)."
+    ]

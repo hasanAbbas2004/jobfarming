@@ -245,3 +245,48 @@ def test_a_cv_in_a_jobs_folder_may_not_cite_the_job(tmp_path, monkeypatch, capsy
 
     assert main(["trace", str(folder / "cv.json")]) == 1
     assert "only a cover letter may cite `job`" in capsys.readouterr().out
+
+
+def test_a_letter_line_citing_the_job_says_what_the_job_backs(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root)
+    letter = {"paragraphs": [{"text": "I'd bring Snowflake to Globex.", "cites": ["job"]}]}
+    (folder / "cover.json").write_text(json.dumps(letter), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "cover.json")]) == 1
+    out = capsys.readouterr().out
+    assert "`Snowflake` is not in the cited entries (job). `job` backs only the company and role names." in out
+
+
+def test_a_document_that_stops_passing_loses_its_html_and_its_done_mark(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import load_job
+
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root, GOOD_REPORT)
+    good_cv = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python", "cites": ["python"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(good_cv), encoding="utf-8")
+    assert main(["fit", str(folder)]) == 0
+    assert main(["render", str(folder / "cv.json")]) == 0
+
+    (folder / "fit.json").write_text(json.dumps({**GOOD_REPORT, "verdict": "Perhaps"}), encoding="utf-8")
+    bad_cv = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python and Rust", "cites": ["python"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(bad_cv), encoding="utf-8")
+    assert main(["fit", str(folder)]) == 1
+    assert main(["render", str(folder / "cv.json")]) == 1
+
+    assert not (folder / "fit.html").exists()
+    assert not (folder / "cv.html").exists()
+    assert load_job(folder)["outputs"] == []
+
+
+def test_in_a_jobs_folder_only_cv_and_cover_are_documents(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root)
+    letter = {"paragraphs": [{"text": "I'd like to join Globex, writing Python.", "cites": ["job", "python"]}]}
+    (folder / "letter.json").write_text(json.dumps(letter), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "letter.json")]) == 1
+    assert "the CV is `cv.json` and the cover letter `cover.json`" in capsys.readouterr().out
+    assert not (folder / "letter.html").exists()
