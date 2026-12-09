@@ -30,11 +30,15 @@ class Result:
 # unit of time or size (4.1s, 200 ms, 2GB), so "4.1s" is one fact and not "4" and a word "1s".
 NUMBER = re.compile(
     r"(?<![\w.])([$€£])?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
-    r"(?:(k|m|bn)|(x|×)|\s?(%)|\s(percent|per cent)|\s?(ms|secs?|s|mins?|hrs?|h|[kmgt]b))?(?!\w)",
+    r"(?:(k|m|bn|\sthousand|\smillion|\sbillion)|(x|×)|\s?(%)|\s(percent|per cent)"
+    r"|\s?(milliseconds?|seconds?|minutes?|hours?|ms|secs?|s|mins?|hrs?|h|[kmgt]b))?(?!\w)",
     re.IGNORECASE,
 )
-MULTIPLIERS = {"k": 1_000, "m": 1_000_000, "bn": 1_000_000_000}
-UNITS = {"sec": "s", "secs": "s", "mins": "min", "hr": "h", "hrs": "h"}
+MULTIPLIERS = {"k": 1_000, "m": 1_000_000, "bn": 1_000_000_000, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
+UNITS = {
+    "sec": "s", "secs": "s", "second": "s", "seconds": "s", "millisecond": "ms", "milliseconds": "ms",
+    "mins": "min", "minute": "min", "minutes": "min", "hr": "h", "hrs": "h", "hour": "h", "hours": "h",
+}
 
 
 def _numbers(text: str) -> dict[str, str]:
@@ -43,19 +47,31 @@ def _numbers(text: str) -> dict[str, str]:
     for m in NUMBER.finditer(text):
         currency, whole, decimals, multiplier, times, pct_sign, pct_word, unit = m.groups()
         value = Decimal(whole.replace(",", "") + (f".{decimals}" if decimals else ""))
-        value *= MULTIPLIERS.get((multiplier or "").lower(), 1)
+        value *= MULTIPLIERS.get((multiplier or "").strip().lower(), 1)
         kind = "percent" if pct_sign or pct_word else "times" if times else f"money{currency}" if currency else "number"
         if unit:
             kind = UNITS.get(unit.lower(), unit.lower())
         found[f"{kind}:{format(value.normalize(), 'f')}"] = m.group(0)
+    taken = [m.span() for m in NUMBER.finditer(text)]  # "million" in "$1.2 million" is already counted
     for m in NUMBER_WORD.finditer(text):
-        found.setdefault(f"number:{NUMBER_WORDS.index(m.group(0).lower()) + 2}", m.group(0))
+        if any(start <= m.start() < end for start, end in taken):
+            continue
+        word = m.group(0).lower()
+        found.setdefault(f"number:{NUMBER_WORDS.get(word) or NUMBER_WORDS[word[:-1]]}", m.group(0))
     return found
 
 
 # "one" is left out: it is too often not a count ("one of the first", "one-page").
-NUMBER_WORDS = "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
-NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(NUMBER_WORDS)})\b", re.IGNORECASE)
+# Each word stands alone: "forty-two" reads as 40 and 2, so it never matches 42; write the digits.
+NUMBER_WORDS = dict(zip(
+    "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
+    range(2, 20),
+    strict=True,
+)) | {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    "dozen": 12, "hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000,
+}
+NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(NUMBER_WORDS)})s?\b", re.IGNORECASE)  # plurals too: "hundreds of"
 
 
 WORD_SPLIT = re.compile(r"[\s/\-–—,|•·;]+")  # , | • · ; too: "Python,Go" and "Acme|Berlin" are separate words
@@ -245,7 +261,8 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
         if skill:
             reasons.append(f"`{shown}` comes only from the skill `{skill}`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out.")
         else:
-            reasons.append(f"`{shown}` is not in the cited entries ({', '.join(line.cites)}).")
+            hint = " `job` backs only the company and role names." if "job" in cited and "job" in extra_sources else ""
+            reasons.append(f"`{shown}` is not in the cited entries ({', '.join(cited)}).{hint}")
     return Result(line, "fail" if reasons else "pass", reasons)
 
 

@@ -86,7 +86,7 @@ def _load_checked(root: Path, file: str):
         print(f"[FAIL] {e}")
         return None
     letter = path.stem.lower() == "cover"
-    problem = _shape_problem(document, letter, job)
+    problem = _shape_problem(document, path.stem.lower(), job)
     if problem:
         print(f"[FAIL] {path} {problem}")
         return None
@@ -96,9 +96,11 @@ def _load_checked(root: Path, file: str):
     return document, profile, job, letter, check_document(document, profile, extra_sources, letter=letter)
 
 
-def _shape_problem(document: dict, letter: bool, job) -> str | None:
+def _shape_problem(document: dict, name: str, job) -> str | None:
     """Why a document can't be checked as the kind its file name says, or None. cover.json is a letter; any other name is a CV."""
-    if letter:
+    if job is not None and name not in ("cv", "cover"):
+        return "is in a job's folder, where the CV is `cv.json` and the cover letter `cover.json`. Rename it to one of those."
+    if name == "cover":
         if job is None:
             return "is a cover letter, so it belongs in a job's folder (`data/jobs/<job>/cover.json`), where it can name the job."
         if set(document) - {"paragraphs"}:
@@ -149,10 +151,16 @@ def _render(root: Path, file: str) -> int:
     if loaded is None:
         return 1
     document, profile, job, letter, results = loaded
+    out = _user_path(root, file).with_suffix(".html")
     if _print_failures(results):
         print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
+        if job:  # an old HTML would no longer match its document
+            try:
+                out.unlink(missing_ok=True)
+                record_output(out.parent, "cover-letter" if letter else out.stem, done=False)
+            except OSError as e:
+                print(f"[FAIL] Can't remove the old {out} ({e.strerror}). Close it if it's open in another program.")
         return 1
-    out = _user_path(root, file).with_suffix(".html")
     try:
         if letter:
             html = render_cover_letter(document, profile.contact, job["company"], job["role"])
@@ -265,6 +273,7 @@ def _fit(root: Path, job: str) -> int:
             print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
         elif _print_failures(check_fit(report, profile, description)):
             print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
+            out.unlink(missing_ok=True)  # an old report would no longer match fit.json
         else:
             out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
             passed = True
