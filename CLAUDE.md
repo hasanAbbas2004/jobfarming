@@ -16,7 +16,7 @@ Python is managed by uv. Run everything from the repo root.
 - Check the profile against the imported CV's text: `uv run jobfarming check-import` (every fact not in the CV texts saved in `data/profile/source/`)
 - Save a job: `uv run jobfarming add-job --company C --role R --description-file F` (reuses the folder if the job is already there)
 - Check and render a job's fit report: `uv run jobfarming fit data/jobs/<slug>` (refuses while `fit.json` fails the check)
-- Render a CV document to HTML next to it: `uv run jobfarming render data/master-cv/cv.json` (refuses while any line fails the trace check). A document with `paragraphs` in a job's folder (`data/jobs/<slug>/cover.json`) renders as a cover letter.
+- Render a CV document to HTML next to it: `uv run jobfarming render data/master-cv/cv.json` (refuses while any line or the layout fails the trace check, and then removes the HTML of the last version). A document with `paragraphs` in a job's folder (`data/jobs/<slug>/cover.json`) renders as a cover letter.
 
 Lint: `uv run ruff check` (rules in `pyproject.toml`; `--fix` repairs most). No formatter is configured. CI (`.github/workflows/test.yml`) runs the tests and a real setup on Ubuntu and Windows for every PR.
 

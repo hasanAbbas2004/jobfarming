@@ -466,3 +466,42 @@ def test_a_unit_or_amount_written_out_in_full_matches_its_short_form(tmp_path):
     assert check(tmp_path, "Cut p99 latency from 1.4 seconds to 250ms, saving $1.5 million", ["pay-wins"], **files).reasons == [
         "`$1.5 million` is not in the cited entries (pay-wins)."
     ]
+
+
+SKILL_LINE = {"text": "Python", "cites": ["python"]}
+
+
+@pytest.mark.parametrize(("document", "place"), [
+    ({"sections": [[SKILL_LINE]]}, "sections[0]"),
+    ({"sections": {"heading": "Skills", "items": []}}, "sections"),
+    ({"sections": [{"heading": "Skills", "items": SKILL_LINE}]}, "sections[0].items"),
+    ({"sections": [{"items": [{"text": SKILL_LINE}]}]}, "sections[0].heading"),
+    ({"sections": [{"heading": "Skills", "items": [{"bullets": SKILL_LINE}]}]}, "sections[0].items[0].bullets"),
+    ({"sections": [{"heading": "Skills", "items": [{"bullets": [[SKILL_LINE]]}]}]}, "sections[0].items[0].bullets[0]"),
+    ({"sections": [{"heading": "Skills", "items": [{"bulets": [SKILL_LINE]}]}]}, "sections[0].items[0].bulets"),
+    ({"sections": [{"heading": "Skills", "items": [{"text": {"text": SKILL_LINE}}]}]}, "sections[0].items[0].text"),
+    ({"headline": [SKILL_LINE], "sections": [{"heading": "Skills", "items": [{"text": SKILL_LINE}]}]}, "headline"),
+    ({"paragraphs": SKILL_LINE}, "paragraphs"),
+    ({"paragraphs": [[SKILL_LINE]]}, "paragraphs[0]"),
+])
+def test_a_document_laid_out_wrong_fails_where_the_layout_breaks(tmp_path, document, place):
+    results = check_document(document, profile(tmp_path, skills="- {id: python, name: Python}\n"), letter="paragraphs" in document)
+
+    assert [where for where, r in results if r.status == "fail"] == [place]
+
+
+def test_a_skill_proven_by_one_role_does_not_back_a_line_about_another(tmp_path):
+    files = {
+        "experience": EXPERIENCE + "- {id: globex, organization: Globex, start: 2019-01, end: 2020-01, titles: [Engineer]}\n",
+        "skills": "- {id: kafka, name: Kafka, proof: [acme]}\n",
+    }
+
+    assert check(tmp_path, "Ran Kafka at Acme", ["acme", "kafka"], **files).status == "pass"
+    [reason] = check(tmp_path, "Ran Kafka at Globex", ["globex", "kafka"], **files).reasons
+    assert reason.startswith("`Kafka` comes only from the skill `kafka`, and no cited entry is in its proof.")
+
+
+def test_a_lowercase_name_with_a_digit_is_checked(tmp_path):
+    assert check(tmp_path, "Automated workflows in n8n", ["acme-billing"]).reasons == [
+        "`n8n` is not in the cited entries (acme-billing)."
+    ]
