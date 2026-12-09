@@ -65,7 +65,7 @@ def _load_checked(root: Path, file: str):
 
     path = _user_path(root, file)
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         print(f"[FAIL] {path} doesn't exist. Check the path.")
         return None
@@ -78,7 +78,7 @@ def _load_checked(root: Path, file: str):
     try:
         profile = load_profile(root)
     except ProfileInvalid as e:
-        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        print(_profile_invalid(e))
         return None
     return document, profile, check_document(document, profile)
 
@@ -142,7 +142,7 @@ def _check_import(root: Path) -> int:
         profile = load_profile(root)
         text = "\n".join(f.read_text(encoding="utf-8-sig") for f in files)  # -sig: Windows tools often add a BOM
     except ProfileInvalid as e:
-        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        print(_profile_invalid(e))
         return 1
     except (OSError, UnicodeDecodeError) as e:
         print(f"[FAIL] A file in {source} can't be read ({e}). Save it again as UTF-8 text.")
@@ -161,6 +161,85 @@ def _check_import(root: Path) -> int:
     return 0
 
 
+def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
+    from jobfarming.jobs import JobError, add_job, fit_status
+
+    path = _user_path(root, description_file)
+    try:
+        description = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"[FAIL] Can't read the job description from {path} ({e}). Save it as UTF-8 text and give its path.")
+        return 1
+    if not description.strip():
+        print(f"[FAIL] {path} is empty. Save the job description in it first.")
+        return 1
+    try:
+        job = add_job(root, company, role, description)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    if job.created:
+        print(f"Saved the job in {job.folder}")
+        return 0
+    report = {
+        "done": "It already has a fit report: reuse it.",
+        "unchecked": "Its fit.json hasn't passed the check yet: run `fit` on it and fix what fails.",
+        "none": "It has no fit report yet.",
+    }[fit_status(job.folder)]
+    print(f"This job is already saved in {job.folder}; nothing was changed. {report}")
+    return 0
+
+
+def _fit(root: Path, job: str) -> int:
+    import json
+
+    from jobfarming.fit import check_fit
+    from jobfarming.jobs import FIT_REPORT, JobError, load_job, record_output
+    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.render import render_fit_report
+
+    folder = _user_path(root, job)
+    try:
+        report = json.loads((folder / "fit.json").read_text(encoding="utf-8-sig"))
+        description = (folder / "description.txt").read_text(encoding="utf-8")
+        state = load_job(folder)
+        profile = load_profile(root)
+    except FileNotFoundError as e:
+        print(f"[FAIL] {e.filename} doesn't exist. Add the job with `add-job` and write its fit.json first.")
+        return 1
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+        return 1
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        print(f"[FAIL] Can't read the job's files in {folder} ({e}). Write fit.json again as JSON.")
+        return 1
+    passed = False
+    out = folder / "fit.html"
+    try:
+        if not isinstance(report, dict):
+            print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
+        elif _print_failures(check_fit(report, profile, description)):
+            print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
+        else:
+            out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
+            passed = True
+        record_output(folder, FIT_REPORT, done=passed)
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    if not passed:
+        return 1
+    print(f"Verdict: {report['verdict']}. Written to {out}")
+    return 0
+
+
+def _profile_invalid(e) -> str:
+    return f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them."
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows consoles default to a legacy codepage: profile text in any script must print, never crash.
     for stream in (sys.stdout, sys.stderr):
@@ -176,6 +255,12 @@ def main(argv: list[str] | None = None) -> int:
     render = sub.add_parser("render", help="Render a CV document (JSON) to HTML next to it. Refuses if any line fails the trace check.")
     render.add_argument("file")
     sub.add_parser("check-import", help="List every fact in the profile that isn't in the CV it was imported from.")
+    add_job = sub.add_parser("add-job", help="Save a job description in its own folder, data/jobs/<company-role>/. Reuses the folder if the job is already there.")
+    add_job.add_argument("--company", required=True)
+    add_job.add_argument("--role", required=True)
+    add_job.add_argument("--description-file", required=True, help="A text file holding the job description exactly as given.")
+    fit = sub.add_parser("fit", help="Check a job's fit.json and render it to fit.html. Refuses if anything in it fails.")
+    fit.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
     args = parser.parse_args(argv)
 
     root = _repo_root(Path.cwd())
@@ -197,6 +282,10 @@ def main(argv: list[str] | None = None) -> int:
         return _render(root, args.file)
     if args.command == "check-import":
         return _check_import(root)
+    if args.command == "add-job":
+        return _add_job(root, args.company, args.role, args.description_file)
+    if args.command == "fit":
+        return _fit(root, args.job)
     return _report(root)
 
 

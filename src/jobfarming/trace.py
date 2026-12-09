@@ -1,6 +1,7 @@
 """Trace checker: confirm every fact in a generated line appears in the profile entries it cites. No AI."""
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -129,6 +130,30 @@ def _facts(text: str) -> dict[str, str]:
     return facts
 
 
+def facts_in(text: str) -> dict[str, str]:
+    """The facts the trace checker would check in a line: its numbers, dates and names, normalized -> as written."""
+    return _facts(text)
+
+
+def unbacked(text: str, source: str) -> list[str]:
+    """The facts in `text` (as written) that `source` doesn't hold, by the same rules as a cited line."""
+    known = _known(source)
+    return [shown for key, shown in _facts(text).items() if not _is_known(key, known)]
+
+
+def quoted_in(quote: str, source: str) -> bool:
+    """Whether `source` holds `quote`, ignoring case, spacing, and which quote marks and dashes are used."""
+    return _loose_key(quote) in _loose_key(source)
+
+
+TYPOGRAPHIC_TO_ASCII = str.maketrans({c: '"' for c in "“”„«»"} | {c: "'" for c in "‘’‚"} | {c: "-" for c in "‐‑‒–—−"})
+
+
+def _loose_key(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).translate(TYPOGRAPHIC_TO_ASCII)
+    return " ".join(text.lower().split())
+
+
 def _known(text: str) -> set[str]:
     """Everything a line citing this text may use: its dates, numbers and words, in normalized form.
 
@@ -149,14 +174,18 @@ def _is_known(key: str, known: set[str]) -> bool:
     return key in known or (key.endswith("s") and key[:-1] in known) or f"{key}s" in known
 
 
+ID_FIELDS = {"id", "proof"}
+
+
 def _source_text(entry) -> str:
-    """Every value written in an entry, its bullets included."""
+    """Every value written in an entry, its bullets included, except the IDs."""
     values = []
 
     def walk(value):
         if isinstance(value, dict):
-            for v in value.values():
-                walk(v)
+            for key, v in value.items():
+                if key not in ID_FIELDS:
+                    walk(v)
         elif isinstance(value, list):
             for v in value:
                 walk(v)
@@ -167,22 +196,27 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile) -> Result:
+def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
         return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
-    unknown = [i for i in line.cites if profile.get(i) is None]
+    def entry(i):
+        return extra_sources[i] if i in extra_sources else profile.get(i)
+
+    unknown = [i for i in line.cites if entry(i) is None]
     reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
     cited = [i for i in line.cites if i not in unknown]
     skills = {e.id for e in profile.sections.get("skills", [])}
     # A line that cites more than skills is about something the user did: a skill backs it only
     # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
     unproven = set()
-    if any(i not in skills for i in cited):
-        related = set().union(*(profile.family(i) for i in cited))  # a role and its bullets prove alike
+    about_work = [i for i in cited if i not in skills and i not in extra_sources]
+    if about_work:
+        related = set().union(*(profile.family(i) for i in about_work))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
-    known = _known("\n".join(_source_text(profile.get(i)) for i in cited if i not in unproven))
+    texts = [_source_text(entry(i)) for i in cited if i not in unproven]
+    known = _known("\n".join(texts))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
     for key, shown in _facts(line.text).items():
         if _is_known(key, known):
@@ -195,8 +229,10 @@ def _check(line: Line, profile: Profile) -> Result:
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile) -> list[Result]:
-    return [_check(line, profile) for line in lines]
+def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None) -> list[Result]:
+    """Check each line against the profile entries it cites. `extra_sources` names other parts of the profile a
+    line may cite here, such as {"preferences": profile.preferences} for a fit report's reason."""
+    return [_check(line, profile, extra_sources or {}) for line in lines]
 
 
 def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
@@ -318,7 +354,7 @@ def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
 USER_WRITTEN = {"stories"}  # sections the import doesn't copy from the CV
 PROSE_FIELDS = {"text"}
 ADDRESS_FIELDS = {"url", "email"}
-NOT_FACTS = {"id", "proof", "bullets", "label"}
+NOT_FACTS = ID_FIELDS | {"bullets", "label"}
 
 
 def _address(value: str) -> str:

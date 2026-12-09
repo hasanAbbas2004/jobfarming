@@ -1,0 +1,112 @@
+from datetime import date
+
+import pytest
+from ruamel.yaml import YAML
+
+from jobfarming.jobs import JobError, add_job, load_job, record_output
+
+DESCRIPTION = "Senior Backend Engineer at Acme Corp\r\n\r\nWe need 5+ years of Python, café-style.\n"
+
+
+def test_adding_a_job_creates_a_folder_named_from_company_and_role(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, today=date(2026, 12, 8))
+
+    assert job.created
+    assert job.folder == tmp_path / "data" / "jobs" / "acme-corp-senior-backend-engineer"
+    assert (job.folder / "description.txt").read_bytes() == DESCRIPTION.encode()
+    state = YAML(typ="safe").load((job.folder / "state.yaml").read_text(encoding="utf-8"))
+    assert state == {"company": "Acme Corp", "role": "Senior Backend Engineer", "added": "2026-12-08", "outputs": []}
+
+
+def test_adding_the_same_job_again_reuses_its_folder_and_keeps_what_is_there(tmp_path):
+    first = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, today=date(2026, 12, 8))
+    (first.folder / "fit.json").write_text("{}", encoding="utf-8")
+    state_before = (first.folder / "state.yaml").read_bytes()
+
+    again = add_job(tmp_path, "ACME corp", "Senior Backend Engineer!", "a re-pasted, slightly different text", today=date(2026, 12, 9))
+
+    assert (again.folder, again.created) == (first.folder, False)
+    assert (again.folder / "description.txt").read_bytes() == DESCRIPTION.encode()
+    assert (again.folder / "state.yaml").read_bytes() == state_before
+    assert (again.folder / "fit.json").exists()
+    assert [p.name for p in (tmp_path / "data" / "jobs").iterdir()] == ["acme-corp-senior-backend-engineer"]
+
+
+def test_accents_and_symbols_make_a_readable_folder_name_and_a_name_with_no_letters_is_refused(tmp_path):
+    job = add_job(tmp_path, "Société Générale", "Data Scientist (m/w/d)", DESCRIPTION)
+
+    assert job.slug == "societe-generale-data-scientist-m-w-d"
+    with pytest.raises(JobError, match="Latin letters"):
+        add_job(tmp_path, "株式会社", "エンジニア", DESCRIPTION)
+
+
+def test_recording_an_output_lists_it_once_in_the_state_file(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, today=date(2026, 12, 8))
+
+    record_output(job.folder, "fit-report")
+    record_output(job.folder, "fit-report")
+
+    state = YAML(typ="safe").load((job.folder / "state.yaml").read_text(encoding="utf-8"))
+    assert state["outputs"] == ["fit-report"]
+    assert state["added"] == "2026-12-08"
+
+
+def test_a_different_job_with_the_same_folder_name_gets_its_own_folder(tmp_path):
+    cpp = add_job(tmp_path, "Acme", "C++ Developer", DESCRIPTION)
+    csharp = add_job(tmp_path, "Acme", "C# Developer", "We need C#.\n")
+    again = add_job(tmp_path, "acme", "C# developer.", "We need C#!\n")
+
+    assert (cpp.slug, csharp.slug) == ("acme-c-developer", "acme-c-developer-2")
+    assert (again.folder, again.created) == (csharp.folder, False)
+    assert (cpp.folder / "description.txt").read_bytes() == DESCRIPTION.encode()
+
+
+def test_a_half_saved_job_is_finished_but_a_half_saved_other_job_is_left_alone(tmp_path):
+    jobs = tmp_path / "data" / "jobs"
+    (jobs / "acme-corp-senior-backend-engineer").mkdir(parents=True)
+    (jobs / "acme-corp-senior-backend-engineer" / "description.txt").write_bytes(DESCRIPTION.encode())
+    (jobs / "acme-c-developer").mkdir()
+    (jobs / "acme-c-developer" / "description.txt").write_bytes(b"We need C#.")
+
+    same = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    other = add_job(tmp_path, "Acme", "C++ Developer", "We need C++.")
+
+    assert (same.slug, same.created) == ("acme-corp-senior-backend-engineer", True)
+    assert (same.folder / "state.yaml").exists()
+    assert other.slug == "acme-c-developer-2"
+    assert (jobs / "acme-c-developer" / "description.txt").read_bytes() == b"We need C#."
+    assert not (jobs / "acme-c-developer" / "state.yaml").exists()
+
+
+def test_a_broken_state_file_is_reported_with_its_fix_and_a_missing_outputs_list_is_started(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    (job.folder / "state.yaml").write_text("company: Acme Corp\nrole: Engineer\n", encoding="utf-8")
+    record_output(job.folder, "fit-report")
+    assert YAML(typ="safe").load((job.folder / "state.yaml").read_text(encoding="utf-8"))["outputs"] == ["fit-report"]
+
+    (job.folder / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
+    with pytest.raises(JobError, match="add the job again"):
+        record_output(job.folder, "fit-report")
+
+
+def test_a_blank_company_or_role_or_one_with_no_latin_letters_is_refused(tmp_path):
+    for company, role, says in [
+        ("  ", "Data Engineer", "Give the company"),
+        ("Acme Corp", "", "Give the role"),
+        ("株式会社", "Data Engineer", "Latin letters"),
+        ("Acme Corp", "エンジニア", "Latin letters"),
+    ]:
+        with pytest.raises(JobError, match=says):
+            add_job(tmp_path, company, role, DESCRIPTION)
+    assert not (tmp_path / "data" / "jobs").exists()
+
+
+def test_a_state_file_without_its_company_or_role_is_reported_and_a_blank_outputs_list_is_started(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    (job.folder / "state.yaml").write_text("company: Acme Corp\nrole: Engineer\noutputs:\n", encoding="utf-8")
+    record_output(job.folder, "fit-report")
+    assert load_job(job.folder)["outputs"] == ["fit-report"]
+
+    (job.folder / "state.yaml").write_text("role: Engineer\noutputs: []\n", encoding="utf-8")
+    with pytest.raises(JobError, match="company"):
+        load_job(job.folder)

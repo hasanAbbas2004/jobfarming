@@ -1,0 +1,214 @@
+import textwrap
+
+from jobfarming.fit import check_fit
+from jobfarming.profile import load_profile
+
+EXPERIENCE = """\
+- id: acme
+  organization: Acme Corp
+  start: 2021-03
+  end: present
+  titles: [Senior Engineer]
+  bullets:
+    - id: acme-billing
+      text: Cut billing errors by 40% by rebuilding the invoicing service in Python
+"""
+
+PREFERENCES = """\
+locations: [Remote, Karachi]
+min_salary: {amount: 3000, currency: USD, period: month}
+deal_breakers: [On-site only roles]
+"""
+
+DESCRIPTION = "Backend Engineer at Globex. 5+ years of Python. Kubernetes in production. Fully remote, $4,000/month.\n"
+
+
+def profile(tmp_path):
+    folder = tmp_path / "data" / "profile"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in {"experience": EXPERIENCE, "preferences": PREFERENCES}.items():
+        (folder / f"{name}.yaml").write_text(textwrap.dedent(text), encoding="utf-8")
+    return load_profile(tmp_path)
+
+
+def report(**changes):
+    return {
+        "requirements": [
+            {"requirement": "5+ years of Python", "evidence": {"text": "Rebuilt the invoicing service in Python", "cites": ["acme-billing"]}},
+            {"requirement": "Kubernetes in production", "gap": True},
+        ],
+        "deal_breakers": [],
+        "verdict": "Maybe",
+        "reason": {"text": "Strong Python at Acme Corp, but a must-have is a gap.", "cites": ["acme"]},
+        **changes,
+    }
+
+
+def failures(results):
+    return [(where, r.reasons) for where, r in results if r.status == "fail"]
+
+
+def test_evidence_is_trace_checked_and_a_failure_says_which_requirement(tmp_path):
+    changed = report()
+    changed["requirements"][0]["evidence"]["text"] = "Rebuilt the invoicing service in Python and Kafka"
+
+    assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == [
+        ("requirements[0].evidence", ["`Kafka` is not in the cited entries (acme-billing)."])
+    ]
+
+
+def test_each_requirement_has_either_evidence_or_a_gap(tmp_path):
+    requirements = [
+        {"requirement": "Python", "evidence": {"text": "Python", "cites": ["acme-billing"]}, "gap": True},
+        {"requirement": "Kubernetes in production"},
+        {"requirement": "", "gap": True},
+        {"requirement": "Python", "evidence": "Wrote Python daily"},
+    ]
+
+    failed = failures(check_fit(report(requirements=requirements), profile(tmp_path), DESCRIPTION))
+
+    assert [where for where, _ in failed] == ["requirements[0]", "requirements[1]", "requirements[2]", "requirements[3].evidence"]
+    assert all(reasons and reasons[0] for _, reasons in failed)
+
+
+def test_the_verdict_is_go_maybe_or_skip_and_a_deal_breaker_forces_skip(tmp_path):
+    hit = [{"preference": "locations", "job_says": "Fully remote"}]
+
+    assert [w for w, _ in failures(check_fit(report(verdict="Yes"), profile(tmp_path), DESCRIPTION))] == ["verdict"]
+    assert failures(check_fit(report(deal_breakers=hit, verdict="Maybe"), profile(tmp_path), DESCRIPTION)) == [
+        ("verdict", ["a job that hits a deal-breaker is a Skip, whatever else fits. Set the verdict to Skip."])
+    ]
+    assert failures(check_fit(report(deal_breakers=hit, verdict="Skip"), profile(tmp_path), DESCRIPTION)) == []
+
+
+def test_a_deal_breaker_names_a_preference_the_user_set_and_quotes_the_job(tmp_path):
+    hits = [
+        {"preference": "min_salary", "job_says": "$4,000/month"},
+        {"preference": "work_authorization", "job_says": "Fully remote"},
+        {"preference": "locations", "job_says": "Must relocate to Berlin"},
+        {"preference": "deal_breakers", "job_says": "fully   REMOTE"},
+    ]
+
+    failed = failures(check_fit(report(deal_breakers=hits, verdict="Skip"), profile(tmp_path), DESCRIPTION))
+
+    assert [where for where, _ in failed] == ["deal_breakers[1]", "deal_breakers[2]"]
+    assert "work_authorization" in failed[0][1][0]
+    assert "isn't in the job description" in failed[1][1][0]
+
+
+def test_the_reason_is_backed_by_the_profile_alone_never_by_the_job(tmp_path):
+    def reason(text, cites):
+        return failures(check_fit(report(reason={"text": text, "cites": cites}), profile(tmp_path), DESCRIPTION))
+
+    assert reason("Your Python at Acme Corp fits, but some must-haves are gaps.", ["acme"]) == []
+    assert reason("Some must-haves are gaps, and the location breaks your preferences.", []) == []
+    assert [w for w, _ in reason("You ran Kubernetes in production at Globex for 5 years.", ["job", "acme"])] == ["reason"]
+    assert [w for w, _ in reason("You have 5+ years of Kubernetes at Globex.", ["job"])] == ["reason"]
+    assert [w for w, _ in reason("You have used Kubernetes at Acme Corp.", [])] == ["reason"]
+    assert [w for w, _ in failures(check_fit(report(reason="Good fit."), profile(tmp_path), DESCRIPTION))] == ["reason"]
+
+
+def test_evidence_can_not_cite_the_job_description(tmp_path):
+    changed = report()
+    changed["requirements"][1] = {"requirement": "Kubernetes in production", "evidence": {"text": "Kubernetes in production", "cites": ["job"]}}
+
+    assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == [
+        ("requirements[1].evidence", ["cites `job`, but no profile entry has that ID."])
+    ]
+
+
+def test_a_requirements_numbers_and_names_must_be_in_the_job(tmp_path):
+    requirements = [
+        {"requirement": "5+ years of Python", "gap": True},
+        {"requirement": "Kubernetes in production (nice to have)", "gap": True},
+        {"requirement": "10+ years of Python", "gap": True},
+        {"requirement": "Experience at Google", "gap": True},
+    ]
+
+    failed = failures(check_fit(report(requirements=requirements), profile(tmp_path), DESCRIPTION))
+
+    assert failed == [
+        ("requirements[2]", ["`10` is not in the job description. Write the requirement in the job's own words."]),
+        ("requirements[3]", ["`Google` is not in the job description. Write the requirement in the job's own words."]),
+    ]
+
+
+def test_an_empty_deal_breaker_quote_fails(tmp_path):
+    hits = [
+        {"preference": "locations", "job_says": "  "},
+        {"preference": "locations", "job_says": ""},
+        {"preference": "locations", "job_says": "Fully remote"},
+    ]
+
+    failed = failures(check_fit(report(deal_breakers=hits, verdict="Skip"), profile(tmp_path), DESCRIPTION))
+
+    assert [where for where, _ in failed] == ["deal_breakers[0]", "deal_breakers[1]"]
+
+
+def test_requirements_and_deal_breakers_must_be_lists_and_requirements_not_empty(tmp_path):
+    for changes, place in [
+        ({"requirements": None}, "requirements"),
+        ({"requirements": []}, "requirements"),
+        ({"requirements": "Python"}, "requirements"),
+        ({"deal_breakers": None}, "deal_breakers"),
+        ({"deal_breakers": {"preference": "locations"}}, "deal_breakers"),
+    ]:
+        failed = failures(check_fit(report(**changes), profile(tmp_path), DESCRIPTION))
+
+        assert [where for where, _ in failed] == [place], changes
+
+
+def test_a_go_has_no_must_have_gaps(tmp_path):
+    nice_gap = report(verdict="Go")
+    nice_gap["requirements"][1]["requirement"] = "Kubernetes in production (nice to have)"
+
+    must_gap = failures(check_fit(report(verdict="Go"), profile(tmp_path), DESCRIPTION))
+
+    assert [where for where, _ in must_gap] == ["verdict"]
+    assert "must-have" in must_gap[0][1][0]
+    assert failures(check_fit(nice_gap, profile(tmp_path), DESCRIPTION)) == []
+
+
+def test_a_gap_is_exactly_true_and_evidence_is_exactly_a_line(tmp_path):
+    changed = report()
+    changed["requirements"] += [
+        {"requirement": "Kubernetes in production", "gap": "yes"},
+        {"requirement": "Python", "evidence": {"text": "Python", "cites": "acme"}},
+        {"requirement": "Python", "evidence": {"text": "Python", "cites": ["acme"], "note": "x"}},
+    ]
+
+    failed = failures(check_fit(changed, profile(tmp_path), DESCRIPTION))
+
+    assert [where for where, _ in failed] == ["requirements[2]", "requirements[3].evidence", "requirements[4].evidence"]
+
+
+def test_the_reason_may_cite_the_users_preferences_for_what_they_want(tmp_path):
+    def reason_failures(text, cites):
+        return [w for w, _ in failures(check_fit(report(reason={"text": text, "cites": cites}), profile(tmp_path), DESCRIPTION))]
+
+    assert reason_failures("Strong Python at Acme Corp, and you want Karachi or remote work.", ["acme", "preferences"]) == []
+    assert reason_failures("You want Karachi or remote work.", []) == ["reason"]
+    assert reason_failures("You want Berlin or remote work.", ["preferences"]) == ["reason"]
+
+
+def test_citing_preferences_with_no_preferences_file_says_to_fill_it_in(tmp_path):
+    (folder := tmp_path / "data" / "profile").mkdir(parents=True)
+    (folder / "experience.yaml").write_text(textwrap.dedent(EXPERIENCE), encoding="utf-8")
+
+    failed = failures(check_fit(report(reason={"text": "You want remote work.", "cites": ["preferences"]}), load_profile(tmp_path), DESCRIPTION))
+
+    assert failed == [("reason", ["cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only."])]
+
+
+def test_the_nice_to_have_mark_is_read_in_any_case(tmp_path):
+    changed = report(verdict="Go")
+    changed["requirements"][1]["requirement"] = "Kubernetes in production (Nice to Have)"
+
+    assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == []
+
+
+def test_a_deal_breaker_quote_may_differ_from_the_job_in_quote_marks_dashes_and_spaces(tmp_path):
+    job = "Backend Engineer at Globex. On‑site in “Berlin” – 5 days a week.\n"
+    hit = {"preference": "locations", "job_says": 'on-site in "Berlin" - 5 days'}
+
+    assert failures(check_fit(report(deal_breakers=[hit], verdict="Skip", requirements=[{"requirement": "Backend", "gap": True}]), profile(tmp_path), job)) == []

@@ -329,3 +329,32 @@ def test_a_skill_backs_a_role_line_that_cites_an_entry_in_its_proof(tmp_path):
     [result] = check_lines([Line("Planned the billing rebuild in Jira", ["acme-billing", "jira"])], profile(tmp_path, skills=skills))
 
     assert (result.status, result.reasons) == ("pass", [])
+
+
+def test_an_entrys_id_and_proof_are_not_facts_that_back_a_line(tmp_path):
+    skills = """\
+    - id: kubernetes-on-gcp
+      name: Python
+      proof: [acme-billing]
+    """
+
+    result = check(tmp_path, "Ran Kubernetes on GCP", ["kubernetes-on-gcp"], skills=skills)
+
+    assert result.status == "fail"
+    assert set(result.reasons) == {
+        "`Kubernetes` is not in the cited entries (kubernetes-on-gcp).",
+        "`GCP` is not in the cited entries (kubernetes-on-gcp).",
+    }
+
+
+def test_an_extra_source_backs_its_facts_and_doesnt_make_a_cited_skill_need_proof(tmp_path):
+    skills = "- {id: jira, name: Jira, proof: []}\n"
+    prefs = profile(tmp_path, skills=skills, preferences="locations: [Remote, Karachi]\n")
+    extra_sources = {"preferences": prefs.preferences}
+
+    [skill_and_wish, invented] = check_lines(
+        [Line("Strong Jira, and you want Karachi.", ["jira", "preferences"]), Line("You want Lahore.", ["preferences"])], prefs, extra_sources
+    )
+
+    assert (skill_and_wish.status, skill_and_wish.reasons) == ("pass", [])
+    assert invented.reasons == ["`Lahore` is not in the cited entries (preferences)."]
