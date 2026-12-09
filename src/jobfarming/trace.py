@@ -159,10 +159,11 @@ def facts_in(text: str) -> dict[str, str]:
     return _facts(text)
 
 
-def unbacked(text: str, source: str) -> list[str]:
-    """The facts in `text` (as written) that `source` doesn't hold, by the same rules as a cited line."""
+def unbacked(text: str, source: str, title: bool = False) -> list[str]:
+    """The facts in `text` (as written) that `source` doesn't hold, by the same rules as a cited line.
+    With `title`, a capital on the first word counts as a name too, as in a title."""
     known = _known(source)
-    return [shown for key, shown in _facts(text).items() if not _is_known(key, known)]
+    return [shown for key, shown in _facts(text, title).items() if not _is_known(key, known)]
 
 
 def quoted_in(quote: str, source: str) -> bool:
@@ -284,7 +285,8 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     allowed is a `heading` and the `title` label of an item that holds just `title` and `text` (like a
     skill group). A heading or label cites nothing, so its names and numbers must be somewhere in the
     profile (or be a usual CV section word). Any other text, number or malformed line fails, so nothing
-    reaches the page unchecked.
+    reaches the page unchecked. A document laid out in a way the renderer can't print fails too, so a
+    document that passes is safe to render.
     Returns each line's place in the document (like `sections[0].items[2].bullets[1]`) with its result."""
     found: list[tuple[str, Line | Result]] = []
 
@@ -317,12 +319,80 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
             malformed(where, node, 'plain text would be printed unchecked: write it as a line, {"text": ..., "cites": [...]}.')
 
     walk(document, "")
+    already_failed = {where for where, item in found if isinstance(item, Result) and item.status == "fail"}
+    for where, why in _layout_problems(document):
+        if where not in already_failed:
+            found.append((where, Result(Line("wrong layout", claim=False), "fail", [why])))
     if letter:  # a letter's courtesies ("I'd welcome the chance to talk") state nothing, so they need no cites
         found = [(where, Line(item.text, claim=False) if isinstance(item, Line) and not item.cites and not _facts(item.text) else item)
                  for where, item in found]
     lines = [item for _, item in found if isinstance(item, Line)]
     checked = iter(check_lines(lines, profile, extra_sources))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
+
+
+ITEM_FIELDS = ("title", "dates", "meta", "text", "bullets")
+
+
+def _layout_problems(document: dict) -> list[tuple[str, str]]:
+    """Every place where the document isn't laid out the way the renderer prints it, with the fix.
+
+    A CV is an optional `headline` line and `sections`, each a `heading` and a list of `items`. A letter is
+    `paragraphs`, a list of lines. A field by any other name would be dropped from the page without a word."""
+    problems: list[tuple[str, str]] = []
+
+    def is_line(node) -> bool:
+        return isinstance(node, dict) and isinstance(node.get("text"), str)
+
+    def lines(node, where: str):
+        if not isinstance(node, list):
+            problems.append((where, 'must be a list of lines: [{"text": ..., "cites": [...]}, ...].'))
+            return
+        problems.extend((f"{where}[{n}]", 'must be one line: {"text": ..., "cites": [...]}.') for n, line in enumerate(node) if not is_line(line))
+
+    def unknown_fields(node: dict, allowed: tuple, where: str):
+        problems.extend(
+            (f"{where}.{key}" if where else key, f"would not be printed: the fields here are {', '.join(f'`{a}`' for a in allowed)}.")
+            for key in node if key not in allowed
+        )
+
+    if "paragraphs" in document:
+        unknown_fields(document, ("paragraphs",), "")
+        lines(document["paragraphs"], "paragraphs")
+        return problems
+    unknown_fields(document, ("headline", "sections"), "")
+    if "headline" in document and not is_line(document["headline"]):
+        problems.append(("headline", 'must be one line: {"text": ..., "cites": [...]}.'))
+    sections = document.get("sections", [])
+    if not isinstance(sections, list):
+        problems.append(("sections", 'must be a list of sections: [{"heading": ..., "items": [...]}, ...].'))
+        return problems
+    for s, section in enumerate(sections):
+        here = f"sections[{s}]"
+        if not isinstance(section, dict):
+            problems.append((here, 'must be a section: {"heading": ..., "items": [...]}.'))
+            continue
+        unknown_fields(section, ("heading", "items"), here)
+        if not section.get("heading") or not (isinstance(section["heading"], str) or is_line(section["heading"])):
+            problems.append((f"{here}.heading", "every section needs a heading, such as `Experience`."))
+        items = section.get("items")
+        if not isinstance(items, list):
+            problems.append((f"{here}.items", "must be a list of items."))
+            continue
+        for i, item in enumerate(items):
+            place = f"{here}.items[{i}]"
+            if not isinstance(item, dict):
+                problems.append((place, f"must be an item, an object with any of {', '.join(f'`{f}`' for f in ITEM_FIELDS)}."))
+                continue
+            if is_line(item):  # a bare line as an item prints as a paragraph
+                continue
+            unknown_fields(item, ITEM_FIELDS, place)
+            for name in ("title", "dates", "meta", "text"):
+                if name in item and not is_line(item[name]) and not (name == "title" and isinstance(item[name], str)):
+                    problems.append((f"{place}.{name}", 'must be one line: {"text": ..., "cites": [...]}.'))
+            if "bullets" in item:
+                lines(item["bullets"], f"{place}.bullets")
+    return problems
 
 
 # Words a CV uses to name its own sections: a heading made of them states nothing about the user.

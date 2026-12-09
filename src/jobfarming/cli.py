@@ -56,8 +56,9 @@ def _user_path(root: Path, file: str) -> Path:
     return path
 
 
-def _load_checked(root: Path, file: str):
-    """The document in `file` and its trace results, or None after printing what's wrong and how to fix it."""
+def _load_checked(root: Path, file: str, rendering: bool = False):
+    """The document in `file` and its trace results, or None after printing what's wrong and how to fix it.
+    With `rendering`, a document that itself is broken also loses the HTML rendered from it before."""
     import json
 
     from jobfarming.jobs import JobError, load_job
@@ -70,11 +71,18 @@ def _load_checked(root: Path, file: str):
     except FileNotFoundError:
         print(f"[FAIL] {path} doesn't exist. Check the path.")
         return None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except OSError as e:
+        print(f"[FAIL] {path} can't be read ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return None
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
         print(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.")
+        if rendering:
+            _discard_html(root, path)
         return None
     if not isinstance(document, dict):
         print(f"[FAIL] {path} should hold one JSON object: `headline` and `sections` for a CV, `paragraphs` for a cover letter.")
+        if rendering:
+            _discard_html(root, path)
         return None
     try:
         profile = load_profile(root)
@@ -89,11 +97,36 @@ def _load_checked(root: Path, file: str):
     problem = _shape_problem(document, path.stem.lower(), job)
     if problem:
         print(f"[FAIL] {path} {problem}")
+        if rendering:
+            _discard_html(root, path)
         return None
     # A cover letter may cite `job`: the company and role names, and nothing else about the job.
     # A CV may not: there a title or company named from the job reads as the user's own history.
     extra_sources = {"job": f"{job['company']}\n{job['role']}"} if letter else None
     return document, profile, job, letter, check_document(document, profile, extra_sources, letter=letter)
+
+
+def _output_name(path: Path) -> str:
+    """What a job's state file calls the document in `path`."""
+    return "cover-letter" if path.stem.lower() == "cover" else "cv"
+
+
+def _discard_html(root: Path, path: Path) -> None:
+    """Remove the HTML rendered from a document that no longer passes, and its done mark: it would show the old
+    version. Only for the documents jobfarming renders (cv.json, cover.json) in `data/`; any other HTML is the user's."""
+    from jobfarming.jobs import JobError, record_output
+
+    if path.stem.lower() not in ("cv", "cover") or not path.resolve().is_relative_to((root / "data").resolve()):
+        return
+    out = path.with_suffix(".html")
+    try:
+        if (path.parent / "state.yaml").exists():
+            record_output(path.parent, _output_name(path), done=False)
+        out.unlink(missing_ok=True)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+    except OSError as e:
+        print(f"[FAIL] Can't remove the old {e.filename or out} ({e.strerror}). Close it if it's open in another program.")
 
 
 def _shape_problem(document: dict, name: str, job) -> str | None:
@@ -147,19 +180,14 @@ def _render(root: Path, file: str) -> int:
     if Path(file).suffix.lower() != ".json":
         print(f"[FAIL] {file} should be the CV document, a .json file. The HTML is written next to it.")
         return 1
-    loaded = _load_checked(root, file)
+    loaded = _load_checked(root, file, rendering=True)
     if loaded is None:
         return 1
     document, profile, job, letter, results = loaded
     out = _user_path(root, file).with_suffix(".html")
     if _print_failures(results):
         print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
-        if job:  # an old HTML would no longer match its document
-            try:
-                out.unlink(missing_ok=True)
-                record_output(out.parent, "cover-letter" if letter else out.stem, done=False)
-            except OSError as e:
-                print(f"[FAIL] Can't remove the old {out} ({e.strerror}). Close it if it's open in another program.")
+        _discard_html(root, _user_path(root, file))
         return 1
     try:
         if letter:
@@ -168,7 +196,7 @@ def _render(root: Path, file: str) -> int:
             html = render_cv(document, profile.contact)
         out.write_text(html, encoding="utf-8")
         if job:
-            record_output(out.parent, "cover-letter" if letter else out.stem)
+            record_output(out.parent, _output_name(out))
     except OSError as e:
         print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
@@ -250,7 +278,7 @@ def _fit(root: Path, job: str) -> int:
 
     folder = _user_path(root, job)
     try:
-        report = json.loads((folder / "fit.json").read_text(encoding="utf-8-sig"))
+        report_bytes = (folder / "fit.json").read_bytes()
         description = (folder / "description.txt").read_text(encoding="utf-8")
         state = load_job(folder)
         profile = load_profile(root)
@@ -263,21 +291,28 @@ def _fit(root: Path, job: str) -> int:
     except ProfileInvalid as e:
         print(_profile_invalid(e))
         return 1
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        print(f"[FAIL] Can't read the job's files in {folder} ({e}). Write fit.json again as JSON.")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"[FAIL] Can't read the job's files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as UTF-8 text.")
         return 1
-    passed = False
+    report, unreadable, passed = None, None, False
+    try:
+        report = json.loads(report_bytes.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        unreadable = e
     out = folder / "fit.html"
     try:
-        if not isinstance(report, dict):
+        if unreadable:
+            print(f"[FAIL] {folder / 'fit.json'} can't be read as JSON ({unreadable}). Write it again as JSON.")
+        elif not isinstance(report, dict):
             print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
         elif _print_failures(check_fit(report, profile, description)):
             print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
-            out.unlink(missing_ok=True)  # an old report would no longer match fit.json
         else:
             out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
             passed = True
         record_output(folder, FIT_REPORT, done=passed)
+        if not passed:
+            out.unlink(missing_ok=True)  # an old report would no longer match fit.json
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1

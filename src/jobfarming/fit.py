@@ -25,7 +25,7 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
             fail(where, item, "a requirement is an object whose `requirement` is the job's wording of it, such as `5+ years of Python`.")
             continue
         wording = NICE_TO_HAVE.sub("", item["requirement"])
-        invented = unbacked(wording, description)
+        invented = unbacked(wording, description, title=True)  # often just a name: `Kubernetes`
         if invented:
             fail(where, item["requirement"], *(f"`{fact}` is not in the job description. Write the requirement in the job's own words." for fact in invented))
         has_evidence, is_gap = "evidence" in item, item.get("gap") is True

@@ -129,7 +129,10 @@ def test_a_requirements_numbers_and_names_must_be_in_the_job(tmp_path):
 
     assert failed == [
         ("requirements[2]", ["`10` is not in the job description. Write the requirement in the job's own words."]),
-        ("requirements[3]", ["`Google` is not in the job description. Write the requirement in the job's own words."]),
+        ("requirements[3]", [
+            "`Experience` is not in the job description. Write the requirement in the job's own words.",
+            "`Google` is not in the job description. Write the requirement in the job's own words.",
+        ]),
     ]
 
 
@@ -236,3 +239,20 @@ def test_evidence_from_a_skill_needs_an_entry_in_its_proof(tmp_path):
     assert failed == [("requirements[1].evidence", [
         "`Kubernetes` comes only from the skill `kubernetes`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out."
     ])]
+
+
+def test_a_requirement_is_checked_from_its_first_word(tmp_path):
+    changed = report()
+    changed["requirements"].append({"requirement": "Terraform", "gap": True})
+
+    assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == [
+        ("requirements[2]", ["`Terraform` is not in the job description. Write the requirement in the job's own words."])
+    ]
+
+
+def test_a_deal_breaker_has_exactly_a_preference_and_the_jobs_words(tmp_path):
+    shape = 'a deal-breaker is {"preference": the preference it breaks, "job_says": the job\'s own words}.'
+    for hit in [{"preference": "locations"}, {"preference": "locations", "job_says": "Fully remote", "note": "x"}]:
+        changed = report(deal_breakers=[hit], verdict="Skip")
+
+        assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == [("deal_breakers[0]", [shape])]

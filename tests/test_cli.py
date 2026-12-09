@@ -1,6 +1,8 @@
 import json
 import stat
 
+import pytest
+
 from jobfarming.cli import main
 from jobfarming.jobs import load_job
 
@@ -260,8 +262,6 @@ def test_a_letter_line_citing_the_job_says_what_the_job_backs(tmp_path, monkeypa
 
 
 def test_a_document_that_stops_passing_loses_its_html_and_its_done_mark(tmp_path, monkeypatch, capsys):
-    from jobfarming.jobs import load_job
-
     root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
     folder = add_globex(root, GOOD_REPORT)
     good_cv = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python", "cites": ["python"]}}]}]}
@@ -290,3 +290,78 @@ def test_in_a_jobs_folder_only_cv_and_cover_are_documents(tmp_path, monkeypatch,
     assert main(["render", str(folder / "letter.json")]) == 1
     assert "the CV is `cv.json` and the cover letter `cover.json`" in capsys.readouterr().out
     assert not (folder / "letter.html").exists()
+
+
+GOOD_CV = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python", "cites": ["python"]}}]}]}
+
+
+@pytest.mark.parametrize("broken", [
+    "{",
+    "[]",
+    '{"sections": []}',
+    '{"sections": [[{"text": "Python", "cites": ["python"]}]]}',
+    '{"sections": [{"heading": "Skills", "items": [{"text": {"text": "Rust and Go", "cites": ["python"]}}]}]}',
+])
+def test_a_cv_that_breaks_in_any_way_loses_its_html(tmp_path, monkeypatch, capsys, broken):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    job = add_globex(root)
+    master = root / "data" / "master-cv"
+    master.mkdir()
+    for folder in (master, job):
+        (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+        assert main(["render", str(folder / "cv.json")]) == 0
+        (folder / "cv.json").write_text(broken, encoding="utf-8")
+        capsys.readouterr()
+
+        assert main(["render", str(folder / "cv.json")]) == 1
+        assert capsys.readouterr().out.startswith("[FAIL]")
+        assert not (folder / "cv.html").exists()
+    assert load_job(job)["outputs"] == []
+
+
+@pytest.mark.parametrize("broken", ["{", "[]"])
+def test_a_fit_report_that_cant_be_read_loses_its_html(tmp_path, monkeypatch, capsys, broken):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    assert main(["fit", str(folder)]) == 0
+    (folder / "fit.json").write_text(broken, encoding="utf-8")
+
+    assert main(["fit", str(folder)]) == 1
+    assert not (folder / "fit.html").exists()
+    assert load_job(folder)["outputs"] == []
+
+
+def test_a_broken_document_outside_data_never_deletes_the_html_next_to_it(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    (root / "page.json").write_text("{", encoding="utf-8")
+    (root / "page.html").write_text("mine", encoding="utf-8")
+
+    assert main(["render", "page.json"]) == 1
+    assert (root / "page.html").read_text(encoding="utf-8") == "mine"
+
+
+def test_an_invalid_profile_fails_doctor_and_validate_but_keeps_rendered_documents(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    master = root / "data" / "master-cv"
+    master.mkdir()
+    (master / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+    assert main(["render", "data/master-cv/cv.json"]) == 0
+    (root / "data" / "profile" / "skills.yaml").write_text("- {id: Not Valid, name: X}\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["doctor"]) == 1
+    assert "[FAIL] profile" in capsys.readouterr().out
+    assert main(["validate"]) == 1
+    assert "[FAIL] skills.yaml" in capsys.readouterr().out
+    assert main(["render", "data/master-cv/cv.json"]) == 1
+    assert (master / "cv.html").exists()
+
+
+def test_a_document_that_is_not_one_json_object_fails_with_a_message(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    (root / "cv.json").write_text("[]", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", "cv.json"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL]") and "one JSON object" in out
