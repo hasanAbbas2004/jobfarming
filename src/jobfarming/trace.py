@@ -201,7 +201,7 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
+def _check(line: Line, profile: Profile, extra_sources: dict, common: str) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
@@ -221,7 +221,7 @@ def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
         related = set().union(*(profile.family(i) for i in about_work))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
     texts = [_source_text(entry(i)) for i in cited if i not in unproven]
-    known = _known("\n".join(texts))
+    known = _known("\n".join([*texts, common]))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
     for key, shown in _facts(line.text).items():
         if _is_known(key, known):
@@ -234,10 +234,11 @@ def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None) -> list[Result]:
+def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "") -> list[Result]:
     """Check each line against the profile entries it cites. `extra_sources` names other parts of the profile a
-    line may cite here, such as {"preferences": profile.preferences} for a fit report's reason."""
-    return [_check(line, profile, extra_sources or {}) for line in lines]
+    line may cite here, such as {"preferences": profile.preferences} for a fit report's reason. `common` is
+    text whose words any line may use without citing it, such as a fit report's verdict words."""
+    return [_check(line, profile, extra_sources or {}, common) for line in lines]
 
 
 def check_document(document, profile: Profile, extra_sources: dict | None = None) -> list[tuple[str, Result]]:

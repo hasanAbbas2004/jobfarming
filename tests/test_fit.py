@@ -212,3 +212,11 @@ def test_a_deal_breaker_quote_may_differ_from_the_job_in_quote_marks_dashes_and_
     hit = {"preference": "locations", "job_says": 'on-site in "Berlin" - 5 days'}
 
     assert failures(check_fit(report(deal_breakers=[hit], verdict="Skip", requirements=[{"requirement": "Backend", "gap": True}]), profile(tmp_path), job)) == []
+
+
+def test_the_reason_may_name_the_verdict(tmp_path):
+    reason = {"text": "Every must-have but one has evidence, so this is a Maybe rather than a Go.", "cites": []}
+
+    assert failures(check_fit(report(reason=reason), profile(tmp_path), DESCRIPTION)) == []
+    cited = {"text": "Strong Python at Acme Corp, but a must-have is a gap: a Maybe.", "cites": ["acme"]}
+    assert failures(check_fit(report(reason=cited), profile(tmp_path), DESCRIPTION)) == []
