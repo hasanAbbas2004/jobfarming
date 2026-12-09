@@ -24,9 +24,11 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | `validate` | Run `uv run jobfarming validate` and show each problem with its file and entry. |
 | `master-cv` | Write a general CV from the whole profile, trace-check every line and render it to HTML. Follow `prompts/master-cv.md`. |
 | `add-job` ("here's a job", a pasted job description) | Save the job and write its fit report: requirements with evidence or gaps, deal-breakers, verdict. Follow `prompts/add-job.md`. |
+| `cv <job>` ("a CV for the Globex job") | Write a CV tailored to one saved job, trace-check it and render it in the job's folder. Follow `prompts/cv.md`. |
+| `cover <job>` ("a cover letter for Globex") | Write a cover letter for one saved job, trace-check it and render it in the job's folder. Follow `prompts/cover.md`. |
 | Edit the profile ("change my title at Acme", "add Spanish") | Edit the files in `data/profile/` following `docs/profile-format.md`. Change only what was asked, never invent facts, then run `uv run jobfarming validate` and fix anything it reports. |
 
-More tasks arrive as they are built: log, thin entries, add a job by URL, CV, cover letter, answers, prep, mock. If the user asks for one that isn't listed above, say it isn't available yet.
+More tasks arrive as they are built: log, thin entries, add a job by URL, application answers, interview prep, mock interview, PDF output. If the user asks for one that isn't listed above, say it isn't available yet.
 
 ## Rules that always apply
 

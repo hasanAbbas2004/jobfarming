@@ -60,6 +60,7 @@ def _load_checked(root: Path, file: str):
     """The document in `file` and its trace results, or None after printing what's wrong and how to fix it."""
     import json
 
+    from jobfarming.jobs import JobError, load_job
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.trace import check_document
 
@@ -73,14 +74,20 @@ def _load_checked(root: Path, file: str):
         print(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.")
         return None
     if not isinstance(document, dict):
-        print(f"[FAIL] {path} should hold one JSON object with `headline` and `sections`.")
+        print(f"[FAIL] {path} should hold one JSON object: `headline` and `sections` for a CV, `paragraphs` for a cover letter.")
         return None
     try:
         profile = load_profile(root)
+        job = load_job(path.parent) if (path.parent / "state.yaml").exists() else None
     except ProfileInvalid as e:
         print(_profile_invalid(e))
         return None
-    return document, profile, check_document(document, profile)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return None
+    # In a job's folder a line may cite `job`: the company and role names, and nothing else about the job.
+    extra_sources = {"job": f"{job['company']}\n{job['role']}"} if job else None
+    return document, profile, job, check_document(document, profile, extra_sources)
 
 
 def _print_failures(results) -> int:
@@ -96,7 +103,7 @@ def _trace(root: Path, file: str) -> int:
     loaded = _load_checked(root, file)
     if loaded is None:
         return 1
-    _, _, results = loaded
+    *_, results = loaded
     failed = _print_failures(results)
     checked = sum(r.status != "unchecked" for _, r in results)
     print(f"{checked - failed} of {checked} line(s) passed." + (" Fix or remove the failing lines." if failed else ""))
@@ -104,7 +111,7 @@ def _trace(root: Path, file: str) -> int:
 
 
 def _render(root: Path, file: str) -> int:
-    from jobfarming.render import render_cv
+    from jobfarming.render import render_cover_letter, render_cv
 
     if Path(file).suffix.lower() != ".json":
         print(f"[FAIL] {file} should be the CV document, a .json file. The HTML is written next to it.")
@@ -112,13 +119,17 @@ def _render(root: Path, file: str) -> int:
     loaded = _load_checked(root, file)
     if loaded is None:
         return 1
-    document, profile, results = loaded
+    document, profile, job, results = loaded
     if _print_failures(results):
         print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
         return 1
     out = _user_path(root, file).with_suffix(".html")
     try:
-        out.write_text(render_cv(document, profile.contact), encoding="utf-8")
+        if "paragraphs" in document and job:
+            html = render_cover_letter(document, profile.contact, job["company"], job["role"])
+        else:
+            html = render_cv(document, profile.contact)
+        out.write_text(html, encoding="utf-8")
     except OSError as e:
         print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1

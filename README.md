@@ -4,7 +4,7 @@ Need a job? Well, I can't help with that, but a tailored resume, interview pract
 
 jobfarming runs inside [Claude Code](https://claude.com/claude-code). You build one career profile, and it turns that profile into material for each job you choose. Every line it writes traces back to your profile, so it never invents facts about you. It never sends or submits anything: you stay in control of what goes out.
 
-> **Status:** early development. Setup and the health check work today; the other tasks are being built. See the [PRD](docs/PRD.md).
+> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV and cover letter for it. Interview prep, application answers and PDF output are coming. See the [PRD](docs/PRD.md).
 
 ## Before you start
 
@@ -30,6 +30,21 @@ You need:
    ```
    /jobfarming
    ```
+
+## Quick start
+
+In Claude Code, in this folder:
+
+1. **Import your CV.** Type the command below, then give the path to your CV (PDF or DOCX) or paste its text:
+   ```
+   /jobfarming import
+   ```
+   Claude builds your profile in `data/profile/`, asks about anything unclear, and checks it against your CV.
+2. **Add a job.** Paste a job description and say "add this job", or type `/jobfarming add-job` and paste it. You get a fit report: each requirement with your evidence or marked as a gap, any deal-breakers, and a Go, Maybe or Skip verdict, in `data/jobs/<company-role>/fit.html`.
+3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/cv.html`.
+4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.html` in the same folder.
+
+Open any `.html` file in a browser. For a PDF, use Print, then Save as PDF. If a fact is missing from your profile, the line is left out and listed in `needs-your-input.txt`: add the fact to your profile and run the task again.
 
 ## Check that everything works
 

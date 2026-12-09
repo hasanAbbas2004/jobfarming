@@ -1,7 +1,7 @@
 import re
 
 from jobfarming.profile import Contact, Link
-from jobfarming.render import render_cv, render_fit_report
+from jobfarming.render import render_cover_letter, render_cv, render_fit_report
 
 CONTACT = Contact(
     name="Maya Lin",
@@ -152,3 +152,22 @@ def test_a_fit_report_counts_the_evidence_names_preferences_plainly_and_says_whe
     assert "Evidence for 1 of 3 requirements" in html
     assert "Minimum pay" in html and "min_salary" not in html
     assert "The job breaks none of your preferences." in clean
+
+
+def test_a_cover_letter_is_addressed_to_the_job_and_signed_with_the_users_name():
+    letter = {"paragraphs": [
+        {"text": "I'd like to join Globex as a Backend Engineer.", "cites": ["job"]},
+        {"text": "I cut billing errors by 40% <fast>.", "cites": ["acme-billing"]},
+    ]}
+
+    html = render_cover_letter(letter, CONTACT, company="Globex", role="Backend Engineer")
+
+    paragraphs = re.findall(r"<p>(.*?)</p>", html)
+    assert paragraphs == [
+        "Dear Globex hiring team,",
+        "I&#x27;d like to join Globex as a Backend Engineer.",
+        "I cut billing errors by 40% &lt;fast&gt;.",
+        f"Sincerely,<br>{CONTACT.name}",
+    ]
+    assert "Backend Engineer at Globex" in html
+    assert CONTACT.email in html

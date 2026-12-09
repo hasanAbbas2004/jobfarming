@@ -1,7 +1,7 @@
 import re
 
 from jobfarming.profile import Profile
-from jobfarming.trace import Line, Result, check_lines, facts_in, quoted_in, unbacked
+from jobfarming.trace import Line, Result, check_lines, quoted_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
@@ -68,19 +68,19 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
     if line is None:
         fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [profile entry IDs]}.')
     elif not line.cites:
-        stated = list(facts_in(line.text).values())
+        stated = unbacked(line.text, " ".join(VERDICTS))
         if stated:
             fail("reason", line.text, f"the reason states {', '.join(f'`{f}`' for f in stated)}: cite the profile entries (or `preferences`) it comes from, or leave it out.")
     elif "preferences" in line.cites and profile.preferences is None:
         fail("reason", line.text, "cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only.")
     else:
-        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences})))
+        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences}, common=" ".join(VERDICTS))))
 
     return found
 
 
-def _checked(line: Line, profile: Profile, extra_sources: dict | None = None) -> Result:
-    [result] = check_lines([line], profile, extra_sources)
+def _checked(line: Line, profile: Profile, extra_sources: dict | None = None, common: str = "") -> Result:
+    [result] = check_lines([line], profile, extra_sources, common)
     return result
 
 

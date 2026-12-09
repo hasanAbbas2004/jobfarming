@@ -178,3 +178,18 @@ def test_fit_explains_a_state_file_it_cant_update_instead_of_crashing(tmp_path, 
     finally:
         state.chmod(stat.S_IREAD | stat.S_IWRITE)
     assert capsys.readouterr().out.startswith(f"[FAIL] Can't write {state}")
+
+
+def test_a_cover_letter_in_a_jobs_folder_may_cite_the_job_and_renders_as_a_letter(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root)
+    letter = {"paragraphs": [{"text": "I'd like to join Globex as a Backend Engineer, writing Python.", "cites": ["job", "python"]}]}
+    (folder / "cover.json").write_text(json.dumps(letter), encoding="utf-8")
+    (root / "data" / "master-cv").mkdir()
+    (root / "data" / "master-cv" / "cover.json").write_text(json.dumps(letter), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cover.json")]) == 0
+    assert "Dear Globex hiring team," in (folder / "cover.html").read_text(encoding="utf-8")
+    assert main(["trace", "data/master-cv/cover.json"]) == 1
+    assert "no profile entry has that ID" in capsys.readouterr().out

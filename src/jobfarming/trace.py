@@ -62,10 +62,13 @@ def _words(text: str) -> list[str]:
     return [w for w in WORD_SPLIT.split(text) if w.strip(EDGE_PUNCTUATION)]
 
 
+PRONOUN_I = re.compile(r"^I(['’](m|d|ve|ll))?$")
+
+
 def _is_name(word: str, sentence_start: bool) -> bool:
     """A proper noun or tool name: has a capital (beyond a sentence's first letter) or mixes letters and digits."""
     core = word.strip(EDGE_PUNCTUATION)
-    if not any(c.isalpha() for c in core):
+    if not any(c.isalpha() for c in core) or PRONOUN_I.match(core):
         return False
     if any(c.isdigit() for c in core):
         return True
@@ -179,6 +182,8 @@ ID_FIELDS = {"id", "proof"}
 
 def _source_text(entry) -> str:
     """Every value written in an entry, its bullets included, except the IDs."""
+    if isinstance(entry, str):
+        return entry
     values = []
 
     def walk(value):
@@ -196,7 +201,7 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
+def _check(line: Line, profile: Profile, extra_sources: dict, common: str) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
@@ -216,7 +221,7 @@ def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
         related = set().union(*(profile.family(i) for i in about_work))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
     texts = [_source_text(entry(i)) for i in cited if i not in unproven]
-    known = _known("\n".join(texts))
+    known = _known("\n".join([*texts, common]))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
     for key, shown in _facts(line.text).items():
         if _is_known(key, known):
@@ -229,13 +234,14 @@ def _check(line: Line, profile: Profile, extra_sources: dict) -> Result:
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None) -> list[Result]:
+def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "") -> list[Result]:
     """Check each line against the profile entries it cites. `extra_sources` names other parts of the profile a
-    line may cite here, such as {"preferences": profile.preferences} for a fit report's reason."""
-    return [_check(line, profile, extra_sources or {}) for line in lines]
+    line may cite here, such as {"preferences": profile.preferences} for a fit report's reason. `common` is
+    text whose words any line may use without citing it, such as a fit report's verdict words."""
+    return [_check(line, profile, extra_sources or {}, common) for line in lines]
 
 
-def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
+def check_document(document, profile: Profile, extra_sources: dict | None = None) -> list[tuple[str, Result]]:
     """Check every line in a generated document, and that nothing else in it would be printed unchecked.
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
@@ -276,7 +282,7 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
 
     walk(document, "")
     lines = [item for _, item in found if isinstance(item, Line)]
-    checked = iter(check_lines(lines, profile))
+    checked = iter(check_lines(lines, profile, extra_sources))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
 
 
