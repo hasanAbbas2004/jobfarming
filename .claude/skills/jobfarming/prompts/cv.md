@@ -7,7 +7,8 @@ Write a CV for one saved job from the user's profile, check every line against t
 ## 1. Pick the job
 
 - The user names a job (`/jobfarming cv globex`, "a CV for the Globex role"). Find its folder in `data/jobs/`. If several match or none is named, list the folders and ask.
-- If the job has no checked fit report yet (`fit-report` isn't in its `state.yaml` `outputs`), write one first by following `prompts/add-job.md` from step 3, then come back here.
+- If the job has no checked fit report yet (`fit-report` isn't in its `state.yaml` `outputs`), get one first, then come back here: if its folder has a `fit.json`, run `uv run jobfarming fit data/jobs/<folder>` and fix it as in `prompts/add-job.md` step 5; if not, write it from `prompts/add-job.md` step 3.
+- If the fit report's verdict is Skip, tell the user why and ask whether to make the CV anyway.
 
 ## 2. Check the profile
 
@@ -23,7 +24,7 @@ Run `uv run jobfarming validate`. If it reports problems, show them and stop.
 
 Use the master CV's document shape and rules: read sections 3 and 4 of `prompts/master-cv.md` and follow them, with these changes:
 
-- **Lead with the evidence.** Requirements with evidence in the fit report come first: in the summary, in each role's bullets (the bullets cited as evidence go first) and in the skills (relevant groups first).
+- **Lead with the evidence.** Requirements with evidence in the fit report come first: in the summary, in each role's bullets (the bullets cited as evidence go first) and in the skills (relevant groups first). Roles themselves stay newest first, by start date: reorder within a role, never the roles.
 - **Pick the title that fits.** When a role has several `titles`, use the one closest to this job's title, not necessarily the first.
 - **Cut what doesn't help.** Drop bullets, projects and skills that say nothing to this job, so the CV stays to one or two pages. Keep every role in Experience (a gap in dates raises questions), with at least its title and dates.
 - **Never cover a gap.** A requirement marked as a gap stays absent. Don't hint at it or stretch other entries towards it.
@@ -33,7 +34,7 @@ Replace any `cv.json` already there: regenerating overwrites the previous versio
 
 ## 5. Check, rewrite, remove
 
-Run `uv run jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of `prompts/master-cv.md`, writing `needs-your-input.txt` in the job's folder (delete an old one if nothing was removed).
+Run `uv run jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of `prompts/master-cv.md`, writing `cv-needs-your-input.txt` in the job's folder instead of `needs-your-input.txt` (delete an old one if nothing was removed).
 
 ## 6. Render
 
@@ -44,6 +45,6 @@ Run `uv run jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.html` n
 Tell the user, briefly:
 - where the CV is (`data/jobs/<folder>/cv.html`), and that for a PDF they open it in a browser and use Print, then Save as PDF
 - what was put first for this job, and which title was used
-- how many lines were rewritten or removed, with what's in `needs-your-input.txt`
+- how many lines were rewritten or removed, with what's in `cv-needs-your-input.txt`
 
 jobfarming never sends or submits anything: the user decides what to do with the CV.

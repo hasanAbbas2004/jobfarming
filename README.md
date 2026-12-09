@@ -44,7 +44,17 @@ In Claude Code, in this folder:
 3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/cv.html`.
 4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.html` in the same folder.
 
-Open any `.html` file in a browser. For a PDF, use Print, then Save as PDF. If a fact is missing from your profile, the line is left out and listed in `needs-your-input.txt`: add the fact to your profile and run the task again.
+Open any `.html` file in a browser. For a PDF, use Print, then Save as PDF. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
+
+### Known limits
+
+The fact check catches numbers, dates and names (capitalised words, and words mixing letters and digits) that aren't in the profile entries a line cites, and it checks a title or headline from its first word. It can't catch:
+
+- a tool or name written in lowercase ("ran kubernetes")
+- an invented capitalised word that starts a sentence in a bullet or paragraph ("Kubernetes clusters ran daily.")
+- a claim built only from ordinary words ("expert in distributed systems")
+
+The prompts forbid these, but read your CV and cover letter before you send them.
 
 ## Check that everything works
 

@@ -2,6 +2,7 @@ import json
 import stat
 
 from jobfarming.cli import main
+from jobfarming.jobs import load_job
 
 
 def repo(tmp_path, monkeypatch, **profile_files):
@@ -192,4 +193,31 @@ def test_a_cover_letter_in_a_jobs_folder_may_cite_the_job_and_renders_as_a_lette
     assert main(["render", str(folder / "cover.json")]) == 0
     assert "Dear Globex hiring team," in (folder / "cover.html").read_text(encoding="utf-8")
     assert main(["trace", "data/master-cv/cover.json"]) == 1
-    assert "no profile entry has that ID" in capsys.readouterr().out
+    assert "belongs in a job's folder" in capsys.readouterr().out
+
+
+def test_render_picks_the_layout_by_file_name_refuses_empty_or_misplaced_documents_and_records_the_output(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root)
+    line = {"text": "Python", "cites": ["python"]}
+    cv = {"sections": [{"heading": "Skills", "items": [{"text": line}]}]}
+    for path, document, says in [
+        (folder / "cv.json", {**cv, "paragraphs": [line]}, "`paragraphs`"),
+        (folder / "cover.json", {"paragraphs": []}, "no paragraphs"),
+        (folder / "cv.json", {"sections": []}, "no sections"),
+        (root / "data" / "master-cv" / "cover.json", {"paragraphs": [line]}, "job's folder"),
+    ]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        capsys.readouterr()
+        assert main(["render", str(path)]) == 1, says
+        out = capsys.readouterr().out
+        assert out.startswith("[FAIL]") and says in out, out
+
+    (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
+    (folder / "cover.json").write_text(json.dumps({"paragraphs": [line]}), encoding="utf-8")
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert main(["render", str(folder / "cover.json")]) == 0
+    assert "<h2>Skills</h2>" in (folder / "cv.html").read_text(encoding="utf-8")
+    assert "Dear Globex hiring team," in (folder / "cover.html").read_text(encoding="utf-8")
+    assert load_job(folder)["outputs"] == ["cv", "cover-letter"]
