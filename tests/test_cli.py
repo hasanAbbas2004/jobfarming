@@ -232,3 +232,16 @@ def test_trace_counts_the_lines_that_state_no_fact_too(tmp_path, monkeypatch, ca
 
     assert main(["trace", str(folder / "cover.json")]) == 0
     assert capsys.readouterr().out == "1 of 1 line(s) passed. 1 more line(s) state no fact, so there was nothing to check.\n"
+
+
+def test_a_cv_in_a_jobs_folder_may_not_cite_the_job(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
+    headline = {"text": "Backend Engineer, Globex", "cites": ["job"]}
+    (folder / "cv.json").write_text(json.dumps({"headline": headline, "sections": [
+        {"heading": "Skills", "items": [{"text": {"text": "Python", "cites": ["python"]}}]}
+    ]}), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "cv.json")]) == 1
+    assert "only a cover letter may cite `job`" in capsys.readouterr().out

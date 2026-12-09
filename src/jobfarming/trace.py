@@ -26,23 +26,27 @@ class Result:
 
 
 # A number standing on its own (not the 8 in n8n), with an optional currency, thousands commas,
-# decimals, a k/m/bn multiplier, a times sign (3.5x), or a percent written as `%` or as a word.
+# decimals, a k/m/bn multiplier, a times sign (3.5x), a percent written as `%` or as a word, or a
+# unit of time or size (4.1s, 200 ms, 2GB), so "4.1s" is one fact and not "4" and a word "1s".
 NUMBER = re.compile(
     r"(?<![\w.])([$€£])?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
-    r"(?:(k|m|bn)|(x|×)|\s?(%)|\s(percent|per cent))?(?!\w)",
+    r"(?:(k|m|bn)|(x|×)|\s?(%)|\s(percent|per cent)|\s?(ms|secs?|s|mins?|hrs?|h|[kmgt]b))?(?!\w)",
     re.IGNORECASE,
 )
 MULTIPLIERS = {"k": 1_000, "m": 1_000_000, "bn": 1_000_000_000}
+UNITS = {"sec": "s", "secs": "s", "mins": "min", "hr": "h", "hrs": "h"}
 
 
 def _numbers(text: str) -> dict[str, str]:
     """Numbers normalized so formats compare equal: 40% = 40 percent, $5k = $5,000. Kinds differ: 40 is not 40%."""
     found = {}
     for m in NUMBER.finditer(text):
-        currency, whole, decimals, multiplier, times, pct_sign, pct_word = m.groups()
+        currency, whole, decimals, multiplier, times, pct_sign, pct_word, unit = m.groups()
         value = Decimal(whole.replace(",", "") + (f".{decimals}" if decimals else ""))
         value *= MULTIPLIERS.get((multiplier or "").lower(), 1)
         kind = "percent" if pct_sign or pct_word else "times" if times else f"money{currency}" if currency else "number"
+        if unit:
+            kind = UNITS.get(unit.lower(), unit.lower())
         found[f"{kind}:{format(value.normalize(), 'f')}"] = m.group(0)
     for m in NUMBER_WORD.finditer(text):
         found.setdefault(f"number:{NUMBER_WORDS.index(m.group(0).lower()) + 2}", m.group(0))
@@ -206,12 +210,22 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
-        return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
+        stated = [f"`{w}`" for w in sorted(_facts(line.text, line.title).values(), key=line.text.find)]
+        if not stated:
+            return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
+        named = ", ".join(stated[:-1]) + f" and {stated[-1]}" if len(stated) > 1 else stated[0]
+        return Result(line, "fail", [
+            f"cites no profile entries, so {named} cannot be checked. Cite the entries they come from, or leave them out."
+        ])
     def entry(i):
         return extra_sources[i] if i in extra_sources else profile.get(i)
 
     unknown = [i for i in line.cites if entry(i) is None]
-    reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
+    reasons = [
+        "cites `job`, but only a cover letter may cite `job`. Here every fact must come from the profile."
+        if i == "job" else f"cites `{i}`, but no profile entry has that ID."
+        for i in unknown
+    ]
     cited = [i for i in line.cites if i not in unknown]
     skills = {e.id for e in profile.sections.get("skills", [])}
     # A line that cites more than skills is about something the user did: a skill backs it only

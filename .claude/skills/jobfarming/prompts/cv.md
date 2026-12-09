@@ -28,7 +28,7 @@ Use the master CV's document shape and rules: read sections 3 and 4 of `prompts/
 - **Pick the title that fits.** When a role has several `titles`, use the one closest to this job's title, not necessarily the first.
 - **Cut what doesn't help.** Drop bullets, projects and skills that say nothing to this job, so the CV stays to one or two pages. Keep every role in Experience (a gap in dates raises questions), with at least its title and dates.
 - **Never cover a gap.** Don't claim experience with a requirement marked as a gap, hint at it, or stretch other entries towards it. A skill the profile lists may still appear in the Skills section, as it would on the master CV: listing a skill claims no experience with it.
-- **The job's name.** A line may cite `job` to name the company or the job title ("Backend engineer for Globex's platform team" is not allowed, because "platform team" comes from the job; "Seeking a Backend Engineer role at Globex", citing `job`, is). `job` backs only those two names.
+- **Don't name the job.** A CV can't cite `job`: every title and company in it comes from the profile, so a headline or summary never borrows the job's title or names its company (`trace` fails a line that cites `job`). Aim the summary at the job with the user's own titles and evidence; the cover letter is where the company is named.
 
 Replace any `cv.json` already there: regenerating overwrites the previous version.
 

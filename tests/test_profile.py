@@ -351,3 +351,13 @@ def test_a_tab_in_a_yaml_file_is_named_as_the_problem(tmp_path):
 
     assert "line 2" in problem.message
     assert "tab" in problem.message and "spaces" in problem.message
+
+
+def test_a_certification_needs_no_issuer(tmp_path):
+    write_profile(tmp_path, certifications="""\
+        - id: scrum
+          name: Professional Scrum Master I
+        """)
+
+    assert validate(tmp_path) == []
+    assert load_profile(tmp_path).get("scrum").issuer is None

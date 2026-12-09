@@ -73,7 +73,7 @@ class Education(Entry):
 
 class Certification(Entry):
     name: str
-    issuer: str
+    issuer: str | None = None
     date: Date | None = None
 
 

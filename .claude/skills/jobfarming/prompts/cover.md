@@ -28,11 +28,11 @@ Every file in `data/profile/` (the only source of facts), the job's `fit.json` a
 }
 ```
 
-- **Three or four paragraphs, 250 to 350 words.** Open with the role, then the two or three strongest pieces of evidence from the fit report, then a short close. A line that states no fact at all, such as the close ("I'd welcome the chance to talk about how I could help."), may have `"cites": []`; any line with a number, date or name must cite what backs it.
+- **Three or four paragraphs, up to 350 words.** Shorter is fine: never pad to reach a length, and stop when the evidence runs out. Open with the role, then the two or three strongest pieces of evidence from the fit report, then a short close. A line that states no fact at all, such as the close ("I'd welcome the chance to talk about how I could help."), may have `"cites": []`; any line with a number, date or name must cite what backs it.
 - **Each paragraph is one line,** `{"text", "cites"}`, citing every profile entry it draws a fact from. Facts are locked as in section 4 of `prompts/master-cv.md`: every number, date, name, title, tool and organization must be in the cited entries; a skill backs a claim about work only with an entry in its `proof`.
 - **The job's name.** Cite `job` to name the company or the job title. `job` backs only those two names: anything else about the job (its product, its team, its tools) can't be stated. Write about what the user brings instead.
 - **Never cover a gap.** Don't mention a requirement the fit report marks as a gap.
-- **Tense follows the dates.** A role that has ended is in the past tense ("I led", not "I lead"); only a role that ends `present` is in the present.
+- **Tense follows what happened.** Anything finished is in the past tense: every achievement ("I cut", "I launched"), even in the current role, and everything in a role that has ended. Only an ongoing duty of a role that ends `present` is in the present ("I lead the platform team").
 - **Don't write the greeting, sign-off or contact details.** The page adds "Dear <company> hiring team,", "Sincerely," with the user's name, and the contact line from `contact.yaml`.
 
 Replace any `cover.json` already there.

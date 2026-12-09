@@ -69,7 +69,7 @@ One entry per position. If you held several positions at one organization, each 
 ```yaml
 - id: aws-saa
   name: AWS Solutions Architect Associate
-  issuer: Amazon Web Services
+  issuer: Amazon Web Services   # optional
   date: 2024-01     # optional
 ```
 
