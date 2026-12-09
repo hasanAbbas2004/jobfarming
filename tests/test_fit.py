@@ -220,3 +220,19 @@ def test_the_reason_may_name_the_verdict(tmp_path):
     assert failures(check_fit(report(reason=reason), profile(tmp_path), DESCRIPTION)) == []
     cited = {"text": "Strong Python at Acme Corp, but a must-have is a gap: a Maybe.", "cites": ["acme"]}
     assert failures(check_fit(report(reason=cited), profile(tmp_path), DESCRIPTION)) == []
+
+
+def test_evidence_from_a_skill_needs_an_entry_in_its_proof(tmp_path):
+    profile(tmp_path)
+    (tmp_path / "data" / "profile" / "skills.yaml").write_text(
+        "- {id: python, name: Python, proof: [acme-billing]}\n- {id: kubernetes, name: Kubernetes, proof: []}\n", encoding="utf-8")
+    skilled = load_profile(tmp_path)
+    changed = report()
+    changed["requirements"][0]["evidence"] = {"text": "Python", "cites": ["python", "acme-billing"]}
+    changed["requirements"][1] = {"requirement": "Kubernetes in production", "evidence": {"text": "Ran Kubernetes daily", "cites": ["kubernetes"]}}
+
+    failed = failures(check_fit(changed, skilled, DESCRIPTION))
+
+    assert failed == [("requirements[1].evidence", [
+        "`Kubernetes` comes only from the skill `kubernetes`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out."
+    ])]

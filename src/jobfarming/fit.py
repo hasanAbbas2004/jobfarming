@@ -37,7 +37,7 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
             if line is None:
                 fail(f"{where}.evidence", item["evidence"], 'evidence is a line: {"text": ..., "cites": [profile entry IDs]}.')
             else:
-                found.append((f"{where}.evidence", _checked(line, profile)))
+                found.append((f"{where}.evidence", _checked(line, profile, work=True)))
 
     preferences = profile.preferences.model_dump() if profile.preferences else {}
     set_preferences = [name for name, value in preferences.items() if value not in (None, [], "")]
@@ -79,8 +79,8 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
     return found
 
 
-def _checked(line: Line, profile: Profile, extra_sources: dict | None = None, common: str = "") -> Result:
-    [result] = check_lines([line], profile, extra_sources, common)
+def _checked(line: Line, profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False) -> Result:
+    [result] = check_lines([line], profile, extra_sources, common, work)
     return result
 
 

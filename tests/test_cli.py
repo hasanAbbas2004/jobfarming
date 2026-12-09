@@ -221,3 +221,14 @@ def test_render_picks_the_layout_by_file_name_refuses_empty_or_misplaced_documen
     assert "<h2>Skills</h2>" in (folder / "cv.html").read_text(encoding="utf-8")
     assert "Dear Globex hiring team," in (folder / "cover.html").read_text(encoding="utf-8")
     assert load_job(folder)["outputs"] == ["cv", "cover-letter"]
+
+
+def test_trace_counts_the_lines_that_state_no_fact_too(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
+    letter = {"paragraphs": [{"text": "I write Python.", "cites": ["python"]}, {"text": "I'd welcome the chance to talk.", "cites": []}]}
+    (folder / "cover.json").write_text(json.dumps(letter), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "cover.json")]) == 0
+    assert capsys.readouterr().out == "1 of 1 line(s) passed. 1 more line(s) state no fact, so there was nothing to check.\n"

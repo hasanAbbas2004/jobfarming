@@ -128,7 +128,12 @@ def _trace(root: Path, file: str) -> int:
     *_, results = loaded
     failed = _print_failures(results)
     checked = sum(r.status != "unchecked" for _, r in results)
-    print(f"{checked - failed} of {checked} line(s) passed." + (" Fix or remove the failing lines." if failed else ""))
+    unchecked = len(results) - checked
+    print(
+        f"{checked - failed} of {checked} line(s) passed."
+        + (f" {unchecked} more line(s) state no fact, so there was nothing to check." if unchecked else "")
+        + (" Fix or remove the failing lines." if failed else "")
+    )
     return 1 if failed else 0
 
 
