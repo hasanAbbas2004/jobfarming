@@ -32,6 +32,7 @@ Every file in `data/profile/` (the only source of facts), the job's `fit.json` a
 - **Each paragraph is one line,** `{"text", "cites"}`, citing every profile entry it draws a fact from. Facts are locked as in section 4 of `prompts/master-cv.md`: every number, date, name, title, tool and organization must be in the cited entries; a skill backs a claim about work only with an entry in its `proof`.
 - **The job's name.** Cite `job` to name the company or the job title. `job` backs only those two names: anything else about the job (its product, its team, its tools) can't be stated. Write about what the user brings instead.
 - **Never cover a gap.** Don't mention a requirement the fit report marks as a gap.
+- **Tense follows the dates.** A role that has ended is in the past tense ("I led", not "I lead"); only a role that ends `present` is in the present.
 - **Don't write the greeting, sign-off or contact details.** The page adds "Dear <company> hiring team,", "Sincerely," with the user's name, and the contact line from `contact.yaml`.
 
 Replace any `cover.json` already there.

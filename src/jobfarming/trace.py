@@ -202,7 +202,7 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile, extra_sources: dict, common: str) -> Result:
+def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
@@ -218,8 +218,8 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str) -> Re
     # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
     unproven = set()
     about_work = [i for i in cited if i not in skills and i not in extra_sources]
-    if about_work:
-        related = set().union(*(profile.family(i) for i in about_work))  # a role and its bullets prove alike
+    if about_work or work:
+        related = set().union(set(), *(profile.family(i) for i in about_work))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
     texts = [_source_text(entry(i)) for i in cited if i not in unproven]
     known = _known("\n".join([*texts, common]))
@@ -235,11 +235,12 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str) -> Re
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "") -> list[Result]:
+def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False) -> list[Result]:
     """Check each line against the profile entries it cites. `extra_sources` names other parts of the profile a
     line may cite here, such as {"preferences": profile.preferences} for a fit report's reason. `common` is
-    text whose words any line may use without citing it, such as a fit report's verdict words."""
-    return [_check(line, profile, extra_sources or {}, common) for line in lines]
+    text whose words any line may use without citing it, such as a fit report's verdict words. With `work`,
+    every line is about work done, so a skill backs it only with an entry in its proof (fit report evidence)."""
+    return [_check(line, profile, extra_sources or {}, common, work) for line in lines]
 
 
 TITLE_FIELDS = {"headline", "title", "meta", "dates"}

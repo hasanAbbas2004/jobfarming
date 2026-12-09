@@ -24,10 +24,10 @@ Run `uv run jobfarming validate`. If it reports problems, show them and stop.
 
 Use the master CV's document shape and rules: read sections 3 and 4 of `prompts/master-cv.md` and follow them, with these changes:
 
-- **Lead with the evidence.** Requirements with evidence in the fit report come first: in the summary, in each role's bullets (the bullets cited as evidence go first) and in the skills (relevant groups first). Roles themselves stay newest first, by start date: reorder within a role, never the roles.
+- **Lead with the evidence.** Requirements with evidence in the fit report come first: in the summary, in each role's bullets (the bullets cited as evidence go first) and in the skills (relevant groups first). Roles themselves stay newest first, by start date (two that start together: the one that ended later first): reorder within a role, never the roles.
 - **Pick the title that fits.** When a role has several `titles`, use the one closest to this job's title, not necessarily the first.
 - **Cut what doesn't help.** Drop bullets, projects and skills that say nothing to this job, so the CV stays to one or two pages. Keep every role in Experience (a gap in dates raises questions), with at least its title and dates.
-- **Never cover a gap.** A requirement marked as a gap stays absent. Don't hint at it or stretch other entries towards it.
+- **Never cover a gap.** Don't claim experience with a requirement marked as a gap, hint at it, or stretch other entries towards it. A skill the profile lists may still appear in the Skills section, as it would on the master CV: listing a skill claims no experience with it.
 - **The job's name.** A line may cite `job` to name the company or the job title ("Backend engineer for Globex's platform team" is not allowed, because "platform team" comes from the job; "Seeking a Backend Engineer role at Globex", citing `job`, is). `job` backs only those two names.
 
 Replace any `cv.json` already there: regenerating overwrites the previous version.
