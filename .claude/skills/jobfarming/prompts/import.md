@@ -6,7 +6,8 @@ Read `docs/profile-format.md` first. It is the exact format, with an example of 
 
 ## 1. Get the CV
 
-- If the user hasn't given a file, ask for the path to their CV (PDF or DOCX). They can also paste the text.
+- If the user hasn't given a file, ask for the path to their CV (PDF, DOCX or plain text `.txt`). They can also paste the text.
+- TXT: read it with your Read tool.
 - PDF: read it with your Read tool.
 - DOCX: extract the text, and the addresses of its links, by running this with your Bash tool (not PowerShell):
   `uv run python -c "import html,re,sys,zipfile; sys.stdout.reconfigure(encoding='utf-8'); z=zipfile.ZipFile(sys.argv[1]); x=z.read('word/document.xml').decode(); x=re.sub(r'<w:tab\b[^>]*/>',' ',x); x=re.sub(r'<w:br\b[^>]*/>|</w:p>','\n',x); print(html.unescape(re.sub(r'<[^>]+>','',x))); r=z.read('word/_rels/document.xml.rels').decode() if 'word/_rels/document.xml.rels' in z.namelist() else ''; links=re.findall(r'Target=.(https?://[^\x22<>]+|mailto:[^\x22<>]+)',r); print('Links: '+' '.join(html.unescape(l) for l in links) if links else '')" "<path>"`

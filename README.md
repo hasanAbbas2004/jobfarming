@@ -35,7 +35,7 @@ You need:
 
 In Claude Code, in this folder:
 
-1. **Import your CV.** Type the command below, then give the path to your CV (PDF or DOCX) or paste its text:
+1. **Import your CV.** Type the command below, then give the path to your CV (PDF, DOCX or plain text `.txt`) or paste its text:
    ```
    /jobfarming import
    ```
@@ -53,6 +53,7 @@ The fact check catches numbers, dates and names (capitalised words, and words mi
 - a tool or name written in lowercase ("ran kubernetes")
 - an invented capitalised word that starts a sentence in a bullet or paragraph ("Kubernetes clusters ran daily.")
 - a claim built only from ordinary words ("expert in distributed systems")
+- a cover letter that ties the job's company or title to your past ("I ran operations at Northgate", when Northgate is only the employer you're writing to): a cover letter may name the company and title it's for, so the check can't tell the two apart. A CV can't name them at all.
 
 The prompts forbid these, but read your CV and cover letter before you send them.
 

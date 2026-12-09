@@ -90,8 +90,9 @@ def _load_checked(root: Path, file: str):
     if problem:
         print(f"[FAIL] {path} {problem}")
         return None
-    # In a job's folder a line may cite `job`: the company and role names, and nothing else about the job.
-    extra_sources = {"job": f"{job['company']}\n{job['role']}"} if job else None
+    # A cover letter may cite `job`: the company and role names, and nothing else about the job.
+    # A CV may not: there a title or company named from the job reads as the user's own history.
+    extra_sources = {"job": f"{job['company']}\n{job['role']}"} if letter else None
     return document, profile, job, letter, check_document(document, profile, extra_sources, letter=letter)
 
 

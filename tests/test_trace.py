@@ -398,3 +398,32 @@ def test_a_cover_letter_line_that_states_no_fact_needs_no_cites(tmp_path):
 
     assert [r.status for _, r in results] == ["unchecked", "fail"]
     assert check_document(letter, profile(tmp_path))[0][1].status == "fail"
+
+
+def test_a_number_with_a_unit_is_one_fact(tmp_path):
+    experience = """\
+    - id: shop
+      organization: Cartwheel
+      start: 2022-04
+      end: present
+      titles: [Engineer]
+      bullets:
+        - id: shop-speed
+          text: Cut page load from 4.1s to 1.6s and API latency to 200ms on a 2GB cache
+    """
+    files = {"experience": experience}
+
+    assert check(tmp_path, "Cut page load from 4.1s to 1.6s and latency to 200ms on a 2GB cache", ["shop-speed"], **files).status == "pass"
+    assert check(tmp_path, "Cut page load from 4.1 s to 1.6s", ["shop-speed"], **files).status == "pass"
+    assert check(tmp_path, "Cut page load from 4.2s to 1.6s", ["shop-speed"], **files).reasons == [
+        "`4.2s` is not in the cited entries (shop-speed)."
+    ]
+
+
+def test_a_claim_that_cites_nothing_names_the_facts_it_states(tmp_path):
+    result = check(tmp_path, "Built tools with AI at Acme in 2021", [])
+
+    assert result.reasons == [
+        "cites no profile entries, so `AI`, `Acme` and `2021` cannot be checked. "
+        "Cite the entries they come from, or leave them out."
+    ]
