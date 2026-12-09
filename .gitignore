@@ -227,3 +227,4 @@ __marimo__/
 
 # Local test ground: a fresh clone used by the testing agents. Holds real personal data.
 /testrepo/
+.claude/settings.local.json

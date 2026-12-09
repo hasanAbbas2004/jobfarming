@@ -14,7 +14,10 @@ dependencies = [
 jobfarming = "jobfarming.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.17.6",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -22,3 +25,13 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+extend-exclude = ["testrepo"]
+
+[tool.ruff.lint]
+# Errors and likely bugs: pyflakes, pycodestyle errors, import order, bugbear, modern syntax.
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]  # long lines: mostly user-facing messages that read better unbroken
