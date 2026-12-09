@@ -10,6 +10,10 @@ Every entry has an `id`. Outputs cite IDs to show where each fact came from, so:
 - make each ID unique across the whole profile, not just its file
 - don't change an ID once you've generated outputs that cite it
 
+`data/profile/source/cv.txt` holds the text of the CV you imported (a later import adds `cv-2.txt`, and so on). `uv run jobfarming check-import` lists every number, date, name and address in your profile that isn't in any of those files: useful right after an import to catch anything copied wrong. Preferences and stories aren't checked, because you write them yourself. Facts you add yourself to other sections will show up too, and that's fine.
+
+What it can't catch: a wrong ordinary lowercase word (only numbers, dates, names and addresses are compared), and a date that is in the CV but given to the wrong role. For a PDF, the saved text is Claude's own reading of it, so a misreading would be in both.
+
 Dates are `YYYY-MM`, like `2024-03`. If you only know the year, write just the year, like `2024`. An end date can also be `present`. `validate` reports an end date before its start date, and a role that starts in the future.
 
 ## Sections with entries
@@ -24,7 +28,7 @@ Short statements about you, such as a headline and a summary.
 ```
 
 ### `experience.yaml`
-One entry per role. The first title is your main title; any others are alternative titles, used when they fit a job better. Put metrics in the bullet text.
+One entry per position. If you held several positions at one organization, each with its own dates, make each its own entry. `titles` is for other names of the same position: the first is your main title, and the others are used when they fit a job better. Put metrics in the bullet text.
 ```yaml
 - id: saynt
   organization: Saynt AI
@@ -32,7 +36,7 @@ One entry per role. The first title is your main title; any others are alternati
   location: Karachi, Pakistan (remote)   # optional
   start: 2024-03
   end: present
-  titles: [Co-Founder, Product Manager, AI Engineer]
+  titles: [Co-Founder, Founder]
   bullets:
     - id: saynt-signup
       text: Cut onboarding time 40% by redesigning signup
@@ -77,8 +81,9 @@ One entry per role. The first title is your main title; any others are alternati
 ```
 
 ### `skills.yaml`
-`proof` lists the IDs of the entries that show you have the skill.
+`proof` lists the IDs of the entries that show you have the skill. A comment line names a group of skills, as your CV groups them; a CV prints each group under its name.
 ```yaml
+# Programming
 - id: python
   name: Python
   proof: [saynt-signup, resume-bot-users]

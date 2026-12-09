@@ -22,6 +22,8 @@ def _report(root: Path) -> int:
     for c in checks:
         line = f"[ok]   {c.name}" if c.ok else f"[FAIL] {c.name}: {c.fix}"
         print(line)
+        if c.ok and c.note:
+            print(f"       {c.note}")
     failed = sum(not c.ok for c in checks)
     print("All checks passed." if not failed else f"{failed} check(s) failed.")
     return 1 if failed else 0
@@ -116,6 +118,41 @@ def _render(root: Path, file: str) -> int:
     return 0
 
 
+def _check_import(root: Path) -> int:
+    from jobfarming.profile import ProfileInvalid, load_profile, profile_folder
+    from jobfarming.trace import check_source
+
+    if not any(profile_folder(root).glob("*.yaml")):
+        print("No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
+        return 0
+    source = profile_folder(root) / "source"
+    files = sorted(source.glob("*.txt"))  # every imported CV: cv.txt, cv-2.txt, ...
+    if not files:
+        print(f"[FAIL] No saved CV text in {source}. Run `/jobfarming import` again, or save your CV's text there as cv.txt.")
+        return 1
+    try:
+        profile = load_profile(root)
+        text = "\n".join(f.read_text(encoding="utf-8-sig") for f in files)  # -sig: Windows tools often add a BOM
+    except ProfileInvalid as e:
+        print(f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+        return 1
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"[FAIL] A file in {source} can't be read ({e}). Save it again as UTF-8 text.")
+        return 1
+    if not text.strip():
+        print(f"[FAIL] The saved CV text in {source} is empty. Run `/jobfarming import` again, or paste your CV's text into cv.txt.")
+        return 1
+    unsupported = check_source(profile, text)
+    for u in unsupported:
+        where = f"{u.file} > {u.entry}" if u.entry else u.file
+        print(f"[??]   {where}: `{u.fact}` is not in your CV.")
+    if unsupported:
+        print(f"{len(unsupported)} fact(s) not found in your imported CV text ({source}). Fix any the import got wrong; ones you added yourself are fine.")
+        return 1
+    print("Every fact in the profile is in your CV.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows consoles default to a legacy codepage: profile text in any script must print, never crash.
     for stream in (sys.stdout, sys.stderr):
@@ -130,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     trace.add_argument("file")
     render = sub.add_parser("render", help="Render a CV document (JSON) to HTML next to it. Refuses if any line fails the trace check.")
     render.add_argument("file")
+    sub.add_parser("check-import", help="List every fact in the profile that isn't in the CV it was imported from.")
     args = parser.parse_args(argv)
 
     root = _repo_root(Path.cwd())
@@ -149,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
         return _trace(root, args.file)
     if args.command == "render":
         return _render(root, args.file)
+    if args.command == "check-import":
+        return _check_import(root)
     return _report(root)
 
 

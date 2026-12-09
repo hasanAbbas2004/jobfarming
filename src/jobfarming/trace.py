@@ -52,7 +52,7 @@ NUMBER_WORDS = "two three four five six seven eight nine ten eleven twelve thirt
 NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(NUMBER_WORDS)})\b", re.IGNORECASE)
 
 
-WORD_SPLIT = re.compile(r"[\s/\-–—]+")
+WORD_SPLIT = re.compile(r"[\s/\-–—,|•·;]+")  # , | • · ; too: "Python,Go" and "Acme|Berlin" are separate words
 EDGE_PUNCTUATION = "\"'`,.;:!?()[]{}<>*"
 SENTENCE_END = (".", "!", "?")  # not ":": in "Skills: Haskell", Haskell is a name to check
 
@@ -81,18 +81,33 @@ MONTH_NAMES = (
     "January|February|March|April|May|June|July|August|September|October|November|December"
     "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
 )
-DATE = re.compile(rf"\b(?:({MONTH_NAMES})\.?\s+(\d{{4}})|(\d{{4}})-(0[1-9]|1[0-2]))\b", re.IGNORECASE)
+MONTH = rf"(?:{MONTH_NAMES})\.?"
+DATE = re.compile(
+    rf"\b(?:"
+    rf"(?P<name>{MONTH}),?\s+(?P<name_year>\d{{4}})"  # Mar 2021, March, 2021, Mar. 2021
+    rf"|(?P<range>{MONTH})\s*[-–—]\s*(?=(?P<range_end>{MONTH}),?\s+(?P<range_year>\d{{4}}))"  # the Mar of Mar–Jun 2021
+    rf"|(?P<iso_year>\d{{4}})[-/](?P<iso_month>0[1-9]|1[0-2])"  # 2021-03, 2021/03
+    rf"|(?P<month>0?[1-9]|1[0-2])[/-](?P<year>\d{{4}})"  # 03/2021, 3/2021, 03-2021
+    rf"|(?P<dot_month>0[1-9]|1[0-2])\.(?P<dot_year>\d{{4}})"  # 03.2021, but not 3.2021: that is a decimal number
+    rf")(?:(?!\w)|(?<=[\s\-–—]))",  # a range's first month ends on the dash, right before the next month
+    re.IGNORECASE,
+)
 
 
 def _dates(text: str) -> tuple[dict[str, str], str]:
-    """Month-and-year dates in any common form, normalized to `date:YYYY-MM`, and the text without them."""
+    """Month-and-year dates (Mar 2021, 2021-03, 03/2021, ...), normalized to `date:YYYY-MM`, and the text without them."""
     found = {}
     for m in DATE.finditer(text):
-        if m.group(1):
-            month = MONTHS.index(m.group(1)[:3].lower()) + 1
-            found[f"date:{m.group(2)}-{month:02d}"] = m.group(0)
+        g = m.groupdict()
+        if g["name"] or g["range"]:
+            month = MONTHS.index((g["name"] or g["range"])[:3].lower()) + 1
+            year = g["name_year"] or g["range_year"]
+            if g["range"] and month > MONTHS.index(g["range_end"][:3].lower()) + 1:
+                year = str(int(year) - 1)  # Nov–Feb 2021: November is 2020
         else:
-            found[f"date:{m.group(3)}-{m.group(4)}"] = m.group(0)
+            month = int(g["iso_month"] or g["month"] or g["dot_month"])
+            year = g["iso_year"] or g["year"] or g["dot_year"]
+        found[f"date:{year}-{month:02d}"] = m.group(0).strip(" -–—")
     return found, DATE.sub(PLACEHOLDER, text)
 
 
@@ -102,12 +117,15 @@ def _facts(text: str) -> dict[str, str]:
     facts |= _numbers(text)
     text = NUMBER.sub(PLACEHOLDER, text)  # so `12k` isn't read again as a name
     sentence_start = True
-    # Punctuation-only pieces count too: a lone "." left where a number was still ends a sentence.
-    for word in filter(None, WORD_SPLIT.split(text)):
+    # Split keeping the separators: only whitespace after a full stop starts a sentence ("Corp., Kafka" goes on).
+    pieces = re.split(f"({WORD_SPLIT.pattern})", text)
+    for word, after in zip(pieces[::2], [*pieces[1::2], ""], strict=True):
+        if not word:
+            continue  # punctuation-only pieces still count: a lone "." left where a number was ends a sentence
         if _is_name(word, sentence_start):
             core = word.strip(EDGE_PUNCTUATION)
             facts.setdefault(_name_key(core), core)
-        sentence_start = word.endswith(SENTENCE_END)
+        sentence_start = word.endswith(SENTENCE_END) and not after.strip()  # "Corp. | Kafka" goes on
     return facts
 
 
@@ -156,10 +174,24 @@ def _check(line: Line, profile: Profile) -> Result:
         return Result(line, "fail", ["cites no profile entries. Every claim must cite the entries it comes from."])
     unknown = [i for i in line.cites if profile.get(i) is None]
     reasons = [f"cites `{i}`, but no profile entry has that ID." for i in unknown]
-    source = "\n".join(_source_text(profile.get(i)) for i in line.cites if i not in unknown)
-    known = _known(source)
-    missing = [shown for key, shown in _facts(line.text).items() if not _is_known(key, known)]
-    reasons += [f"`{fact}` is not in the cited entries ({', '.join(line.cites)})." for fact in missing]
+    cited = [i for i in line.cites if i not in unknown]
+    skills = {e.id for e in profile.sections.get("skills", [])}
+    # A line that cites more than skills is about something the user did: a skill backs it only
+    # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
+    unproven = set()
+    if any(i not in skills for i in cited):
+        related = set().union(*(profile.family(i) for i in cited))  # a role and its bullets prove alike
+        unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
+    known = _known("\n".join(_source_text(profile.get(i)) for i in cited if i not in unproven))
+    from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
+    for key, shown in _facts(line.text).items():
+        if _is_known(key, known):
+            continue
+        skill = next((i for i, k in from_unproven.items() if _is_known(key, k)), None)
+        if skill:
+            reasons.append(f"`{shown}` comes only from the skill `{skill}`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out.")
+        else:
+            reasons.append(f"`{shown}` is not in the cited entries ({', '.join(line.cites)}).")
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
@@ -172,7 +204,9 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
     allowed is a `heading` and the `title` label of an item that holds just `title` and `text` (like a
-    skill group). Any other text, number or malformed line fails, so nothing reaches the page unchecked.
+    skill group). A heading or label cites nothing, so its names and numbers must be somewhere in the
+    profile (or be a usual CV section word). Any other text, number or malformed line fails, so nothing
+    reaches the page unchecked.
     Returns each line's place in the document (like `sections[0].items[2].bullets[1]`) with its result."""
     found: list[tuple[str, Line | Result]] = []
 
@@ -193,7 +227,10 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
             for key, value in node.items():
                 here = f"{where}.{key}" if where else key
                 if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
-                    continue  # a heading or label: states nothing about the user
+                    result = _check_label(value, profile, heading=key == "heading")
+                    if result.status == "fail":  # a heading is not a line: it is listed only when it fails
+                        found.append((here, result))
+                    continue
                 walk(value, here)
         elif isinstance(node, list):
             for n, value in enumerate(node):
@@ -205,3 +242,116 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
     lines = [item for _, item in found if isinstance(item, Line)]
     checked = iter(check_lines(lines, profile))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
+
+
+# Words a CV uses to name its own sections: a heading made of them states nothing about the user.
+SECTION_WORDS = set(
+    "about achievements awards career certifications competencies contact core education employment experience "
+    "expertise history interests key languages other professional profile projects publications qualifications "
+    "selected skills summary technical tools volunteering work".split()
+)
+
+
+def _check_label(text: str, profile: Profile, heading: bool) -> Result:
+    """A heading or label cites nothing, so it may state nothing: it is either made only of usual CV section
+    words (Technical Skills), or, for a label, exactly a comment line in the profile (a skill group, `# AI & LLMs`)."""
+    words = [w.strip(EDGE_PUNCTUATION).lower() for w in _words(text) if w.strip(EDGE_PUNCTUATION) not in ("&", "and")]
+    if words and all(w in SECTION_WORDS for w in words):
+        return Result(Line(text, claim=False), "pass")
+    if not heading and _plain(text) in {_plain(c) for c in profile.comments}:
+        return Result(Line(text, claim=False), "pass")
+    if heading:
+        why = "A heading can only name a usual CV section (like Experience or Technical Skills). Write anything else as a cited line."
+    else:
+        why = "A label must match a comment line in your profile exactly (a skill group in skills.yaml, like `# AI & LLMs`), or be written as a cited line."
+    return Result(Line(text, claim=False), "fail", [f"`{text}`: {why}"])
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+@dataclass(frozen=True)
+class Unsupported:
+    """A fact in the profile that the original CV doesn't contain."""
+
+    file: str
+    entry: str | None
+    fact: str
+
+
+def check_source(profile: Profile, source_text: str) -> list[Unsupported]:
+    """Every fact in the profile that isn't in the CV it was imported from.
+
+    Preferences and stories are left out (the user writes them; the CV doesn't hold them), and so are IDs,
+    references and link labels (never printed: the CV shows the address). A short field (a name, title or skill) is copied
+    whole, so every word in it must be in the CV. An address (URL, email) must appear whole."""
+    known = _known(source_text)
+    found: list[Unsupported] = []
+
+    def report(file: str, entry: str | None, prose: list[str], short: list[str] = (), addresses: list[str] = ()):
+        facts = [fact for value in prose for fact in _facts(value).items()]
+        for value in short:
+            facts += _facts(value).items()
+            words = (w.strip(EDGE_PUNCTUATION) for w in _words(value))
+            facts += [(_name_key(w), w) for w in words if any(c.isalpha() for c in w) and w.lower() != "present"]
+        reported = set()
+        for key, shown in facts:
+            if key not in reported and not _is_known(key, known):
+                found.append(Unsupported(file, entry, shown))
+                reported.add(key)
+        found.extend(Unsupported(file, entry, a) for a in addresses if not _address_in(a, source_text))
+
+    for name, entries in profile.sections.items():
+        if name in USER_WRITTEN:
+            continue
+        for entry in entries:
+            report(f"{name}.yaml", entry.id, *_field_values(entry))
+            for bullet in getattr(entry, "bullets", []):
+                report(f"{name}.yaml", bullet.id, [bullet.text])
+    if profile.contact:
+        report("contact.yaml", None, *_field_values(profile.contact))
+    return found
+
+
+USER_WRITTEN = {"stories"}  # sections the import doesn't copy from the CV
+PROSE_FIELDS = {"text"}
+ADDRESS_FIELDS = {"url", "email"}
+NOT_FACTS = {"id", "proof", "bullets", "label"}
+
+
+def _address(value: str) -> str:
+    """An address as a CV usually prints it: HTTPS://WWW.GitHub.com/x/ -> github.com/x."""
+    value = re.sub(r"^[a-z]+://", "", value.strip().lower())
+    return value.removeprefix("www.").rstrip("/")
+
+
+def _address_in(address: str, text: str) -> bool:
+    """Whether the whole address is in the text: github.com/maya is not in github.com/mayalin.
+
+    The text may print it with a scheme, `www.` or a trailing slash: https://www.github.com/maya/."""
+    pattern = rf"(?<![\w.@/-])(?:[a-z]+://)?(?:www\.)?{re.escape(address)}/?(?![\w/@-]|\.\w)"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def _field_values(model) -> tuple[list[str], list[str], list[str]]:
+    """The fields that hold facts: prose (like a story's result), short values (names, titles) and addresses."""
+    prose, short, addresses = [], [], []
+
+    def add(field_name: str, value):
+        if value is None:
+            return
+        if field_name in ADDRESS_FIELDS:
+            addresses.append(_address(str(value)))
+        else:
+            (prose if field_name in PROSE_FIELDS else short).append(str(value))
+
+    for field_name, value in model.model_dump(exclude=NOT_FACTS).items():
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, dict):  # a link: {label, url}
+                for key, inner in item.items():
+                    if key not in NOT_FACTS:
+                        add(key, inner)
+            else:
+                add(field_name, item)
+    return prose, short, addresses

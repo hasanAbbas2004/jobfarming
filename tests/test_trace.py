@@ -1,5 +1,7 @@
 import textwrap
 
+import pytest
+
 from jobfarming.profile import load_profile
 from jobfarming.trace import Line, check_document, check_lines
 
@@ -243,3 +245,87 @@ def test_multipliers_possessives_and_plurals_match_the_profile(tmp_path):
 
     assert [r.status for r in results] == ["pass", "fail", "pass"]
     assert results[1].reasons == ["`4.5x` is not in the cited entries (shop-growth)."]
+
+
+def test_a_name_after_an_abbreviation_and_a_comma_is_checked(tmp_path):
+    result = check(tmp_path, "Built tools at Acme Corp., Kafka included, e.g., Stripe", ["acme"])
+
+    assert result.status == "fail"
+    assert [r.split("`")[1] for r in result.reasons] == ["Kafka", "Stripe"]
+
+
+def test_a_decimal_number_is_not_read_as_a_date(tmp_path):
+    result = check(tmp_path, "Made builds 3.2021 times faster", ["acme"])
+
+    assert result.status == "fail"
+    assert any("3.2021" in reason for reason in result.reasons)
+
+
+def test_a_heading_may_only_be_usual_cv_section_words(tmp_path):
+    document = {
+        "sections": [
+            {"heading": "10 years at Acme", "items": []},
+            {"heading": "Summary 2021", "items": []},
+            {"heading": "Technical Skills", "items": []},
+            {"heading": "Experience", "items": []},
+        ]
+    }
+
+    failed = [(where, r.reasons) for where, r in check_document(document, profile(tmp_path)) if r.status == "fail"]
+
+    why = "A heading can only name a usual CV section (like Experience or Technical Skills). Write anything else as a cited line."
+    assert failed == [("sections[0].heading", [f"`10 years at Acme`: {why}"]), ("sections[1].heading", [f"`Summary 2021`: {why}"])]
+
+
+def test_a_label_must_match_a_comment_line_in_the_profile(tmp_path):
+    skills = "# AI & LLMs\n- {id: python, name: Python}  # Ranked #1 at Acme\n"
+    item = lambda title: {"title": title, "text": {"text": "Python", "cites": ["python"]}}  # noqa: E731
+    document = {"sections": [{"heading": "Skills", "items": [item("ai & llms"), item("Kubernetes"), item("Cloud"), item("1 at Acme")]}]}
+
+    failed = [(where, r.status) for where, r in check_document(document, profile(tmp_path, skills=skills)) if r.status == "fail"]
+
+    assert failed == [("sections[0].items[1].title", "fail"), ("sections[0].items[2].title", "fail"), ("sections[0].items[3].title", "fail")]
+
+
+def test_a_skill_backs_a_line_about_a_role_only_if_the_line_cites_its_proof(tmp_path):
+    skills = "- {id: jira, name: Jira, proof: []}\n- {id: python, name: Python, proof: [acme-billing]}\n"
+    lines = [
+        Line("Planned the billing rebuild in Jira", ["acme-billing", "jira"]),
+        Line("Rebuilt billing in Python", ["acme-billing", "python"]),
+        Line("Jira, Python", ["jira", "python"]),
+    ]
+
+    results = check_lines(lines, profile(tmp_path, skills=skills))
+
+    assert [r.status for r in results] == ["fail", "pass", "pass"]
+    assert results[0].reasons == [
+        "`Jira` comes only from the skill `jira`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out."
+    ]
+
+
+@pytest.mark.parametrize("separator", [",", ";", "|", "•", "·"])
+def test_a_name_after_an_abbreviation_and_a_separator_is_checked(tmp_path, separator):
+    result = check(tmp_path, f"Built tools at Acme Corp. {separator} Kafka", ["acme"])
+
+    assert result.reasons == ["`Kafka` is not in the cited entries (acme)."]
+
+
+def test_a_skills_proof_counts_for_a_role_and_the_roles_own_bullets(tmp_path):
+    skills = "- {id: kafka, name: Kafka, proof: [acme]}\n- {id: postgres, name: PostgreSQL, proof: [acme-billing]}\n"
+    lines = [Line("Cut errors with Kafka", ["acme-billing", "kafka"]), Line("Ran PostgreSQL at Acme Corp", ["acme", "postgres"])]
+
+    assert [r.status for r in check_lines(lines, profile(tmp_path, skills=skills))] == ["pass", "pass"]
+
+
+def test_a_range_names_its_first_month_without_the_dash(tmp_path):
+    result = check(tmp_path, "Ran billing Jan–Feb 2019", ["acme-billing"])
+
+    assert result.reasons == ["`Jan` is not in the cited entries (acme-billing).", "`Feb 2019` is not in the cited entries (acme-billing)."]
+
+
+def test_a_skill_backs_a_role_line_that_cites_an_entry_in_its_proof(tmp_path):
+    skills = "- {id: jira, name: Jira, proof: [acme-billing]}\n"
+
+    [result] = check_lines([Line("Planned the billing rebuild in Jira", ["acme-billing", "jira"])], profile(tmp_path, skills=skills))
+
+    assert (result.status, result.reasons) == ("pass", [])

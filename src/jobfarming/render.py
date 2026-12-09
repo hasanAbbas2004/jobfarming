@@ -36,7 +36,8 @@ def _item(item: dict) -> str:
         return f'<div class="item"><p><strong>{_text(item["title"])}:</strong> {_text(item["text"])}</p></div>'
     html = []
     if item.get("title") or item.get("dates"):
-        dates = f'<span class="dates">{_text(item.get("dates"))}</span>' if item.get("dates") else ""
+        # The space keeps "Acme Corp" and "Mar 2021" apart for an ATS that reads the text without the layout.
+        dates = f' <span class="dates">{_text(item.get("dates"))}</span>' if item.get("dates") else ""
         html.append(f"<h3>{_text(item.get('title'))}{dates}</h3>")
     if item.get("meta"):
         html.append(f'<p class="meta">{_text(item["meta"])}</p>')

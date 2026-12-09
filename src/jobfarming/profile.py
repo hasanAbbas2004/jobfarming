@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import textwrap
 from collections import Counter
 from dataclasses import dataclass
@@ -138,19 +139,28 @@ SINGLES: dict[str, type[_Model]] = {"contact": Contact, "preferences": Preferenc
 
 
 class Profile:
-    def __init__(self, sections: dict[str, list[Entry]], singles: dict[str, _Model]):
+    def __init__(self, sections: dict[str, list[Entry]], singles: dict[str, _Model], comments: list[str] | None = None):
         self.sections = sections
+        self.comments = comments or []  # whole-line comments, such as the name of a group of skills
         self.contact: Contact | None = singles.get("contact")
         self.preferences: Preferences | None = singles.get("preferences")
         self._by_id: dict[str, Entry] = {}
+        self._family: dict[str, set[str]] = {}  # an entry and its bullets, or a bullet and its entry
         for entries in sections.values():
             for entry in entries:
                 self._by_id[entry.id] = entry
+                bullet_ids = {b.id for b in getattr(entry, "bullets", [])}
+                self._family[entry.id] = {entry.id} | bullet_ids
                 for bullet in getattr(entry, "bullets", []):
                     self._by_id[bullet.id] = bullet
+                    self._family[bullet.id] = {bullet.id, entry.id}
 
     def get(self, entry_id: str) -> Entry | None:
         return self._by_id.get(entry_id)
+
+    def family(self, entry_id: str) -> set[str]:
+        """The entry's ID with its bullets' IDs, or a bullet's ID with its entry's: they are about the same work."""
+        return self._family.get(entry_id, {entry_id})
 
 
 def profile_folder(root: Path) -> Path:
@@ -184,7 +194,15 @@ def _read(path: Path, problems: list[Problem]):
     except YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark else ""
-        problems.append(Problem(path.name, None, f"This file is not valid YAML{where}: {getattr(e, 'problem', e)}."))
+        problems.append(
+            Problem(
+                path.name,
+                None,
+                f"This file is not valid YAML{where}: {getattr(e, 'problem', e)}. Check the indentation of that line and the "
+                "one before it (entries line up under each other; each `- id:` starts at the same column), and that "
+                "every opened bracket or quote is closed.",
+            )
+        )
         return None
 
 
@@ -344,7 +362,17 @@ def load_profile(root: Path) -> Profile:
     sections, singles, problems = _parse(root)
     if problems:
         raise ProfileInvalid(problems)
-    return Profile(sections, singles)
+    return Profile(sections, singles, _comments(root))
+
+
+COMMENT = re.compile(r"^[ \t]*#(.*)$", re.MULTILINE)  # whole-line comments only: not `name: X  # a note`
+
+
+def _comments(root: Path) -> list[str]:
+    """Every whole-line comment in the list sections' files, such as the name of a group of skills."""
+    folder = profile_folder(root)
+    texts = [path.read_text(encoding="utf-8") for name in SECTIONS if (path := folder / f"{name}.yaml").exists()]
+    return [m.group(1).strip() for text in texts for m in COMMENT.finditer(text) if m.group(1).strip()]
 
 
 def add_entry(root: Path, section: str, data: dict) -> None:
