@@ -52,7 +52,7 @@ After a change to setup or packaging, verify on a fresh clone as well. Tests run
 
 ## Development workflow
 
-- **Test ground:** `testrepo/` (gitignored, may hold real personal data) is a fresh clone of this repo with the maintainer's CV in `testrepo/data/inbox/`. Its remote `dev` points at this repo, so unpushed branches can be tested there: `cd testrepo && git fetch dev && git checkout -B uat dev/<branch>`. Recreate it with `git clone https://github.com/hasanAbbas2004/jobfarming.git testrepo`, then add the `dev` remote.
+- **Test ground:** `testrepo/` (gitignored, may hold real personal data) is a fresh clone of this repo with the maintainer's CV in `testrepo/data/inbox/`. Its remote `dev` points at this repo, so unpushed branches can be tested there: `cd testrepo && git fetch dev && git checkout -B uat dev/<branch>`. Recreate it with `git clone https://github.com/hasanAbbas2004/jobfarming.git testrepo`, then add the `dev` remote. To start over with an empty profile, reuse the folder instead of making a new clone: `bash scripts/reset-testrepo.sh testrepo` (also `testrepo2`, `testrepo3`; `BRANCH=fix/x` tests another local branch). It moves the old `data/` to `testrepo-backups/`, updates the code and keeps the CV in the inbox.
 - **Until the first release**, each issue gets its tests and one run with the maintainer's CV in `testrepo/`; the three subagents below run once, before the release, instead of after every issue.
 - **After each issue is completed** (after the first release), before its PR, run these three subagents in parallel (`.claude/agents/`), then fix what they find test-first:
   - `code-reviewer`: the `code-review` skill (medium), `security-review` where relevant, and the rules above.
