@@ -1,3 +1,5 @@
+import re
+
 from jobfarming.profile import Contact, Link
 from jobfarming.render import render_cv
 
@@ -67,3 +69,9 @@ def test_an_item_with_only_a_label_and_text_is_one_line():
     html = render_cv(document, CONTACT)
 
     assert "<p><strong>Voice AI:</strong> Vapi, Twilio</p>" in html
+
+
+def test_a_title_and_its_dates_stay_apart_when_the_page_is_read_as_plain_text():
+    plain = re.sub(r"<[^>]+>", "", render_cv(DOCUMENT, CONTACT))
+
+    assert "Tech Lead, Acme Corp Mar 2021 – Present" in plain
