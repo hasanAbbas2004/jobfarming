@@ -358,3 +358,15 @@ def test_an_extra_source_backs_its_facts_and_doesnt_make_a_cited_skill_need_proo
 
     assert (skill_and_wish.status, skill_and_wish.reasons) == ("pass", [])
     assert invented.reasons == ["`Lahore` is not in the cited entries (preferences)."]
+
+
+def test_a_document_may_cite_an_extra_source_given_as_text_and_it_backs_nothing_else(tmp_path):
+    letter = {"paragraphs": [
+        {"text": "I'd like to join Globex as a Backend Engineer.", "cites": ["job"]},
+        {"text": "At Acme Corp I cut billing errors by 40%, and I'd bring that to Globex.", "cites": ["acme", "acme-billing", "job"]},
+        {"text": "I have 10 years of Kubernetes.", "cites": ["job"]},
+    ]}
+
+    results = check_document(letter, profile(tmp_path), extra_sources={"job": "Globex\nBackend Engineer"})
+
+    assert [r.status for _, r in results] == ["pass", "pass", "fail"]

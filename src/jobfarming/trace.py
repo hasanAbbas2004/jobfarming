@@ -62,10 +62,13 @@ def _words(text: str) -> list[str]:
     return [w for w in WORD_SPLIT.split(text) if w.strip(EDGE_PUNCTUATION)]
 
 
+PRONOUN_I = re.compile(r"^I(['’](m|d|ve|ll))?$")
+
+
 def _is_name(word: str, sentence_start: bool) -> bool:
     """A proper noun or tool name: has a capital (beyond a sentence's first letter) or mixes letters and digits."""
     core = word.strip(EDGE_PUNCTUATION)
-    if not any(c.isalpha() for c in core):
+    if not any(c.isalpha() for c in core) or PRONOUN_I.match(core):
         return False
     if any(c.isdigit() for c in core):
         return True
@@ -179,6 +182,8 @@ ID_FIELDS = {"id", "proof"}
 
 def _source_text(entry) -> str:
     """Every value written in an entry, its bullets included, except the IDs."""
+    if isinstance(entry, str):
+        return entry
     values = []
 
     def walk(value):
@@ -235,7 +240,7 @@ def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None 
     return [_check(line, profile, extra_sources or {}) for line in lines]
 
 
-def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
+def check_document(document, profile: Profile, extra_sources: dict | None = None) -> list[tuple[str, Result]]:
     """Check every line in a generated document, and that nothing else in it would be printed unchecked.
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
@@ -276,7 +281,7 @@ def check_document(document, profile: Profile) -> list[tuple[str, Result]]:
 
     walk(document, "")
     lines = [item for _, item in found if isinstance(item, Line)]
-    checked = iter(check_lines(lines, profile))
+    checked = iter(check_lines(lines, profile, extra_sources))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
 
 

@@ -85,6 +85,35 @@ def render_cv(document: dict, contact: Contact | None) -> str:
 """
 
 
+def render_cover_letter(letter: dict, contact: Contact | None, company: str, role: str) -> str:
+    """A cover letter as one HTML page in the CV's style: the user's contact details, then the letter."""
+    name = escape(contact.name) if contact else ""
+    body = "\n".join(f"<p>{_text(p)}</p>" for p in letter.get("paragraphs", []))
+    css = (TEMPLATES / "cv.css").read_text(encoding="utf-8")
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{name} – Cover letter – {escape(role)} at {escape(company)}</title>
+<style>
+{css}</style>
+</head>
+<body>
+<main class="letter">
+<header>
+<h1>{name}</h1>
+{_contact(contact)}
+</header>
+<p class="meta">{escape(role)} at {escape(company)}</p>
+<p>Dear {escape(company)} hiring team,</p>
+{body}
+<p>Sincerely,<br>{name}</p>
+</main>
+</body>
+</html>
+"""
+
+
 PREFERENCE_NAMES = {
     "target_roles": "Target roles",
     "locations": "Location",
