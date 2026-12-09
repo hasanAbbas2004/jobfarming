@@ -85,9 +85,31 @@ def _load_checked(root: Path, file: str):
     except JobError as e:
         print(f"[FAIL] {e}")
         return None
+    letter = path.stem.lower() == "cover"
+    problem = _shape_problem(document, letter, job)
+    if problem:
+        print(f"[FAIL] {path} {problem}")
+        return None
     # In a job's folder a line may cite `job`: the company and role names, and nothing else about the job.
     extra_sources = {"job": f"{job['company']}\n{job['role']}"} if job else None
-    return document, profile, job, check_document(document, profile, extra_sources)
+    return document, profile, job, letter, check_document(document, profile, extra_sources, letter=letter)
+
+
+def _shape_problem(document: dict, letter: bool, job) -> str | None:
+    """Why a document can't be checked as the kind its file name says, or None. cover.json is a letter; any other name is a CV."""
+    if letter:
+        if job is None:
+            return "is a cover letter, so it belongs in a job's folder (`data/jobs/<job>/cover.json`), where it can name the job."
+        if set(document) - {"paragraphs"}:
+            return "is a cover letter: it holds only `paragraphs`, a list of lines."
+        if not document.get("paragraphs"):
+            return "has no paragraphs. Write the letter's paragraphs as lines in `paragraphs`."
+        return None
+    if "paragraphs" in document:
+        return "is a CV, so it has no `paragraphs`. A cover letter goes in `cover.json` in the job's folder."
+    if not document.get("sections"):
+        return "has no sections. Write the CV's sections, each with a heading and items."
+    return None
 
 
 def _print_failures(results) -> int:
@@ -111,6 +133,7 @@ def _trace(root: Path, file: str) -> int:
 
 
 def _render(root: Path, file: str) -> int:
+    from jobfarming.jobs import record_output
     from jobfarming.render import render_cover_letter, render_cv
 
     if Path(file).suffix.lower() != ".json":
@@ -119,17 +142,19 @@ def _render(root: Path, file: str) -> int:
     loaded = _load_checked(root, file)
     if loaded is None:
         return 1
-    document, profile, job, results = loaded
+    document, profile, job, letter, results = loaded
     if _print_failures(results):
         print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
         return 1
     out = _user_path(root, file).with_suffix(".html")
     try:
-        if "paragraphs" in document and job:
+        if letter:
             html = render_cover_letter(document, profile.contact, job["company"], job["role"])
         else:
             html = render_cv(document, profile.contact)
         out.write_text(html, encoding="utf-8")
+        if job:
+            record_output(out.parent, "cover-letter" if letter else out.stem)
     except OSError as e:
         print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1

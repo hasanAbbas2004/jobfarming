@@ -370,3 +370,31 @@ def test_a_document_may_cite_an_extra_source_given_as_text_and_it_backs_nothing_
     results = check_document(letter, profile(tmp_path), extra_sources={"job": "Globex\nBackend Engineer"})
 
     assert [r.status for _, r in results] == ["pass", "pass", "fail"]
+
+
+def test_a_title_or_headline_is_checked_from_its_first_word(tmp_path):
+    document = {
+        "headline": {"text": "Principal Engineer", "cites": ["acme"]},
+        "sections": [{"heading": "Experience", "items": [
+            {"title": {"text": "Senior Engineer, Acme Corp", "cites": ["acme"]}},
+            {"title": {"text": "Staff Engineer, Acme Corp", "cites": ["acme"]}},
+        ]}],
+    }
+
+    results = dict(check_document(document, profile(tmp_path)))
+
+    assert results["headline"].reasons == ["`Principal` is not in the cited entries (acme)."]
+    assert results["sections[0].items[0].title"].status == "pass"
+    assert results["sections[0].items[1].title"].reasons == ["`Staff` is not in the cited entries (acme)."]
+
+
+def test_a_cover_letter_line_that_states_no_fact_needs_no_cites(tmp_path):
+    letter = {"paragraphs": [
+        {"text": "I'd welcome the chance to talk about how I could help.", "cites": []},
+        {"text": "I'd welcome the chance to talk about Kubernetes.", "cites": []},
+    ]}
+
+    results = check_document(letter, profile(tmp_path), letter=True)
+
+    assert [r.status for _, r in results] == ["unchecked", "fail"]
+    assert check_document(letter, profile(tmp_path))[0][1].status == "fail"

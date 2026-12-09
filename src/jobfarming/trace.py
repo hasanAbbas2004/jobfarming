@@ -15,6 +15,7 @@ class Line:
     text: str
     cites: list[str] = field(default_factory=list)
     claim: bool = True  # False for text that states no fact, such as a heading
+    title: bool = False  # a title or headline: its first word is checked too ("Senior Engineer")
 
 
 @dataclass(frozen=True)
@@ -115,12 +116,12 @@ def _dates(text: str) -> tuple[dict[str, str], str]:
     return found, DATE.sub(PLACEHOLDER, text)
 
 
-def _facts(text: str) -> dict[str, str]:
+def _facts(text: str, title: bool = False) -> dict[str, str]:
     """The facts in a line: normalized form -> as written."""
     facts, text = _dates(text)
     facts |= _numbers(text)
     text = NUMBER.sub(PLACEHOLDER, text)  # so `12k` isn't read again as a name
-    sentence_start = True
+    sentence_start = not title
     # Split keeping the separators: only whitespace after a full stop starts a sentence ("Corp., Kafka" goes on).
     pieces = re.split(f"({WORD_SPLIT.pattern})", text)
     for word, after in zip(pieces[::2], [*pieces[1::2], ""], strict=True):
@@ -129,7 +130,7 @@ def _facts(text: str) -> dict[str, str]:
         if _is_name(word, sentence_start):
             core = word.strip(EDGE_PUNCTUATION)
             facts.setdefault(_name_key(core), core)
-        sentence_start = word.endswith(SENTENCE_END) and not after.strip()  # "Corp. | Kafka" goes on
+        sentence_start = not title and word.endswith(SENTENCE_END) and not after.strip()  # "Corp. | Kafka" goes on
     return facts
 
 
@@ -223,7 +224,7 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str) -> Re
     texts = [_source_text(entry(i)) for i in cited if i not in unproven]
     known = _known("\n".join([*texts, common]))
     from_unproven = {i: _known(_source_text(profile.get(i))) for i in sorted(unproven)}
-    for key, shown in _facts(line.text).items():
+    for key, shown in _facts(line.text, line.title).items():
         if _is_known(key, known):
             continue
         skill = next((i for i, k in from_unproven.items() if _is_known(key, k)), None)
@@ -241,7 +242,10 @@ def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None 
     return [_check(line, profile, extra_sources or {}, common) for line in lines]
 
 
-def check_document(document, profile: Profile, extra_sources: dict | None = None) -> list[tuple[str, Result]]:
+TITLE_FIELDS = {"headline", "title", "meta", "dates"}
+
+
+def check_document(document, profile: Profile, extra_sources: dict | None = None, letter: bool = False) -> list[tuple[str, Result]]:
     """Check every line in a generated document, and that nothing else in it would be printed unchecked.
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
@@ -263,7 +267,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
             elif not isinstance(cites, list) or not all(isinstance(c, str) for c in cites):
                 malformed(where, node, "`cites` must be a list of entry IDs.")
             else:
-                found.append((where, Line(node["text"], cites)))
+                found.append((where, Line(node["text"], cites, title=where.rsplit(".", 1)[-1] in TITLE_FIELDS)))
         elif isinstance(node, dict):
             is_label_item = set(node) == {"title", "text"}
             for key, value in node.items():
@@ -281,6 +285,9 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
             malformed(where, node, 'plain text would be printed unchecked: write it as a line, {"text": ..., "cites": [...]}.')
 
     walk(document, "")
+    if letter:  # a letter's courtesies ("I'd welcome the chance to talk") state nothing, so they need no cites
+        found = [(where, Line(item.text, claim=False) if isinstance(item, Line) and not item.cites and not _facts(item.text) else item)
+                 for where, item in found]
     lines = [item for _, item in found if isinstance(item, Line)]
     checked = iter(check_lines(lines, profile, extra_sources))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]

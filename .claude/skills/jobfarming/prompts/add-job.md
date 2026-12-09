@@ -41,7 +41,7 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 ```
 
 **Requirements**
-- List what the job asks of candidates, in the job's own words, one requirement per item (at least one): skills, tools, years of experience, education, languages, responsibilities that need a specific ability. Keep "nice to have" items too, and add "(nice to have)" to the wording. Every number and name in a requirement must be in the job description: the check rejects any that isn't.
+- List what the job asks of candidates, in the job's own words, one requirement per item (at least one; split a line that names several skills, such as "Python and FastAPI", into one item each, so a skill the user has isn't lost in a gap): skills, tools, years of experience, education, languages, responsibilities that need a specific ability. Keep "nice to have" items too, and add "(nice to have)" to the wording. Every number and name in a requirement must be in the job description: the check rejects any that isn't.
 - For each one, look for evidence in the profile: entries that show the user meets it.
   - **Evidence** is one line, `{"text", "cites"}`, saying how the user meets it. Every number, date, name and tool in it must appear in the entries it cites (role, bullet, project, education, certification, skill). Cite a skill only together with an entry in its `proof`.
   - If nothing in the profile shows it, write `"gap": true`. Never stretch evidence to cover a requirement: a gap is honest and useful (it becomes "what to learn" in interview prep).
