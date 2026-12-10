@@ -154,11 +154,6 @@ def _facts(text: str, title: bool = False) -> dict[str, str]:
     return facts
 
 
-def facts_in(text: str) -> dict[str, str]:
-    """The facts the trace checker would check in a line: its numbers, dates and names, normalized -> as written."""
-    return _facts(text)
-
-
 def unbacked(text: str, source: str, title: bool = False) -> list[str]:
     """The facts in `text` (as written) that `source` doesn't hold, by the same rules as a cited line.
     With `title`, a capital on the first word counts as a name too, as in a title."""
@@ -293,7 +288,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     def malformed(where: str, node, why: str):
         found.append((where, Result(Line(str(node)), "fail", [why])))
 
-    def walk(node, where: str, label_ok: bool = False):
+    def walk(node, where: str):
         if isinstance(node, dict) and "text" in node and not isinstance(node["text"], (dict, list)):
             cites = node.get("cites")
             if set(node) != {"text", "cites"} or not isinstance(node["text"], str):
