@@ -19,6 +19,7 @@ class Job:
     slug: str
     folder: Path
     created: bool
+    link_added: bool = False  # an already saved job had no link, and now has the one given
 
 
 def jobs_folder(root: Path) -> Path:
@@ -32,8 +33,8 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
-    """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is: never
-    overwritten. It is already there if a saved job's link names the same posting, or if one has the same company and
+    """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
+    overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link names the same posting, or if one has the same company and
     role, unless both have links naming different postings (one company can post one title twice, in two cities).
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
@@ -55,6 +56,10 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             state = load_job(folder)
             saved = posting_key(state.get("url"))
             if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
+                if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
+                    state["url"] = url
+                    _write_state(folder, state)
+                    return Job(slug, folder, created=False, link_added=True)
                 return Job(slug, folder, created=False)
         elif _free_or_interrupted_save(folder, description):
             break

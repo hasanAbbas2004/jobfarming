@@ -498,7 +498,7 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
     capsys.readouterr()
 
     assert main(["check-open", str(folder)]) == 0
-    assert capsys.readouterr().out.startswith("[OPEN] The posting is still open.")
+    assert capsys.readouterr().out.startswith("[OPEN] The job is still open.")
     assert load_job(folder)["open"] is True
 
     answer_with(monkeypatch, "greenhouse-not-found.json", status=404)
@@ -509,9 +509,9 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
 
 
 @pytest.mark.parametrize("url, expected", [
-    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby and Lever posting links. "
+    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby and Lever links. "
                                                "Open the link to check by hand. Nothing was changed.\n"),
-    (None, "[UNKNOWN] This job was saved without a link to its posting. Open the posting to check by hand. Nothing was changed.\n"),
+    (None, "[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: run add-job again with --link. Nothing was changed.\n"),
 ])
 def test_check_open_without_a_checkable_link_says_to_check_by_hand_and_changes_nothing(tmp_path, monkeypatch, capsys, url, expected):
     root = repo(tmp_path, monkeypatch)
@@ -550,3 +550,108 @@ def test_add_job_takes_a_link_only_with_a_description_file(tmp_path, monkeypatch
     with pytest.raises(SystemExit) as exit:
         main(["add-job", "--url", "https://jobs.lever.co/a/1", "--link", "https://jobs.lever.co/a/1"])
     assert exit.value.code == 2
+
+
+ASHBY_LINK = "https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b2"
+
+
+def board_without_the_job(monkeypatch):
+    board = json.loads((FETCH_FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
+    board["jobs"] = board["jobs"][1:]
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: (200, json.dumps(board).encode()))
+
+
+def test_a_job_added_from_its_link_is_noted_open_and_an_ashby_job_dropped_from_its_board_later_is_closed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    answer_with(monkeypatch, "ashby-board.json")
+    assert main(["add-job", "--url", ASHBY_LINK, "--company", "Ashby"]) == 0
+    folder = root / "data" / "jobs" / "ashby-engineering-manager-eu"
+    assert load_job(folder)["open"] is True and "checked" in load_job(folder)
+
+    board_without_the_job(monkeypatch)
+    capsys.readouterr()
+    assert main(["check-open", str(folder)]) == 0
+    assert capsys.readouterr().out.startswith("[CLOSED] The company's Ashby board no longer lists this job.")
+    assert load_job(folder)["open"] is False
+
+
+def test_an_ashby_job_saved_from_its_page_and_missing_from_the_board_is_no_verdict(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "jobs" / "_pasted.txt").write_text("We need Python.\n", encoding="utf-8")
+    assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Ashby", "--role", "Dev", "--link", ASHBY_LINK]) == 0
+    folder = root / "data" / "jobs" / "ashby-dev"
+    before = (folder / "state.yaml").read_bytes()
+    board_without_the_job(monkeypatch)
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 1
+    assert capsys.readouterr().out.startswith("[UNKNOWN] The company's Ashby board doesn't list this job")
+    assert (folder / "state.yaml").read_bytes() == before
+
+
+def test_adding_a_saved_job_again_with_its_link_adds_the_missing_link_and_nothing_else(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    (root / "data" / "jobs" / "_pasted.txt").write_text("text\n", encoding="utf-8")
+    add = ["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Canonical", "--role", "Junior Project Manager"]
+    capsys.readouterr()
+
+    assert main([*add, "--link", "https://job-boards.greenhouse.io/canonical/jobs/5861481"]) == 0
+    assert capsys.readouterr().out.startswith(f"This job is already saved in {folder}; its link was added, nothing else was changed.")
+    assert load_job(folder)["url"] == "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+
+    assert main([*add, "--link", "https://job-boards.greenhouse.io/canonical/jobs/999"]) == 0  # never replaces a saved link
+    assert load_job(folder)["url"] == "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+
+
+@pytest.mark.parametrize("link", ["not a link", "javascript:alert(1)", "https://", "ftp://example.com/x"])
+def test_add_job_refuses_a_link_that_is_not_a_web_address(tmp_path, monkeypatch, capsys, link):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "jobs" / "_pasted.txt").write_text("text\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Globex", "--role", "Dev", "--link", link]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] --link should be the job's web address, like https://careers.globex.com/jobs/42")
+    assert not (root / "data" / "jobs" / "globex-dev").exists()
+
+
+def test_add_job_with_a_blank_link_saves_no_link(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "jobs" / "_pasted.txt").write_text("text\n", encoding="utf-8")
+
+    assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Globex", "--role", "Dev", "--link", "  "]) == 0
+    assert "url" not in load_job(root / "data" / "jobs" / "globex-dev")
+
+
+def test_fit_report_links_to_the_saved_job(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    state = folder / "state.yaml"
+    state.write_text(state.read_text(encoding="utf-8") + "url: https://jobs.lever.co/globex/1\n", encoding="utf-8")
+
+    assert main(["fit", str(folder)]) == 0
+    assert '<a href="https://jobs.lever.co/globex/1">Open the job</a>' in (folder / "fit.html").read_text(encoding="utf-8")
+
+
+def test_check_open_that_cant_write_the_state_file_says_how_to_fix_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://job-boards.greenhouse.io/canonical/jobs/5861481")
+    answer_with(monkeypatch, "greenhouse-posting.json")
+    state = folder / "state.yaml"
+    state.chmod(stat.S_IREAD)
+    capsys.readouterr()
+    try:
+        assert main(["check-open", str(folder)]) == 1
+    finally:
+        state.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert capsys.readouterr().out.startswith(f"[FAIL] Can't write {state}")
+
+
+def test_check_open_treats_a_blank_link_as_no_link(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    (folder / "state.yaml").write_text((folder / "state.yaml").read_text(encoding="utf-8") + "url: '  '\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 1
+    assert "saved without a link" in capsys.readouterr().out

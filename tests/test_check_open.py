@@ -58,12 +58,27 @@ def test_a_greenhouse_posting_that_was_taken_down_or_is_past_its_deadline_is_clo
     assert "paste" not in gone.reason  # the job is already saved
 
 
-@pytest.mark.parametrize("opener", [board_with(id="00000000-0000-0000-0000-000000000000"), board_with(isListed=False)])
-def test_an_ashby_posting_its_board_no_longer_lists_is_closed(opener):
-    result = check_open(ASHBY, opener=opener)
+@pytest.mark.parametrize("make_opener", [lambda: board_with(id="00000000-0000-0000-0000-000000000000"),
+                                         lambda: board_with(isListed=False)])
+def test_an_ashby_posting_off_its_board_is_closed_only_if_it_was_on_it_before(make_opener):
+    was_listed = check_open(ASHBY, opener=make_opener(), was_listed=True)
+    never_seen = check_open(ASHBY, opener=make_opener())
 
-    assert isinstance(result, Closed)
-    assert "no longer lists" in result.reason
+    assert isinstance(was_listed, Closed)
+    assert "no longer lists" in was_listed.reason
+    assert isinstance(never_seen, Unreadable)  # unlisted but open by its link, or a mistyped id
+    assert "unlisted" in never_seen.reason and "link is wrong" in never_seen.reason and "by hand" in never_seen.reason
+
+
+def test_an_ashby_posting_that_says_nothing_about_being_listed_is_open():
+    board = json.loads((FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
+    del board["jobs"][0]["isListed"]
+
+    assert isinstance(check_open(ASHBY, opener=answering(200, json.dumps(board).encode())), Open)
+
+
+def test_a_live_posting_with_no_description_is_still_open():
+    assert isinstance(check_open(GREENHOUSE, opener=saved("greenhouse-posting.json", content="")), Open)
 
 
 def test_a_lever_404_proves_nothing_since_lever_hides_some_live_postings():

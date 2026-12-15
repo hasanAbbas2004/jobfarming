@@ -126,7 +126,7 @@ PREFERENCE_NAMES = {
 def render_fit_report(report: dict, company: str, role: str, url: str | None = None) -> str:
     """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement. Links to the
     posting when `url` is a web address (never a `javascript:` or other link from a hand-edited state file)."""
-    posting = (f'<p class="posting"><a href="{escape(url.strip(), quote=True)}">Open the posting</a></p>\n'
+    posting = (f'<p class="posting"><a href="{escape(url.strip(), quote=True)}">Open the job</a></p>\n'
                if isinstance(url, str) and re.match(r"https?://", url.strip(), re.IGNORECASE) else "")
     verdict = escape(str(report.get("verdict", "")))
     title = f"{escape(role)} at {escape(company)}"

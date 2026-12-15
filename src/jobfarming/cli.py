@@ -261,8 +261,9 @@ def _names(root: Path, names_file: str | None) -> dict | str:
 
 def _add_job(root: Path, company: str | None, role: str | None, description_file: str | None, url: str | None,
              names_file: str | None = None, link: str | None = None) -> int:
-    from jobfarming.jobs import JobError, add_job, fit_status
+    from jobfarming.jobs import JobError, add_job, fit_status, record_check
 
+    found = None
     names = _names(root, names_file)
     if isinstance(names, str):
         print(names)
@@ -298,11 +299,15 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
             print(f"[FAIL] {path} is empty. Save the job description in it first.")
             return 1
         if link and link.strip():
-            from jobfarming.fetch import posting_link
-
-            url = posting_link(link)
+            url = _web_address(link)
+            if url is None:
+                print("[FAIL] --link should be the job's web address, like https://careers.globex.com/jobs/42. "
+                      "Copy it from the browser's address bar, or leave --link out.")
+                return 1
     try:
         job = add_job(root, company or "", role or "", description, url=url)
+        if job.created and found is not None and found.listed:
+            record_check(job.folder, True)  # its job system just served it: open today
     except JobError as e:
         print(f"[FAIL] {e}")
         return 1
@@ -314,8 +319,25 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         "unchecked": "Its fit.json hasn't passed the check yet: run `fit` on it and fix what fails.",
         "none": "It has no fit report yet.",
     }[fit_status(job.folder)]
-    print(f"This job is already saved in {job.folder}; nothing was changed. {report}")
+    changed = "its link was added, nothing else was changed" if job.link_added else "nothing was changed"
+    print(f"This job is already saved in {job.folder}; {changed}. {report}")
     return 0
+
+
+def _web_address(link: str) -> str | None:
+    """The link with `https://` added if it was left out, or None if it isn't a web address."""
+    from urllib.parse import urlsplit
+
+    from jobfarming.fetch import posting_link
+
+    url = posting_link(link)
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 -- raises ValueError for `javascript:alert(1)` read as a host and port
+    except ValueError:
+        return None
+    ok = parts.scheme.lower() in ("http", "https") and "." in (parts.hostname or "") and not any(c.isspace() for c in url)
+    return url if ok else None
 
 
 def _check_open(root: Path, job: str) -> int:
@@ -329,9 +351,10 @@ def _check_open(root: Path, job: str) -> int:
         print(f"[FAIL] {e}")
         return 1
     if not isinstance(state.get("url"), str) or not state["url"].strip():
-        print("[UNKNOWN] This job was saved without a link to its posting. Open the posting to check by hand. Nothing was changed.")
+        print("[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: "
+              "run add-job again with --link. Nothing was changed.")
         return 1
-    found = check_open(state["url"])
+    found = check_open(state["url"], was_listed=state.get("open") is True)
     if not isinstance(found, (Open, Closed)):
         print(f"[UNKNOWN] {found.reason} Nothing was changed.")
         return 1
@@ -340,7 +363,7 @@ def _check_open(root: Path, job: str) -> int:
     except (OSError, JobError) as e:
         print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). Close it if it's open in another program, then run this again.")
         return 1
-    print("[OPEN] The posting is still open." if isinstance(found, Open) else f"[CLOSED] {found.reason}")
+    print("[OPEN] The job is still open." if isinstance(found, Open) else f"[CLOSED] {found.reason}")
     return 0
 
 

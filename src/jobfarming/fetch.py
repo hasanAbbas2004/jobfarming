@@ -47,7 +47,7 @@ class Fetched:
     company: str | None  # Lever and Ashby don't name it
     text: str
     source: str  # the job system: Greenhouse, Ashby or Lever
-    listed: bool = True  # False: Ashby still serves it but no longer lists it on the board, so it is closed to new applicants
+    listed: bool = True  # False: Ashby serves it but marks it unlisted (`isListed: false`), as when it is off the board
 
 
 @dataclass(frozen=True)
@@ -83,26 +83,38 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
     found = _fetch(url, opener, now)
     if isinstance(found, _NotOnBoard):  # unlisted postings can still be open by their link: only the page can tell
         return Unreadable(f"{found.reason} An unlisted posting can still be open by its link. {READ_PAGE}")
-    if isinstance(found, (NotSupported, Unreadable)):
-        return type(found)(f"{found.reason} {READ_PAGE}")
+    if isinstance(found, NotSupported):
+        return NotSupported(f"{found.reason} {READ_PAGE}")
+    if isinstance(found, Unreadable):
+        return Unreadable(f"{found.reason} {READ_PAGE}")
     if isinstance(found, _Gone):
         return Closed(f"{found.reason} Check the link; if the posting is still open, paste its text instead.")
     return found
 
 
-def check_open(url: str, opener: Opener | None = None, now: datetime | None = None) -> Open | Closed | NotSupported | Unreadable:
-    """Whether a saved job's posting is still open, by career-ops' rules: taken down, past its deadline, or no longer on
-    its company's board is closed; anything the job system can't answer for certain is no verdict."""
+def check_open(url: str, opener: Opener | None = None, now: datetime | None = None,
+               was_listed: bool = False) -> Open | Closed | NotSupported | Unreadable:
+    """Whether a saved job is still open, by career-ops' rules: taken down or past its deadline is closed, and so is a job
+    its Ashby board no longer lists, if an earlier answer (`was_listed`) found it listed. Never seen listed, it may be
+    unlisted but open by its link, or the link may be wrong: no verdict, as is anything else the job system can't answer
+    for certain. A job the system still serves is open, even with no description."""
     found = _fetch(url, opener, now)
     if isinstance(found, _NotOnBoard) or isinstance(found, Fetched) and not found.listed:
-        return Closed("The company's Ashby board no longer lists this posting.")
+        if was_listed:
+            return Closed("The company's Ashby board no longer lists this job.")
+        return Unreadable("The company's Ashby board doesn't list this job: it may be unlisted but still open by its link, "
+                          f"or the link is wrong. {CHECK_BY_HAND}")
     if isinstance(found, NotSupported):
-        return NotSupported(f"jobfarming can check only Greenhouse, Ashby and Lever posting links. {CHECK_BY_HAND}")
+        return NotSupported(f"jobfarming can check only Greenhouse, Ashby and Lever links. {CHECK_BY_HAND}")
+    if isinstance(found, (Fetched, _Blank)):
+        return Open()
     if isinstance(found, Unreadable):
         return Unreadable(f"{found.reason} {CHECK_BY_HAND}")
-    if isinstance(found, _Gone):
-        return Closed(found.reason)
-    return Open() if isinstance(found, Fetched) else found
+    return Closed(found.reason)
+
+
+class _Blank(Unreadable):
+    """A posting the job system serves with no title or description: nothing to save, but still open."""
 
 
 class _Gone(Closed):
@@ -141,7 +153,7 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
         return found
     title, company, text, meta, *listed = found
     if not isinstance(title, str) or not title.strip() or not text.strip():
-        return Unreadable(f"{name} gave this posting no title or description.")
+        return _Blank(f"{name} gave this posting no title or description.")
     company = company.strip() if isinstance(company, str) and company.strip() else None
     return Fetched(title.strip(), company, _with_meta(text, meta), name, listed=listed != [False])
 
@@ -200,7 +212,7 @@ def _greenhouse(posting: dict, job_id: str, now: datetime):
         if deadline < now:
             return Closed(f"Its application deadline, {deadline:%Y-%m-%d %H:%M} ({deadline:%Z}), has passed.")
     location = (posting.get("location") or {}).get("name")
-    content = html.unescape(posting["content"])  # Greenhouse escapes its HTML once more
+    content = html.unescape(posting.get("content") or "")  # Greenhouse escapes its HTML once more
     return posting["title"], posting.get("company_name"), _html_to_text(content), {"Location": location}
 
 

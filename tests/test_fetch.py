@@ -114,7 +114,16 @@ def test_an_ashby_posting_missing_from_its_board_is_unreadable_since_unlisted_po
     result = fetch_job("https://jobs.ashbyhq.com/Ashby/00000000-0000-0000-0000-000000000000", opener=saved("ashby-board.json"))
 
     assert isinstance(result, Unreadable)
-    assert "web page" in result.reason
+    assert "still be open by its link" in result.reason and "web page" in result.reason
+
+
+def test_an_ashby_posting_marked_unlisted_can_still_be_added_but_is_not_called_listed():
+    board = json.loads((FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
+    board["jobs"][0]["isListed"] = False
+
+    result = fetch_job(URLS["ashby"], opener=answering(200, json.dumps(board).encode()))
+
+    assert isinstance(result, Fetched) and result.listed is False
 
 
 def test_an_ashby_board_that_is_not_public_is_unreadable():

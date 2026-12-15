@@ -40,7 +40,7 @@ In Claude Code, in this folder:
    /jobfarming import
    ```
    Claude builds your profile in `data/profile/`, asks about anything unclear, and checks it against your CV.
-2. **Add a job.** Paste a job description and say "add this job", or give a link to the posting (Greenhouse, Ashby and Lever links are read through their public APIs; for other sites Claude reads the page, or asks you to paste it), or type `/jobfarming add-job`. You get a fit report: each requirement with your evidence or marked as a gap, any deal-breakers, and a Go, Maybe or Skip verdict, in `data/jobs/<company-role>/fit.html`. Later, ask "is the Globex job still open?" to check a Greenhouse, Ashby or Lever posting again.
+2. **Add a job.** Paste a job description and say "add this job", or give a link to the posting (Greenhouse, Ashby and Lever links are read through their public APIs; for other sites Claude reads the page, or asks you to paste it), or type `/jobfarming add-job`. You get a fit report: each requirement with your evidence or marked as a gap, any deal-breakers, and a Go, Maybe or Skip verdict, in `data/jobs/<company-role>/fit.html`. Later, ask "is the Globex job still open?" to check a Greenhouse, Ashby or Lever job again. Lever hides some open jobs from its API, so a Lever job that was taken down shows as unknown, never as closed: open its link to be sure.
 3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/cv.html`.
 4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.html` in the same folder.
 

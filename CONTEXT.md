@@ -65,7 +65,10 @@ Building the profile from a CV the user already has.
 
 **Job**:
 One opening the user is considering, identified by its job description.
-_Avoid_: posting, offer, listing, role (a role is in the user's past)
+_Avoid_: offer, listing, role (a role is in the user's past); posting, except as below
+
+**Posting**:
+A job's page on a job system (Greenhouse, Ashby, Lever), as that system serves it. Used only when the job system itself is meant ("Greenhouse has no posting at this link"); otherwise say job.
 
 **Job description**:
 The employer's text describing a job, saved exactly as received. It is untrusted.
