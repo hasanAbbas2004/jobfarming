@@ -24,7 +24,7 @@ The user pastes a job description or gives a link to one posting. Save it in its
 
 ## 2. Save the job
 
-Skip the command if `add-job --url` already saved it in option 1. Otherwise run `uv run jobfarming add-job --description-file data/jobs/_pasted.txt --names-file data/jobs/_names.json`, then delete `data/jobs/_pasted.txt` and `data/jobs/_names.json`.
+Skip the command if `add-job --url` already saved it in option 1. Otherwise run `uv run jobfarming add-job --description-file data/jobs/_pasted.txt --names-file data/jobs/_names.json`, adding `--link "<link>"` if the user gave a link to the posting (the same plain-web-address rule as in option 1: never a link with a space, quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`), so the job keeps its link and can be checked later. Then delete `data/jobs/_pasted.txt` and `data/jobs/_names.json`.
 
 - **"Saved the job in …"**: a new job. Go on to step 3.
 - **"already saved … It already has a fit report"**: don't redo it. Tell the user the verdict and reason from that folder's `fit.json`, and give them the path to `fit.html`. Stop here.

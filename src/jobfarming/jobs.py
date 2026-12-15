@@ -19,6 +19,7 @@ class Job:
     slug: str
     folder: Path
     created: bool
+    link_added: bool = False  # an already saved job had no link, and now has the one given
 
 
 def jobs_folder(root: Path) -> Path:
@@ -32,8 +33,8 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
-    """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is: never
-    overwritten. It is already there if a saved job's link names the same posting, or if one has the same company and
+    """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
+    overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link names the same posting, or if one has the same company and
     role, unless both have links naming different postings (one company can post one title twice, in two cities).
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
@@ -43,10 +44,9 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if not slug_for(name, ""):
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     key = posting_key(url)
-    if key:
-        for folder in sorted(jobs_folder(root).glob("*/state.yaml")):
-            if posting_key(_saved_url(folder.parent)) == key:
-                return Job(folder.parent.name, folder.parent, created=False)
+    saved_job = find_by_link(root, url)
+    if saved_job:
+        return saved_job
     slug = slug_for(company, role)
     base, n = slug, 1
     while True:
@@ -55,6 +55,10 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             state = load_job(folder)
             saved = posting_key(state.get("url"))
             if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
+                if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
+                    state["url"] = url
+                    _write_state(folder, state)
+                    return Job(slug, folder, created=False, link_added=True)
                 return Job(slug, folder, created=False)
         elif _free_or_interrupted_save(folder, description):
             break
@@ -67,6 +71,24 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         state["url"] = url
     _write_state(folder, state)
     return Job(slug, folder, created=True)
+
+
+def find_by_link(root: Path, url) -> Job | None:
+    """The saved job whose link names the same posting as `url`, if there is one."""
+    key = posting_key(url)
+    if key:
+        for state in sorted(jobs_folder(root).glob("*/state.yaml")):
+            if posting_key(_saved_url(state.parent)) == key:
+                return Job(state.parent.name, state.parent, created=False)
+    return None
+
+
+def _repo_of(folder: Path) -> Path:
+    """The repo a job folder belongs to (the folder above `data/`), or the working folder for a path that names none."""
+    for parent in folder.resolve().parents:
+        if parent.name == "data":
+            return parent.parent
+    return Path.cwd()
 
 
 def _saved_url(folder: Path):
@@ -128,10 +150,16 @@ def _same_name(saved, given: str) -> bool:
 def load_job(folder: Path) -> dict:
     """A job's state file. Raises JobError, with the fix, if it is missing or broken."""
     path = Path(folder) / "state.yaml"
+    if not Path(folder).is_dir():
+        saved = sorted(p.parent.name for p in jobs_folder(_repo_of(Path(folder))).glob("*/state.yaml"))
+        listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
+        raise JobError(f"There's no saved job in {folder}. Give the job's folder, like data/jobs/<company-role>. {listing}")
     try:
         state = YAML().load(path.read_text(encoding="utf-8"))
     except (OSError, YAMLError) as e:
         raise JobError(f"Can't read {path}: {e}. Fix the file, or delete the job's folder and add the job again.") from e
+    except ValueError as e:  # ruamel reads `2026-13-45` as a date that can't be built
+        raise JobError(f"{path} has a date that doesn't exist ({e}). Write dates as 2026-12-15, then run this again.") from e
     if not isinstance(state, dict):
         raise JobError(f"{path} isn't a job's state file. Delete the job's folder and add the job again.")
     for key in ("company", "role"):
@@ -156,6 +184,15 @@ def record_output(folder: Path, name: str, done: bool = True) -> None:
     if (name in state["outputs"]) == done:
         return
     state["outputs"] = [*state["outputs"], name] if done else [o for o in state["outputs"] if o != name]
+    _write_state(Path(folder), state)
+
+
+def record_check(folder: Path, is_open: bool, today: date | None = None) -> None:
+    """Note in the job's state file whether its posting was still open, and on which day it was checked. Every other
+    line, comments included, stays as it was."""
+    state = load_job(folder)
+    state["open"] = is_open
+    state["checked"] = (today or date.today()).isoformat()
     _write_state(Path(folder), state)
 
 
