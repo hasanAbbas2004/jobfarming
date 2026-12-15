@@ -123,8 +123,11 @@ PREFERENCE_NAMES = {
 }
 
 
-def render_fit_report(report: dict, company: str, role: str) -> str:
-    """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement."""
+def render_fit_report(report: dict, company: str, role: str, url: str | None = None) -> str:
+    """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement. Links to the
+    posting when `url` is a web address (never a `javascript:` or other link from a hand-edited state file)."""
+    posting = (f'<p class="posting"><a href="{escape(url.strip(), quote=True)}">Open the posting</a></p>\n'
+               if isinstance(url, str) and re.match(r"https?://", url.strip(), re.IGNORECASE) else "")
     verdict = escape(str(report.get("verdict", "")))
     title = f"{escape(role)} at {escape(company)}"
     hits = "\n".join(
@@ -159,7 +162,7 @@ def render_fit_report(report: dict, company: str, role: str) -> str:
 <header>
 <p class="kicker">Fit report</p>
 <h1>{title}</h1>
-<p class="verdict verdict-{verdict.lower()}"><strong>{verdict}</strong> {_text(report.get("reason"))}</p>
+{posting}<p class="verdict verdict-{verdict.lower()}"><strong>{verdict}</strong> {_text(report.get("reason"))}</p>
 </header>
 {breakers}
 <section>

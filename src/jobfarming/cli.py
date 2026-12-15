@@ -260,7 +260,7 @@ def _names(root: Path, names_file: str | None) -> dict | str:
 
 
 def _add_job(root: Path, company: str | None, role: str | None, description_file: str | None, url: str | None,
-             names_file: str | None = None) -> int:
+             names_file: str | None = None, link: str | None = None) -> int:
     from jobfarming.jobs import JobError, add_job, fit_status
 
     names = _names(root, names_file)
@@ -297,6 +297,10 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         if not description.strip():
             print(f"[FAIL] {path} is empty. Save the job description in it first.")
             return 1
+        if link and link.strip():
+            from jobfarming.fetch import posting_link
+
+            url = posting_link(link)
     try:
         job = add_job(root, company or "", role or "", description, url=url)
     except JobError as e:
@@ -311,6 +315,32 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         "none": "It has no fit report yet.",
     }[fit_status(job.folder)]
     print(f"This job is already saved in {job.folder}; nothing was changed. {report}")
+    return 0
+
+
+def _check_open(root: Path, job: str) -> int:
+    from jobfarming.fetch import Closed, Open, check_open
+    from jobfarming.jobs import JobError, load_job, record_check
+
+    folder = _user_path(root, job)
+    try:
+        state = load_job(folder)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    if not isinstance(state.get("url"), str) or not state["url"].strip():
+        print("[UNKNOWN] This job was saved without a link to its posting. Open the posting to check by hand. Nothing was changed.")
+        return 1
+    found = check_open(state["url"])
+    if not isinstance(found, (Open, Closed)):
+        print(f"[UNKNOWN] {found.reason} Nothing was changed.")
+        return 1
+    try:
+        record_check(folder, isinstance(found, Open))
+    except (OSError, JobError) as e:
+        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). Close it if it's open in another program, then run this again.")
+        return 1
+    print("[OPEN] The posting is still open." if isinstance(found, Open) else f"[CLOSED] {found.reason}")
     return 0
 
 
@@ -354,7 +384,7 @@ def _fit(root: Path, job: str) -> int:
         elif _print_failures(check_fit(report, profile, description)):
             print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
         else:
-            out.write_text(render_fit_report(report, state["company"], state["role"]), encoding="utf-8")
+            out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url")), encoding="utf-8")
             passed = True
         record_output(folder, FIT_REPORT, done=passed)
         if not passed:
@@ -393,11 +423,16 @@ def main(argv: list[str] | None = None) -> int:
     given = add_job.add_mutually_exclusive_group(required=True)
     given.add_argument("--description-file", help="A text file holding the job description exactly as given.")
     given.add_argument("--url", help="A Greenhouse, Ashby or Lever posting link: the description is read from the job system's API.")
+    add_job.add_argument("--link", help="With --description-file: the posting's link, saved with the job (not fetched).")
     add_job.add_argument("--names-file", help=f"A JSON file such as {NAMES_EXAMPLE.replace('%', '%%')}: the company and role, "
                          "kept off the command line. --company and --role win over it.")
     fit = sub.add_parser("fit", help="Check a job's fit.json and render it to fit.html. Refuses if anything in it fails.")
     fit.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
+    check = sub.add_parser("check-open", help="Check whether a saved job's posting is still open, and note it in its state.yaml.")
+    check.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
     args = parser.parse_args(argv)
+    if args.command == "add-job" and args.link is not None and args.url is not None:
+        add_job.error("--link goes with --description-file. With --url, the link is already saved.")
 
     root = _repo_root(Path.cwd())
     if root is None:
@@ -419,9 +454,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check-import":
         return _check_import(root)
     if args.command == "add-job":
-        return _add_job(root, args.company, args.role, args.description_file, args.url, args.names_file)
+        return _add_job(root, args.company, args.role, args.description_file, args.url, args.names_file, args.link)
     if args.command == "fit":
         return _fit(root, args.job)
+    if args.command == "check-open":
+        return _check_open(root, args.job)
     return _report(root)
 
 

@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.jobs import JobError, add_job, load_job, record_output
+from jobfarming.jobs import JobError, add_job, load_job, record_check, record_output
 
 DESCRIPTION = "Senior Backend Engineer at Acme Corp\r\n\r\nWe need 5+ years of Python, café-style.\n"
 
@@ -144,3 +144,28 @@ def test_lever_and_ashby_postings_are_told_apart_by_their_ids(tmp_path):
 
     assert other.folder != first.folder and ashby.folder not in (first.folder, other.folder)
     assert (applied.folder, applied.created) == (first.folder, False)
+
+
+def test_checking_a_job_adds_only_whether_it_is_open_and_when_keeping_every_other_line(tmp_path):
+    job = add_job(tmp_path, "Acme", "Engineer", DESCRIPTION, today=date(2026, 12, 8), url="https://jobs.lever.co/acme/1")
+    state_file = job.folder / "state.yaml"
+    state_file.write_text("# my note about this job\n" + state_file.read_text(encoding="utf-8") + "salary_asked: 90k  # from the call\n",
+                          encoding="utf-8")
+    before = state_file.read_text(encoding="utf-8")
+
+    record_check(job.folder, False, today=date(2026, 12, 15))
+    record_check(job.folder, True, today=date(2026, 12, 16))
+
+    after = state_file.read_text(encoding="utf-8")
+    assert after == before + "open: true\nchecked: '2026-12-16'\n"
+    assert (load_job(job.folder)["open"], load_job(job.folder)["checked"]) == (True, "2026-12-16")
+
+
+def test_a_job_saved_before_open_checks_still_loads_without_them(tmp_path):
+    folder = tmp_path / "data" / "jobs" / "acme-engineer"
+    folder.mkdir(parents=True)
+    (folder / "state.yaml").write_text("company: Acme\nrole: Engineer\nadded: '2026-12-01'\noutputs: []\n", encoding="utf-8")
+
+    state = load_job(folder)
+
+    assert "open" not in state and "checked" not in state

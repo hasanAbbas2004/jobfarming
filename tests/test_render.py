@@ -171,3 +171,14 @@ def test_a_cover_letter_is_addressed_to_the_job_and_signed_with_the_users_name()
     ]
     assert "Backend Engineer at Globex" in html
     assert CONTACT.email in html
+
+
+def test_a_fit_report_links_to_its_posting_but_only_to_a_web_address():
+    report = {"requirements": [], "deal_breakers": [], "verdict": "Go", "reason": {"text": "Fine.", "cites": []}}
+
+    linked = render_fit_report(report, company="Acme", role="Dev", url='https://jobs.lever.co/acme/1?a=1&b="2"')
+    unsafe = render_fit_report(report, company="Acme", role="Dev", url="javascript:alert(1)")
+    none = render_fit_report(report, company="Acme", role="Dev")
+
+    assert '<a href="https://jobs.lever.co/acme/1?a=1&amp;b=&quot;2&quot;">' in linked
+    assert "<a " not in unsafe and "javascript" not in unsafe and "<a " not in none

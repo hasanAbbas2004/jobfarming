@@ -47,6 +47,12 @@ class Fetched:
     company: str | None  # Lever and Ashby don't name it
     text: str
     source: str  # the job system: Greenhouse, Ashby or Lever
+    listed: bool = True  # False: Ashby still serves it but no longer lists it on the board, so it is closed to new applicants
+
+
+@dataclass(frozen=True)
+class Open:
+    """The job system still lists the posting."""
 
 
 @dataclass(frozen=True)
@@ -68,38 +74,76 @@ class Unreadable:
     reason: str
 
 
+READ_PAGE = "Read the web page instead."
+CHECK_BY_HAND = "Open the link to check by hand."
+
+
 def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = None) -> Fetched | Closed | NotSupported | Unreadable:
     """Read one posting: one request to its job system's public API, through `opener` (tests pass saved responses)."""
+    found = _fetch(url, opener, now)
+    if isinstance(found, _NotOnBoard):  # unlisted postings can still be open by their link: only the page can tell
+        return Unreadable(f"{found.reason} An unlisted posting can still be open by its link. {READ_PAGE}")
+    if isinstance(found, (NotSupported, Unreadable)):
+        return type(found)(f"{found.reason} {READ_PAGE}")
+    if isinstance(found, _Gone):
+        return Closed(f"{found.reason} Check the link; if the posting is still open, paste its text instead.")
+    return found
+
+
+def check_open(url: str, opener: Opener | None = None, now: datetime | None = None) -> Open | Closed | NotSupported | Unreadable:
+    """Whether a saved job's posting is still open, by career-ops' rules: taken down, past its deadline, or no longer on
+    its company's board is closed; anything the job system can't answer for certain is no verdict."""
+    found = _fetch(url, opener, now)
+    if isinstance(found, _NotOnBoard) or isinstance(found, Fetched) and not found.listed:
+        return Closed("The company's Ashby board no longer lists this posting.")
+    if isinstance(found, NotSupported):
+        return NotSupported(f"jobfarming can check only Greenhouse, Ashby and Lever posting links. {CHECK_BY_HAND}")
+    if isinstance(found, Unreadable):
+        return Unreadable(f"{found.reason} {CHECK_BY_HAND}")
+    if isinstance(found, _Gone):
+        return Closed(found.reason)
+    return Open() if isinstance(found, Fetched) else found
+
+
+class _Gone(Closed):
+    """A posting its job system no longer has: when adding a job, the user may have mistyped the link."""
+
+
+class _NotOnBoard(Unreadable):
+    """An Ashby board that doesn't list the posting: unknown when adding a job, closed when checking a saved one."""
+
+
+def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | Closed | NotSupported | Unreadable:
+    """fetch_job without its advice: each reason states only what happened."""
     resolved = _resolve(url)
     if resolved is None:
-        return NotSupported("jobfarming reads only Greenhouse, Ashby and Lever posting links. Read the web page instead.")
+        return NotSupported("jobfarming reads only Greenhouse, Ashby and Lever posting links.")
     system, api_url, job_id = resolved
     name = system.capitalize()
     try:
         status, body = (opener or _urlopen)(api_url)
     except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
-        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). Read the web page instead.")
+        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}).")
     if status in (404, 410):
         return {
-            "greenhouse": Closed(f"Greenhouse has no posting at this link (HTTP {status}): it was taken down, or the link is wrong. "
-                                 "Check the link; if the posting is still open, paste its text instead."),
-            "lever": Unreadable("Lever's API doesn't list this posting. Lever hides some live postings from it, so read the web page."),
-            "ashby": Unreadable("This company's Ashby job board isn't public through Ashby's API. Read the web page instead."),
+            "greenhouse": _Gone(f"Greenhouse has no posting at this link (HTTP {status}): it was taken down, or the link is wrong."),
+            "lever": Unreadable("Lever's API doesn't list this posting, and Lever hides some live postings from it."),
+            "ashby": Unreadable("This company's Ashby job board isn't public through Ashby's API."),
         }[system]
     if status != 200:
-        return Unreadable(f"{name} answered HTTP {status} instead of the posting. Read the web page instead.")
+        return Unreadable(f"{name} answered HTTP {status} instead of the posting.")
     try:
         data = json.loads(body.decode("utf-8"))
         found = READERS[system](data, job_id, now or datetime.now(UTC))
     except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
-        return Unreadable(f"{name}'s answer isn't a job posting jobfarming can read. Read the web page instead.")
+        return Unreadable(f"{name}'s answer isn't a job posting jobfarming can read.")
     if isinstance(found, (Closed, Unreadable)):
         return found
-    title, company, text, meta = found
+    title, company, text, meta, *listed = found
     if not isinstance(title, str) or not title.strip() or not text.strip():
-        return Unreadable(f"{name} gave this posting no title or description. Read the web page instead.")
+        return Unreadable(f"{name} gave this posting no title or description.")
     company = company.strip() if isinstance(company, str) and company.strip() else None
-    return Fetched(title.strip(), company, _with_meta(text, meta), name)
+    return Fetched(title.strip(), company, _with_meta(text, meta), name, listed=listed != [False])
 
 
 GREENHOUSE_HOSTS = {"boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"}
@@ -175,12 +219,12 @@ def _lever(posting: dict, job_id: str, now: datetime):
 def _ashby(board: dict, job_id: str, now: datetime):
     posting = next((j for j in board["jobs"] if str(j.get("id", "")).lower() == job_id.lower()), None)
     if posting is None:  # taken down, or unlisted but still open by direct link: only the page can tell
-        return Unreadable("The company's public Ashby board doesn't list this posting. Read the web page to see if it is still open.")
+        return _NotOnBoard("The company's public Ashby board doesn't list this posting.")
     model = posting.get("workplaceType") or ("Remote" if posting.get("isRemote") is True else None)
     others = [place.get("location") for place in posting.get("secondaryLocations") or [] if isinstance(place, dict)]
     meta = {"Location": posting.get("location"), "Additional locations": _others(others, posting.get("location")),
             "Type": _words(posting.get("employmentType")), "Work model": model}
-    return posting["title"], None, _clean(posting.get("descriptionPlain")), meta
+    return posting["title"], None, _clean(posting.get("descriptionPlain")), meta, posting.get("isListed") is not False
 
 
 READERS = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby}

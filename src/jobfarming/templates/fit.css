@@ -4,6 +4,7 @@ main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
 .kicker { margin: 0; text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; color: #666; }
 h1 { margin: 4px 0 16px; font-size: 26px; line-height: 1.2; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #555; margin: 28px 0 10px; }
+.posting { margin: 0 0 12px; }
 .verdict { margin: 0; padding: 14px 16px; border-radius: 8px; background: #fff; border-left: 6px solid #999; }
 .verdict strong { margin-right: 8px; }
 .verdict-go { border-left-color: #2e7d32; }

@@ -421,7 +421,7 @@ def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_pa
      "[CLOSED] Greenhouse has no posting at this link (HTTP 404): it was taken down, or the link is wrong. "
      "Check the link; if the posting is still open, paste its text instead. Nothing was saved.\n"),
     ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
-     "[FALLBACK] Lever's API doesn't list this posting. Lever hides some live postings from it, so read the web page.\n"),
+     "[FALLBACK] Lever's API doesn't list this posting, and Lever hides some live postings from it. Read the web page instead.\n"),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
      "[FALLBACK] jobfarming reads only Greenhouse, Ashby and Lever posting links. Read the web page instead.\n"),
 ])
@@ -484,3 +484,69 @@ def test_a_names_file_that_is_not_names_fails_with_its_fix(tmp_path, monkeypatch
     assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--names-file", "data/jobs/_names.json"]) == 1
     assert capsys.readouterr().out.startswith(
         '[FAIL] The names file should be JSON like {"company": "Globex", "role": "Data Engineer"}')
+
+
+def saved_job(root, url=None):
+    from jobfarming.jobs import add_job
+    return add_job(root, "Canonical", "Junior Project Manager", "text\n", url=url).folder
+
+
+def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://job-boards.greenhouse.io/canonical/jobs/5861481")
+    answer_with(monkeypatch, "greenhouse-posting.json")
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 0
+    assert capsys.readouterr().out.startswith("[OPEN] The posting is still open.")
+    assert load_job(folder)["open"] is True
+
+    answer_with(monkeypatch, "greenhouse-not-found.json", status=404)
+    assert main(["check-open", str(folder)]) == 0
+    assert capsys.readouterr().out.startswith("[CLOSED] Greenhouse has no posting at this link (HTTP 404)")
+    state = load_job(folder)
+    assert (state["open"], state["company"], state["url"]) == (False, "Canonical", "https://job-boards.greenhouse.io/canonical/jobs/5861481")
+
+
+@pytest.mark.parametrize("url, expected", [
+    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby and Lever posting links. "
+                                               "Open the link to check by hand. Nothing was changed.\n"),
+    (None, "[UNKNOWN] This job was saved without a link to its posting. Open the posting to check by hand. Nothing was changed.\n"),
+])
+def test_check_open_without_a_checkable_link_says_to_check_by_hand_and_changes_nothing(tmp_path, monkeypatch, capsys, url, expected):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url=url)
+    before = (folder / "state.yaml").read_bytes()
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("no request should be sent"))
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 1
+    assert capsys.readouterr().out == expected
+    assert (folder / "state.yaml").read_bytes() == before
+
+
+def test_check_open_on_a_folder_that_is_not_a_job_says_how_to_fix_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    capsys.readouterr()
+
+    assert main(["check-open", str(root / "data" / "jobs" / "nope")]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] Can't read ")
+
+
+def test_add_job_from_a_pasted_description_keeps_the_link_it_was_read_from(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "jobs" / "_pasted.txt").write_text("We need Python.\n", encoding="utf-8")
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("a link given with a description is not fetched"))
+
+    assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Globex", "--role", "Dev",
+                 "--link", "careers.globex.com/jobs/42"]) == 0
+
+    assert load_job(root / "data" / "jobs" / "globex-dev")["url"] == "https://careers.globex.com/jobs/42"
+
+
+def test_add_job_takes_a_link_only_with_a_description_file(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch)
+
+    with pytest.raises(SystemExit) as exit:
+        main(["add-job", "--url", "https://jobs.lever.co/a/1", "--link", "https://jobs.lever.co/a/1"])
+    assert exit.value.code == 2

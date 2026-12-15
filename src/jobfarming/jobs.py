@@ -159,6 +159,15 @@ def record_output(folder: Path, name: str, done: bool = True) -> None:
     _write_state(Path(folder), state)
 
 
+def record_check(folder: Path, is_open: bool, today: date | None = None) -> None:
+    """Note in the job's state file whether its posting was still open, and on which day it was checked. Every other
+    line, comments included, stays as it was."""
+    state = load_job(folder)
+    state["open"] = is_open
+    state["checked"] = (today or date.today()).isoformat()
+    _write_state(Path(folder), state)
+
+
 FIT_REPORT = "fit-report"
 
 
