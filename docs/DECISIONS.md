@@ -76,7 +76,7 @@ jobfarming takes over the job-search engine of career-ops (an open-source Node p
 - **Slices, in order:**
   1. Fetch a job by URL from Greenhouse, Ashby and Lever (#8).
   2. Is the posting still open? A liveness check, recorded in the job's `state.yaml` (#33).
-  3. Application tracker: a status (Evaluated, Applied, Interview, Offer, Rejected, Discarded) and a dated history in each job's `state.yaml`, and a one-line-per-job list. No separate tracker file and no board (#34).
+  3. Application tracker: a status (Evaluated, Applied, Responded, Assessment, Interview, Offer, Hired, Rejected, Discarded) and a dated history in each job's `state.yaml`, and a one-line-per-job list. No separate tracker file and no board (#34). Responded, Assessment and Hired were added on 2026-12-15 so a career-ops tracker imports without losing a stage (#37); career-ops' SKIP imports as Discarded, since the Skip verdict already says the job doesn't fit.
   4. Search filters in preferences: title keywords, maximum years required, blocked companies with reasons, remote regions. Applied as a deal-breaker check before the fit report (#35).
   5. Discovery scan of tracked company boards (Greenhouse, Ashby and Lever first), into a pipeline file. Nothing becomes a job until the user picks it (#36).
   6. A one-time import of an existing career-ops tracker into job folders, never overwriting a job (#37).

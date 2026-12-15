@@ -92,6 +92,14 @@ _Avoid_: unmet requirement, missing skill, weakness
 The fit report's conclusion, one of Go, Maybe or Skip, with one sentence explaining it.
 _Avoid_: score, rating, decision
 
+**Status**:
+Where the user's application to a job stands, one of Evaluated, Applied, Responded (the company replied, before any interview), Assessment (an online test or screening), Interview, Offer, Hired (the user accepted an offer), Rejected (the company said no) or Discarded (the user dropped the job). The user reports it; jobfarming records it. A job saved before statuses existed counts as Evaluated if it has a fit report.
+_Avoid_: stage, state, pipeline (that is the discovery scan's list); SKIP (career-ops' word: a Skip verdict, then Discarded)
+
+**History**:
+A job's dated list of status changes, each with an optional note in the user's words.
+_Avoid_: log (the log is the user's career journal), timeline
+
 ### Outputs
 
 **Output**:

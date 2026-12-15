@@ -337,10 +337,10 @@ def _already_saved(job) -> int:
 
 def _check_open(root: Path, job: str) -> int:
     from jobfarming.fetch import Closed, Open, check_open
-    from jobfarming.jobs import JobError, load_job, record_check
+    from jobfarming.jobs import JobError, find_job, load_job, record_check
 
-    folder = _user_path(root, job)
     try:
+        folder = find_job(root, job)
         state = load_job(folder)
     except JobError as e:
         print(f"[FAIL] {e}")
@@ -366,20 +366,10 @@ def _check_open(root: Path, job: str) -> int:
     return 0
 
 
-def _job_folder(root: Path, job: str) -> Path:
-    """A job's folder from its path, or from its name alone (`globex-backend-engineer`)."""
-    from jobfarming.jobs import jobs_folder
-
-    path = _user_path(root, job)
-    if not path.exists() and not any(c in job for c in "/\\"):
-        return jobs_folder(root) / job
-    return path
-
-
 def _status(root: Path, job: str, status: str, note: str | None, note_file: str | None) -> int:
     from datetime import date
 
-    from jobfarming.jobs import JobError, load_job, set_status
+    from jobfarming.jobs import JobError, find_job, load_job, set_status
 
     if note_file is not None:
         path = _user_path(root, note_file)
@@ -388,9 +378,9 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
         except (OSError, UnicodeDecodeError) as e:
             print(f"[FAIL] Can't read the note from {note_file} ({e}). Save it as UTF-8 text and give its path.")
             return 1
-    folder = _job_folder(root, job)
     try:
-        name = set_status(folder, status, note)
+        folder = find_job(root, job)
+        name, changed = set_status(folder, status, note)
         state = load_job(folder)
     except JobError as e:
         print(f"[FAIL] {e}")
@@ -399,6 +389,11 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
         print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). It may be read-only, or open in another program: "
               "make it writable or close it, then run this again.")
         return 1
+    if not changed:
+        since = next((e["date"] for e in reversed(state.get("history") or []) if str(e["status"]).lower() == name.lower()), None)
+        print(f"[OK] {state['company']}, {state['role']} is already {name}"
+              f"{f', since {since}' if since else ''}; nothing was changed.")
+        return 0
     print(f"[OK] {state['company']}, {state['role']}: {name} on {date.today().isoformat()}.")
     return 0
 
@@ -426,12 +421,12 @@ def _fit(root: Path, job: str) -> int:
     import json
 
     from jobfarming.fit import check_fit
-    from jobfarming.jobs import FIT_REPORT, JobError, load_job, record_output
+    from jobfarming.jobs import FIT_REPORT, JobError, find_job, load_job, record_output
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.render import render_fit_report
 
-    folder = _user_path(root, job)
     try:
+        folder = find_job(root, job)
         report_bytes = (folder / "fit.json").read_bytes()
         description = (folder / "description.txt").read_text(encoding="utf-8")
         state = load_job(folder)
@@ -464,7 +459,7 @@ def _fit(root: Path, job: str) -> int:
         else:
             out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url")), encoding="utf-8")
             passed = True
-        record_output(folder, FIT_REPORT, done=passed)
+        record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
         if not passed:
             out.unlink(missing_ok=True)  # an old report would no longer match fit.json
     except OSError as e:
@@ -505,12 +500,12 @@ def main(argv: list[str] | None = None) -> int:
     add_job.add_argument("--names-file", help=f"A JSON file such as {NAMES_EXAMPLE.replace('%', '%%')}: the company and role, "
                          "kept off the command line. --company and --role win over it.")
     fit = sub.add_parser("fit", help="Check a job's fit.json and render it to fit.html. Refuses if anything in it fails.")
-    fit.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
+    fit.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     check = sub.add_parser("check-open", help="Check whether a saved job's posting is still open, and note it in its state.yaml.")
-    check.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
+    check.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     status = sub.add_parser("status", help="Record where an application stands, with the day, in the job's state.yaml.")
     status.add_argument("job", help="The job's folder name, like globex-backend-engineer, or its folder.")
-    status.add_argument("status", help="One of: Evaluated, Applied, Interview, Offer, Rejected, Discarded.")
+    status.add_argument("status", help="One of: Evaluated, Applied, Responded, Assessment, Interview, Offer, Hired, Rejected, Discarded.")
     noted = status.add_mutually_exclusive_group()
     noted.add_argument("--note", help="A short note kept with this change, such as who you spoke to.")
     noted.add_argument("--note-file", help="A UTF-8 text file holding the note, kept off the command line.")
