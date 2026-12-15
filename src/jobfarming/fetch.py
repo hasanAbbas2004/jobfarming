@@ -6,13 +6,14 @@ URL patterns and text extraction follow career-ops (MIT, see THIRD_PARTY_NOTICES
 """
 
 import html
+import http.client
 import json
 import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 Opener = Callable[[str], tuple[int, bytes]]
@@ -67,7 +68,7 @@ class Unreadable:
     reason: str
 
 
-def fetch_job(url: str, opener: Opener | None = None, today: date | None = None) -> Fetched | Closed | NotSupported | Unreadable:
+def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = None) -> Fetched | Closed | NotSupported | Unreadable:
     """Read one posting: one request to its job system's public API, through `opener` (tests pass saved responses)."""
     resolved = _resolve(url)
     if resolved is None:
@@ -76,11 +77,12 @@ def fetch_job(url: str, opener: Opener | None = None, today: date | None = None)
     name = system.capitalize()
     try:
         status, body = (opener or _urlopen)(api_url)
-    except OSError as e:
-        return Unreadable(f"Couldn't reach {name} ({e}). Read the web page instead.")
+    except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
+        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). Read the web page instead.")
     if status in (404, 410):
         return {
-            "greenhouse": Closed(f"Greenhouse no longer has this posting (HTTP {status}): it was taken down."),
+            "greenhouse": Closed(f"Greenhouse has no posting at this link (HTTP {status}): it was taken down, or the link is wrong. "
+                                 "Check the link; if the posting is still open, paste its text instead."),
             "lever": Unreadable("Lever's API doesn't list this posting. Lever hides some live postings from it, so read the web page."),
             "ashby": Unreadable("This company's Ashby job board isn't public through Ashby's API. Read the web page instead."),
         }[system]
@@ -88,10 +90,10 @@ def fetch_job(url: str, opener: Opener | None = None, today: date | None = None)
         return Unreadable(f"{name} answered HTTP {status} instead of the posting. Read the web page instead.")
     try:
         data = json.loads(body.decode("utf-8"))
-        found = READERS[system](data, job_id, today or date.today())
+        found = READERS[system](data, job_id, now or datetime.now(UTC))
     except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
         return Unreadable(f"{name}'s answer isn't a job posting jobfarming can read. Read the web page instead.")
-    if isinstance(found, Closed):
+    if isinstance(found, (Closed, Unreadable)):
         return found
     title, company, text, meta = found
     if not isinstance(title, str) or not title.strip() or not text.strip():
@@ -119,7 +121,7 @@ def _resolve(url: str) -> tuple[str, str, str] | None:
         return None
     host = (parts.hostname or "").lower()
     if host in GREENHOUSE_HOSTS:
-        m = re.fullmatch(r"/([^/]+)/jobs/(\d+)/?", parts.path)
+        m = re.fullmatch(r"/([^/]+)/jobs/([0-9]+)/?", parts.path)
         if m and _safe(m[1]):
             return "greenhouse", f"https://boards-api.greenhouse.io/v1/boards/{m[1]}/jobs/{m[2]}?content=true", m[2]
     elif host == "jobs.ashbyhq.com":
@@ -127,7 +129,7 @@ def _resolve(url: str) -> tuple[str, str, str] | None:
         if m and _safe(m[1], m[2]):
             return "ashby", f"https://api.ashbyhq.com/posting-api/job-board/{m[1]}", m[2]
     elif host in LEVER_HOSTS:
-        m = re.fullmatch(r"/([^/]+)/([^/]+)/?", parts.path)
+        m = re.fullmatch(r"/([^/]+)/([^/]+?)(?:/apply)?/?", parts.path)
         if m and _safe(m[1], m[2]):
             return "lever", f"https://{LEVER_HOSTS[host]}/v0/postings/{m[1]}/{m[2]}", m[2]
     return None
@@ -137,18 +139,22 @@ def _safe(*segments: str) -> bool:
     return all(_SAFE.fullmatch(s) and ".." not in s for s in segments)
 
 
-# Each reader takes the parsed API answer and returns Closed, or (title, company, text, meta lines). A wrong shape
+# Each reader takes the parsed API answer and returns Closed or Unreadable, or (title, company, text, meta lines). A wrong shape
 # raises KeyError, TypeError or AttributeError, which fetch_job turns into Unreadable.
 
-def _greenhouse(posting: dict, job_id: str, today: date):
-    deadline = str(posting.get("application_deadline") or "")[:10]
-    if deadline and deadline < today.isoformat():
-        return Closed(f"Its application deadline, {deadline}, has passed.")
+def _greenhouse(posting: dict, job_id: str, now: datetime):
+    if posting.get("application_deadline"):
+        deadline = datetime.fromisoformat(posting["application_deadline"])  # ValueError: Unreadable
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=UTC)
+        if deadline < now:
+            return Closed(f"Its application deadline, {deadline:%Y-%m-%d %H:%M} ({deadline:%Z}), has passed.")
     location = (posting.get("location") or {}).get("name")
-    return posting["title"], posting.get("company_name"), _html_to_text(posting["content"]), {"Location": location}
+    content = html.unescape(posting["content"])  # Greenhouse escapes its HTML once more
+    return posting["title"], posting.get("company_name"), _html_to_text(content), {"Location": location}
 
 
-def _lever(posting: dict, job_id: str, today: date):
+def _lever(posting: dict, job_id: str, now: datetime):
     sections = [f"{_clean(s.get('text'))}\n{_html_to_text(s.get('content') or '')}".strip() for s in posting.get("lists") or []]
     intro = _clean(posting.get("descriptionPlain")) or _html_to_text(posting.get("description") or "")
     body = [intro, *sections, _clean(posting.get("additionalPlain"))] if intro or sections else []
@@ -156,10 +162,10 @@ def _lever(posting: dict, job_id: str, today: date):
     return posting["text"], None, "\n\n".join(p for p in body if p), {"Location": categories.get("location"), "Team": categories.get("team")}
 
 
-def _ashby(board: dict, job_id: str, today: date):
+def _ashby(board: dict, job_id: str, now: datetime):
     posting = next((j for j in board["jobs"] if str(j.get("id", "")).lower() == job_id.lower()), None)
-    if posting is None:
-        return Closed("The company's Ashby job board no longer lists this posting: it was taken down.")
+    if posting is None:  # taken down, or unlisted but still open by direct link: only the page can tell
+        return Unreadable("The company's public Ashby board doesn't list this posting. Read the web page to see if it is still open.")
     model = posting.get("workplaceType") or ("Remote" if posting.get("isRemote") is True else None)
     meta = {"Location": posting.get("location"), "Type": posting.get("employmentType"), "Work model": model}
     return posting["title"], None, _clean(posting.get("descriptionPlain")), meta
@@ -182,18 +188,34 @@ def _with_meta(text: str, fields: dict) -> str:
     return f"{meta}\n\n{text}" if meta else text
 
 
-_BLOCK_END = re.compile(r"</(p|div|h[1-6]|ul|ol|li|tr|table|section|article|header|footer|blockquote|pre)>", re.I)
+_TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)[^<>]*>|<![^<>]*>")  # never spans another `<`: linear on any input
+_BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "tr", "table", "section", "article", "header",
+           "footer", "blockquote", "pre"}
 
 
 def _html_to_text(markup: str) -> str:
-    """Readable text from a posting's HTML, which Greenhouse also HTML-escapes."""
-    text = html.unescape(markup)
-    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.I | re.S)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"<li[^>]*>", "\n- ", text, flags=re.I)
-    text = _BLOCK_END.sub("\n", text)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = html.unescape(text)
-    text = re.sub(r"[ \t\u00a0]+", " ", text)
+    """Readable text from a fragment of HTML: line breaks from the markup, `- ` for list items, no scripts or styles.
+
+    Only real tags count as tags, and entities are decoded after the tags are split out, so a literal `&lt;2 years`
+    stays text. A line break in the HTML source is just a space, as in a browser."""
+    parts, hidden, at = [], None, 0
+    for tag in _TAG.finditer(markup):
+        if hidden is None:
+            parts.append(re.sub(r"\s+", " ", html.unescape(markup[at:tag.start()])))
+        at = tag.end()
+        closing, name = tag.group(1), (tag.group(2) or "").lower()
+        if hidden is not None:
+            hidden = None if closing and name == hidden else hidden
+        elif name in ("script", "style") and not closing:
+            hidden = name
+        elif name == "br":
+            parts.append("\n")
+        elif name == "li" and not closing:
+            parts.append("\n- ")
+        elif name in _BLOCKS:
+            parts.append("\n")
+    if hidden is None:
+        parts.append(re.sub(r"\s+", " ", html.unescape(markup[at:])))
+    text = re.sub(r"[ \t\u00a0]+", " ", "".join(parts))
     text = re.sub(r" *\n *", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()

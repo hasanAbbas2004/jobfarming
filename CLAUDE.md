@@ -14,7 +14,7 @@ Python is managed by uv. Run everything from the repo root.
 - Validate the profile: `uv run jobfarming validate` (lists each problem with its file and entry)
 - Trace-check a generated document: `uv run jobfarming trace data/master-cv/cv.json` (each failing line with its place and reasons)
 - Check the profile against the imported CV's text: `uv run jobfarming check-import` (every fact not in the CV texts saved in `data/profile/source/`)
-- Save a job: `uv run jobfarming add-job --company C --role R --description-file F`, or from a Greenhouse, Ashby or Lever link: `uv run jobfarming add-job --url URL` (reuses the folder if the job is already there; `[CLOSED]` and `[FALLBACK]` say why nothing was saved)
+- Save a job: `uv run jobfarming add-job --description-file F --names-file N` (N is JSON `{"company", "role"}`; `--company`/`--role` also work and win), or from a Greenhouse, Ashby or Lever link: `uv run jobfarming add-job --url URL` (reuses the folder if the job is already there; `[CLOSED]` and `[FALLBACK]` say why nothing was saved). The skill passes names only through the names file: text from a posting never goes on a command line.
 - Check and render a job's fit report: `uv run jobfarming fit data/jobs/<slug>` (refuses while `fit.json` fails the check)
 - Render a CV document to HTML next to it: `uv run jobfarming render data/master-cv/cv.json` (refuses while any line or the layout fails the trace check, and then removes the HTML of the last version). A document with `paragraphs` in a job's folder (`data/jobs/<slug>/cover.json`) renders as a cover letter.
 

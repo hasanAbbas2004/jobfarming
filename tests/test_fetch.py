@@ -1,5 +1,7 @@
+import http.client
 import json
-from datetime import date
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -41,26 +43,30 @@ def test_a_greenhouse_posting_gives_its_title_company_and_readable_text(tmp_path
     assert (result.title, result.company) == ("Junior Project Manager", "Canonical")
     assert result.text.startswith("Location: Home Based - Americas; Home Based - APAC\n\nCanonical is a leading provider of open source")
     assert "<" not in result.text and "&lt;" not in result.text and "&amp;" not in result.text
+    assert "\n- Exceptional academic track record from both high school and university\n- Undergraduate degree" in result.text
     assert opener.asked == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs/5861481?content=true"]
 
 
-def test_a_greenhouse_posting_that_no_longer_exists_is_closed():
-    result = fetch_job("https://boards.greenhouse.io/canonical/jobs/1", opener=saved("greenhouse-not-found.json", status=404))
+@pytest.mark.parametrize("status", [404, 410])
+def test_a_greenhouse_posting_that_no_longer_exists_is_closed_and_the_reason_says_to_check_the_link(status):
+    result = fetch_job("https://boards.greenhouse.io/canonical/jobs/1", opener=saved("greenhouse-not-found.json", status=status))
 
     assert isinstance(result, Closed)
-    assert "Greenhouse" in result.reason
+    assert result.reason == (f"Greenhouse has no posting at this link (HTTP {status}): it was taken down, or the link is wrong. "
+                             "Check the link; if the posting is still open, paste its text instead.")
 
 
-def test_a_greenhouse_posting_past_its_application_deadline_is_closed():
+def test_a_greenhouse_posting_is_closed_only_once_its_deadline_has_passed_wherever_the_user_is():
     url = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
-    today = date(2026, 12, 15)
+    deadline = "2026-12-15T23:59:00-05:00"  # 04:59 UTC on 16 December
+    same_moment_in_asia = datetime(2026, 12, 16, 3, 0, tzinfo=UTC)  # already 16 December in Karachi
 
-    past = fetch_job(url, opener=edited("greenhouse-posting.json", application_deadline="2026-12-14T23:59:00-05:00"), today=today)
-    ahead = fetch_job(url, opener=edited("greenhouse-posting.json", application_deadline="2026-12-15T23:59:00-05:00"), today=today)
+    still_open = fetch_job(url, opener=edited("greenhouse-posting.json", application_deadline=deadline), now=same_moment_in_asia)
+    past = fetch_job(url, opener=edited("greenhouse-posting.json", application_deadline=deadline), now=datetime(2026, 12, 16, 5, 0, tzinfo=UTC))
 
+    assert isinstance(still_open, Fetched)
     assert isinstance(past, Closed)
-    assert "2026-12-14" in past.reason
-    assert isinstance(ahead, Fetched)
+    assert "2026-12-15" in past.reason
 
 
 LEVER_ID = "6ed76ce8-4156-4b60-b120-403538bd66cd"
@@ -77,6 +83,7 @@ def test_a_lever_posting_gives_its_title_and_every_section_of_its_text(host, api
     assert result.text.startswith("Location: Singapore, Singapore\nTeam: Administrative\n\nA World-Changing Company")
     for section in ("What We Value\n", "What We Require\n", "Palantir is particularly interested in applicants"):
         assert section in result.text
+    assert "What We Require\n- At least three years of previous administrative or personal support experience" in result.text
     assert "<" not in result.text
     assert opener.asked == [f"https://{api}/v0/postings/palantir/{LEVER_ID}"]
 
@@ -103,11 +110,18 @@ def test_an_ashby_posting_is_found_on_its_company_board():
     assert opener.asked == ["https://api.ashbyhq.com/posting-api/job-board/Ashby"]
 
 
-def test_an_ashby_posting_its_board_no_longer_lists_is_closed():
+def test_an_ashby_posting_missing_from_its_board_is_unreadable_since_unlisted_postings_can_still_be_open():
     result = fetch_job("https://jobs.ashbyhq.com/Ashby/00000000-0000-0000-0000-000000000000", opener=saved("ashby-board.json"))
 
-    assert isinstance(result, Closed)
-    assert "Ashby" in result.reason
+    assert isinstance(result, Unreadable)
+    assert "web page" in result.reason
+
+
+def test_an_ashby_board_that_is_not_public_is_unreadable():
+    result = fetch_job(f"https://jobs.ashbyhq.com/Ashby/{ASHBY_ID}", opener=answering(404, b'{"message":"Not Found"}'))
+
+    assert isinstance(result, Unreadable)
+    assert "web page" in result.reason
 
 
 @pytest.mark.parametrize("url", [
@@ -124,6 +138,8 @@ def test_an_ashby_posting_its_board_no_longer_lists_is_closed():
     "https://jobs.ashbyhq.com/Ashby/..",
     "https://user@jobs.lever.co/palantir/123",
     "https://jobs.lever.co:8443/palantir/123",
+    "https://job-boards.greenhouse.io/canonical/jobs/\u0661\u0662\u0663",
+    "https://job-boards.greenhouse.io/canonical/jobs/\uff11\uff12\uff13",
     "not a url",
     "",
 ])
@@ -152,6 +168,14 @@ def network_down(url):
     raise OSError("connection refused")
 
 
+def cut_off(url):
+    raise http.client.IncompleteRead(b"{\"jobs\": [", 5000)
+
+
+def garbled(url):
+    raise http.client.BadStatusLine("HTTP/9 ???")
+
+
 @pytest.mark.parametrize("system", URLS)
 @pytest.mark.parametrize("answer", [
     answering(500, b"Internal Server Error"),
@@ -161,7 +185,9 @@ def network_down(url):
     answering(200, b"[]"),
     answering(200, b'{"jobs": "not a list", "title": 7}'),
     network_down,
-], ids=["500", "429", "html", "not-utf8", "list", "wrong-types", "network"])
+    cut_off,
+    garbled,
+], ids=["500", "429", "html", "not-utf8", "list", "wrong-types", "network", "cut-off", "garbled"])
 def test_an_answer_that_is_not_a_readable_posting_is_unreadable(system, answer):
     assert isinstance(fetch_job(URLS[system], opener=answer), Unreadable)
 
@@ -171,3 +197,90 @@ def test_a_posting_with_an_empty_description_is_unreadable_never_guessed(system)
     result = fetch_job(URLS[system], opener=answering(200, json.dumps(EMPTY[system]).encode()))
 
     assert isinstance(result, Unreadable)
+
+
+def lever_with_list(content: str):
+    posting = json.loads((FIXTURES / "lever-posting.json").read_text(encoding="utf-8"))
+    posting["lists"] = [{"text": "Requirements", "content": content}]
+    return answering(200, json.dumps(posting).encode())
+
+
+def test_html_becomes_text_word_for_word_keeping_bullets_and_line_breaks_and_dropping_scripts():
+    content = ("<ul><li>&lt;2 years with <strong>Rust</strong> &amp; Go</li><li>Python<br>SQL</li></ul>"
+               "<p></p><p></p><p></p><script>alert(1)</script><style>p{}</style><p>Tea &gt; coffee</p>")
+
+    result = fetch_job(f"https://jobs.lever.co/palantir/{LEVER_ID}", opener=lever_with_list(content))
+
+    assert "Requirements\n- <2 years with Rust & Go\n- Python\nSQL\n\nTea > coffee" in result.text
+    assert "alert" not in result.text and "p{}" not in result.text and "\n\n\n" not in result.text
+
+
+def test_a_flood_of_unclosed_tags_is_read_quickly():
+    started = time.perf_counter()
+
+    result = fetch_job(f"https://jobs.lever.co/palantir/{LEVER_ID}", opener=lever_with_list("<script" * 40_000 + "<" * 40_000))
+
+    assert time.perf_counter() - started < 3
+    assert isinstance(result, Fetched)
+
+
+@pytest.mark.parametrize("url", [
+    "https://boards.greenhouse.io/canonical/jobs/5861481",
+    "https://job-boards.greenhouse.io/canonical/jobs/5861481/",
+    "https://boards.eu.greenhouse.io/canonical/jobs/5861481",
+    "https://job-boards.eu.greenhouse.io/canonical/jobs/5861481?gh_src=abc",
+])
+def test_every_greenhouse_posting_host_and_a_trailing_slash_reach_the_same_api(url):
+    opener = saved("greenhouse-posting.json")
+
+    assert isinstance(fetch_job(url, opener=opener), Fetched)
+    assert opener.asked == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs/5861481?content=true"]
+
+
+@pytest.mark.parametrize("suffix", ["/", "/apply", "/apply/"])
+def test_a_lever_link_to_the_posting_or_its_application_form_reaches_the_posting(suffix):
+    opener = saved("lever-posting.json")
+
+    assert isinstance(fetch_job(f"https://jobs.lever.co/palantir/{LEVER_ID}{suffix}", opener=opener), Fetched)
+    assert opener.asked == [f"https://api.lever.co/v0/postings/palantir/{LEVER_ID}"]
+
+
+@pytest.mark.parametrize("system", URLS)
+def test_a_posting_with_a_blank_title_is_unreadable(system):
+    posting = {
+        "greenhouse": {"title": "  ", "content": "&lt;p&gt;Real text&lt;/p&gt;"},
+        "lever": {"text": "  ", "descriptionPlain": "Real text"},
+        "ashby": {"jobs": [{"id": ASHBY_ID, "title": " ", "descriptionPlain": "Real text"}]},
+    }[system]
+
+    assert isinstance(fetch_job(URLS[system], opener=answering(200, json.dumps(posting).encode())), Unreadable)
+
+
+def test_titles_and_company_names_are_trimmed_and_a_blank_company_or_location_is_left_out():
+    padded = fetch_job(URLS["greenhouse"], opener=edited("greenhouse-posting.json", title="  Junior Project Manager \n", company_name=" Canonical "))
+    blank = fetch_job(URLS["greenhouse"], opener=edited("greenhouse-posting.json", company_name="  ", location={"name": "  "}))
+
+    assert (padded.title, padded.company) == ("Junior Project Manager", "Canonical")
+    assert blank.company is None
+    assert blank.text.startswith("Canonical is a leading provider")
+
+
+@pytest.mark.parametrize("is_remote, first_lines", [
+    (True, "Location: Remote - European Union\nType: FullTime\nWork model: Remote\n\n"),
+    (False, "Location: Remote - European Union\nType: FullTime\n\n"),
+])
+def test_ashby_says_remote_from_its_flag_when_it_gives_no_work_model(is_remote, first_lines):
+    board = json.loads((FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
+    board["jobs"][0].update(workplaceType=None, isRemote=is_remote)
+
+    result = fetch_job(URLS["ashby"], opener=answering(200, json.dumps(board).encode()))
+
+    assert result.text.startswith(first_lines)
+
+
+def test_lever_falls_back_to_its_html_description_and_a_closing_section_alone_is_no_description():
+    from_html = fetch_job(URLS["lever"], opener=edited("lever-posting.json", descriptionPlain=""))
+    only_closing = fetch_job(URLS["lever"], opener=edited("lever-posting.json", descriptionPlain="", description="", lists=[]))
+
+    assert "\n\nA World-Changing Company" in from_html.text and "<" not in from_html.text
+    assert isinstance(only_closing, Unreadable)
