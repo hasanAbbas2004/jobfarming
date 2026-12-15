@@ -103,3 +103,13 @@ def test_a_server_error_is_not_a_verdict():
 
     assert isinstance(result, Unreadable)
     assert "by hand" in result.reason
+
+
+def test_no_network_says_to_check_the_connection():
+    def network_down(url):
+        raise OSError("connection refused")
+
+    result = check_open(GREENHOUSE, opener=network_down)
+
+    assert isinstance(result, Unreadable)
+    assert "If the internet connection is down, connect and run this again; otherwise: Open the link to check by hand." in result.reason

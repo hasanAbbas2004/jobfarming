@@ -44,10 +44,9 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if not slug_for(name, ""):
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     key = posting_key(url)
-    if key:
-        for folder in sorted(jobs_folder(root).glob("*/state.yaml")):
-            if posting_key(_saved_url(folder.parent)) == key:
-                return Job(folder.parent.name, folder.parent, created=False)
+    saved_job = find_by_link(root, url)
+    if saved_job:
+        return saved_job
     slug = slug_for(company, role)
     base, n = slug, 1
     while True:
@@ -72,6 +71,24 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         state["url"] = url
     _write_state(folder, state)
     return Job(slug, folder, created=True)
+
+
+def find_by_link(root: Path, url) -> Job | None:
+    """The saved job whose link names the same posting as `url`, if there is one."""
+    key = posting_key(url)
+    if key:
+        for state in sorted(jobs_folder(root).glob("*/state.yaml")):
+            if posting_key(_saved_url(state.parent)) == key:
+                return Job(state.parent.name, state.parent, created=False)
+    return None
+
+
+def _repo_of(folder: Path) -> Path:
+    """The repo a job folder belongs to (the folder above `data/`), or the working folder for a path that names none."""
+    for parent in folder.resolve().parents:
+        if parent.name == "data":
+            return parent.parent
+    return Path.cwd()
 
 
 def _saved_url(folder: Path):
@@ -133,10 +150,16 @@ def _same_name(saved, given: str) -> bool:
 def load_job(folder: Path) -> dict:
     """A job's state file. Raises JobError, with the fix, if it is missing or broken."""
     path = Path(folder) / "state.yaml"
+    if not Path(folder).is_dir():
+        saved = sorted(p.parent.name for p in jobs_folder(_repo_of(Path(folder))).glob("*/state.yaml"))
+        listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
+        raise JobError(f"There's no saved job in {folder}. Give the job's folder, like data/jobs/<company-role>. {listing}")
     try:
         state = YAML().load(path.read_text(encoding="utf-8"))
     except (OSError, YAMLError) as e:
         raise JobError(f"Can't read {path}: {e}. Fix the file, or delete the job's folder and add the job again.") from e
+    except ValueError as e:  # ruamel reads `2026-13-45` as a date that can't be built
+        raise JobError(f"{path} has a date that doesn't exist ({e}). Write dates as 2026-12-15, then run this again.") from e
     if not isinstance(state, dict):
         raise JobError(f"{path} isn't a job's state file. Delete the job's folder and add the job again.")
     for key in ("company", "role"):

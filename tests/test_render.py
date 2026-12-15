@@ -183,3 +183,4 @@ def test_a_fit_report_links_to_its_posting_but_only_to_a_web_address():
     assert '<a href="https://jobs.lever.co/acme/1?a=1&amp;b=&quot;2&quot;">' in linked
     assert "<a " not in unsafe and "javascript" not in unsafe and "<a " not in none
     assert '<a href="HTTP://jobs.example.com/1">' in render_fit_report(report, company="Acme", role="Dev", url="HTTP://jobs.example.com/1")
+    assert '<a href="https://jobs.lever.co/acme/1">' in render_fit_report(report, company="Acme", role="Dev", url="jobs.lever.co/acme/1")

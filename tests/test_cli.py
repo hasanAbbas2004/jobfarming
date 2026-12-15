@@ -530,7 +530,7 @@ def test_check_open_on_a_folder_that_is_not_a_job_says_how_to_fix_it(tmp_path, m
     capsys.readouterr()
 
     assert main(["check-open", str(root / "data" / "jobs" / "nope")]) == 1
-    assert capsys.readouterr().out.startswith("[FAIL] Can't read ")
+    assert capsys.readouterr().out.endswith("Give the job's folder, like data/jobs/<company-role>. No job is saved yet: add one with add-job.\n")
 
 
 def test_add_job_from_a_pasted_description_keeps_the_link_it_was_read_from(tmp_path, monkeypatch, capsys):
@@ -644,7 +644,8 @@ def test_check_open_that_cant_write_the_state_file_says_how_to_fix_it(tmp_path, 
         assert main(["check-open", str(folder)]) == 1
     finally:
         state.chmod(stat.S_IREAD | stat.S_IWRITE)
-    assert capsys.readouterr().out.startswith(f"[FAIL] Can't write {state}")
+    out = capsys.readouterr().out
+    assert out.startswith(f"[FAIL] Can't write {state}") and "read-only" in out
 
 
 def test_check_open_treats_a_blank_link_as_no_link(tmp_path, monkeypatch, capsys):
@@ -655,3 +656,41 @@ def test_check_open_treats_a_blank_link_as_no_link(tmp_path, monkeypatch, capsys
 
     assert main(["check-open", str(folder)]) == 1
     assert "saved without a link" in capsys.readouterr().out
+
+
+def test_check_open_without_a_verdict_says_what_was_last_recorded(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd")
+    from datetime import date
+
+    from jobfarming.jobs import record_check
+    record_check(folder, True, today=date(2026, 12, 1))
+    answer_with(monkeypatch, "lever-not-found.json", status=404)
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 1
+    assert capsys.readouterr().out.endswith("Nothing was changed: the last answer, open on 2026-12-01, is still recorded.\n")
+
+
+@pytest.mark.parametrize("state", ["company: Acme\nrole: Dev\nchecked: 2026-13-45\n", None])
+def test_check_open_on_a_broken_or_mistyped_job_says_how_to_fix_it(tmp_path, monkeypatch, capsys, state):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    if state:
+        (folder / "state.yaml").write_text(state, encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder) if state else "data/jobs/canonical-junior-p"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL] ") and "Traceback" not in out
+    assert ("date that doesn't exist" if state else "The saved jobs are: canonical-junior-project-manager.") in out
+
+
+def test_add_job_from_the_link_of_a_saved_job_reuses_it_without_asking_for_the_company(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd")
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("a saved job is not fetched again"))
+    capsys.readouterr()
+
+    assert main(["add-job", "--url", "jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply"]) == 0
+    assert capsys.readouterr().out.startswith(f"This job is already saved in {folder}; nothing was changed.")

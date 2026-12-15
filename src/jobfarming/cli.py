@@ -261,7 +261,7 @@ def _names(root: Path, names_file: str | None) -> dict | str:
 
 def _add_job(root: Path, company: str | None, role: str | None, description_file: str | None, url: str | None,
              names_file: str | None = None, link: str | None = None) -> int:
-    from jobfarming.jobs import JobError, add_job, fit_status, record_check
+    from jobfarming.jobs import JobError, add_job, find_by_link, record_check
 
     found = None
     names = _names(root, names_file)
@@ -277,6 +277,9 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
             return 1
 
         url = posting_link(url)
+        saved = find_by_link(root, url)
+        if saved:  # already saved: no need to read it again, or to ask for its company
+            return _already_saved(saved)
         found = fetch_job(url)
         if isinstance(found, Closed):
             print(f"[CLOSED] {found.reason} Nothing was saved.")
@@ -299,7 +302,9 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
             print(f"[FAIL] {path} is empty. Save the job description in it first.")
             return 1
         if link and link.strip():
-            url = _web_address(link)
+            from jobfarming.fetch import web_address
+
+            url = web_address(link)
             if url is None:
                 print("[FAIL] --link should be the job's web address, like https://careers.globex.com/jobs/42. "
                       "Copy it from the browser's address bar, or leave --link out.")
@@ -314,6 +319,12 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
     if job.created:
         print(f"Saved the job in {job.folder}")
         return 0
+    return _already_saved(job)
+
+
+def _already_saved(job) -> int:
+    from jobfarming.jobs import fit_status
+
     report = {
         "done": "It already has a fit report: reuse it.",
         "unchecked": "Its fit.json hasn't passed the check yet: run `fit` on it and fix what fails.",
@@ -322,22 +333,6 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
     changed = "its link was added, nothing else was changed" if job.link_added else "nothing was changed"
     print(f"This job is already saved in {job.folder}; {changed}. {report}")
     return 0
-
-
-def _web_address(link: str) -> str | None:
-    """The link with `https://` added if it was left out, or None if it isn't a web address."""
-    from urllib.parse import urlsplit
-
-    from jobfarming.fetch import posting_link
-
-    url = posting_link(link)
-    try:
-        parts = urlsplit(url)
-        parts.port  # noqa: B018 -- raises ValueError for `javascript:alert(1)` read as a host and port
-    except ValueError:
-        return None
-    ok = parts.scheme.lower() in ("http", "https") and "." in (parts.hostname or "") and not any(c.isspace() for c in url)
-    return url if ok else None
 
 
 def _check_open(root: Path, job: str) -> int:
@@ -356,12 +351,16 @@ def _check_open(root: Path, job: str) -> int:
         return 1
     found = check_open(state["url"], was_listed=state.get("open") is True)
     if not isinstance(found, (Open, Closed)):
-        print(f"[UNKNOWN] {found.reason} Nothing was changed.")
+        last = ""
+        if isinstance(state.get("open"), bool) and state.get("checked"):
+            last = f": the last answer, {'open' if state['open'] else 'closed'} on {state['checked']}, is still recorded"
+        print(f"[UNKNOWN] {found.reason} Nothing was changed{last}.")
         return 1
     try:
         record_check(folder, isinstance(found, Open))
     except (OSError, JobError) as e:
-        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). Close it if it's open in another program, then run this again.")
+        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). It may be read-only, or open in another program: "
+              "make it writable or close it, then run this again.")
         return 1
     print("[OPEN] The job is still open." if isinstance(found, Open) else f"[CLOSED] {found.reason}")
     return 0

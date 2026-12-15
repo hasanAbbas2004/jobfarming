@@ -169,3 +169,18 @@ def test_a_job_saved_before_open_checks_still_loads_without_them(tmp_path):
     state = load_job(folder)
 
     assert "open" not in state and "checked" not in state
+
+
+def test_a_state_file_with_a_date_that_does_not_exist_is_reported_with_its_fix(tmp_path):
+    job = add_job(tmp_path, "Acme", "Engineer", DESCRIPTION)
+    (job.folder / "state.yaml").write_text("company: Acme\nrole: Engineer\nchecked: 2026-13-45\n", encoding="utf-8")
+
+    with pytest.raises(JobError, match=r"state.yaml has a date that doesn't exist .*Write dates as 2026-12-15"):
+        load_job(job.folder)
+
+
+def test_a_job_folder_that_does_not_exist_is_reported_with_the_saved_jobs(tmp_path):
+    add_job(tmp_path, "Acme", "Engineer", DESCRIPTION)
+
+    with pytest.raises(JobError, match=r"There's no saved job in .*acme-eng.*The saved jobs are: acme-engineer\."):
+        load_job(tmp_path / "data" / "jobs" / "acme-eng")

@@ -135,7 +135,7 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
     try:
         status, body = (opener or _urlopen)(api_url)
     except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
-        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}).")
+        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run this again; otherwise:")
     if status in (404, 410):
         return {
             "greenhouse": _Gone(f"Greenhouse has no posting at this link (HTTP {status}): it was taken down, or the link is wrong."),
@@ -167,6 +167,18 @@ def posting_link(url: str) -> str:
     """A link as the user meant it: spaces around it dropped, and `https://` added when it was left out."""
     url = url.strip()
     return url if "://" in url else f"https://{url}"
+
+
+def web_address(link: str) -> str | None:
+    """The link as a web address, with `https://` added if it was left out, or None if it isn't one."""
+    url = posting_link(link)
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 -- raises ValueError for `javascript:alert(1)` read as a host and port
+    except ValueError:
+        return None
+    ok = parts.scheme.lower() in ("http", "https") and "." in (parts.hostname or "") and not any(c.isspace() for c in url)
+    return url if ok else None
 
 
 def _resolve(url: str) -> tuple[str, str, str] | None:
