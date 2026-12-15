@@ -366,6 +366,62 @@ def _check_open(root: Path, job: str) -> int:
     return 0
 
 
+def _job_folder(root: Path, job: str) -> Path:
+    """A job's folder from its path, or from its name alone (`globex-backend-engineer`)."""
+    from jobfarming.jobs import jobs_folder
+
+    path = _user_path(root, job)
+    if not path.exists() and not any(c in job for c in "/\\"):
+        return jobs_folder(root) / job
+    return path
+
+
+def _status(root: Path, job: str, status: str, note: str | None, note_file: str | None) -> int:
+    from datetime import date
+
+    from jobfarming.jobs import JobError, load_job, set_status
+
+    if note_file is not None:
+        path = _user_path(root, note_file)
+        try:
+            note = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"[FAIL] Can't read the note from {note_file} ({e}). Save it as UTF-8 text and give its path.")
+            return 1
+    folder = _job_folder(root, job)
+    try:
+        name = set_status(folder, status, note)
+        state = load_job(folder)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). It may be read-only, or open in another program: "
+              "make it writable or close it, then run this again.")
+        return 1
+    print(f"[OK] {state['company']}, {state['role']}: {name} on {date.today().isoformat()}.")
+    return 0
+
+
+def _jobs(root: Path) -> int:
+    from jobfarming.jobs import list_jobs
+
+    rows = list_jobs(root)
+    if not rows:
+        print("No job is saved yet: add one with add-job.")
+        return 0
+    readable = [r for r in rows if r.problem is None]
+    table = [("Job", "Company", "Role", "Verdict", "Status", "Changed")]
+    table += [(r.slug, r.company, r.role, r.verdict or "-", r.status or "-", r.changed or "-") for r in readable]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    for row in table:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    for r in rows:
+        if r.problem is not None:
+            print(f"[FAIL] {r.slug}: {r.problem}")
+    return 0 if len(readable) == len(rows) else 1
+
+
 def _fit(root: Path, job: str) -> int:
     import json
 
@@ -452,6 +508,13 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
     check = sub.add_parser("check-open", help="Check whether a saved job's posting is still open, and note it in its state.yaml.")
     check.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
+    status = sub.add_parser("status", help="Record where an application stands, with the day, in the job's state.yaml.")
+    status.add_argument("job", help="The job's folder name, like globex-backend-engineer, or its folder.")
+    status.add_argument("status", help="One of: Evaluated, Applied, Interview, Offer, Rejected, Discarded.")
+    noted = status.add_mutually_exclusive_group()
+    noted.add_argument("--note", help="A short note kept with this change, such as who you spoke to.")
+    noted.add_argument("--note-file", help="A UTF-8 text file holding the note, kept off the command line.")
+    sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
     args = parser.parse_args(argv)
     if args.command == "add-job" and args.link is not None and args.url is not None:
         add_job.error("--link goes with --description-file. With --url, the link is already saved.")
@@ -481,6 +544,10 @@ def main(argv: list[str] | None = None) -> int:
         return _fit(root, args.job)
     if args.command == "check-open":
         return _check_open(root, args.job)
+    if args.command == "status":
+        return _status(root, args.job, args.status, args.note, args.note_file)
+    if args.command == "jobs":
+        return _jobs(root)
     return _report(root)
 
 

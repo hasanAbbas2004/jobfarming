@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -204,3 +205,68 @@ def fit_status(folder: Path) -> str:
     if FIT_REPORT in load_job(folder)["outputs"]:
         return "done"
     return "unchecked" if (Path(folder) / "fit.json").exists() else "none"
+
+
+STATUSES = ("Evaluated", "Applied", "Interview", "Offer", "Rejected", "Discarded")
+
+
+def set_status(folder: Path, status: str, note: str | None = None, today: date | None = None) -> str:
+    """Set where the application stands, and add a dated entry, with the note if one is given, to the job's history.
+    Every other line, comments included, stays as it was. Returns the status as it is written."""
+    name = next((s for s in STATUSES if s.lower() == status.strip().lower()), None)
+    if name is None:
+        raise JobError(f"`{status}` isn't a status. Use one of: {', '.join(STATUSES)}.")
+    state = load_job(folder)
+    history = state.get("history") or []
+    if not isinstance(history, list):
+        raise JobError(f"In {Path(folder) / 'state.yaml'}, `history` should be a list of dated entries, such as "
+                       "`history: [{date: 2026-12-15, status: Applied}]`. Fix it or delete the line, then run this again.")
+    entry = {"date": (today or date.today()).isoformat(), "status": name}
+    if note and note.strip():
+        entry["note"] = note.strip()
+    state["status"] = name
+    state["history"] = [*history, entry]
+    _write_state(Path(folder), state)
+    return name
+
+
+@dataclass(frozen=True)
+class JobSummary:
+    slug: str
+    company: str | None
+    role: str | None
+    verdict: str | None  # the fit report's, once it has passed the check
+    status: str | None  # where the application stands; Evaluated for a job saved before statuses with a fit report
+    changed: str | None  # the day the status last changed, or the job was added
+    problem: str | None = None  # why the job's state file can't be read, with the fix
+
+
+def list_jobs(root: Path) -> list[JobSummary]:
+    """Every saved job, by folder name. Reads only: a status worked out for an old job is shown, never written."""
+    rows = []
+    for path in sorted(jobs_folder(root).glob("*/state.yaml")):
+        folder = path.parent
+        try:
+            state = load_job(folder)
+        except JobError as e:
+            rows.append(JobSummary(folder.name, None, None, None, None, None, problem=str(e)))
+            continue
+        verdict = _verdict(folder) if FIT_REPORT in state["outputs"] else None
+        status = state.get("status") if state.get("status") in STATUSES else None
+        if status is None and FIT_REPORT in state["outputs"]:
+            status = "Evaluated"
+        history = state.get("history")
+        last = history[-1] if isinstance(history, list) and history and isinstance(history[-1], dict) else {}
+        changed = last.get("date") or state.get("added")
+        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status,
+                               str(changed) if changed else None))
+    return rows
+
+
+def _verdict(folder: Path) -> str | None:
+    try:
+        report = json.loads((folder / "fit.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    verdict = report.get("verdict") if isinstance(report, dict) else None
+    return verdict if isinstance(verdict, str) else None

@@ -694,3 +694,59 @@ def test_add_job_from_the_link_of_a_saved_job_reuses_it_without_asking_for_the_c
 
     assert main(["add-job", "--url", "jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply"]) == 0
     assert capsys.readouterr().out.startswith(f"This job is already saved in {folder}; nothing was changed.")
+
+
+def test_status_by_job_name_takes_the_note_from_a_file_and_jobs_lists_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    (root / "data" / "jobs" / "_note.txt").write_text("﻿Recruiter said: \"we'll call\" $soon\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["status", "canonical-junior-project-manager", "applied", "--note-file", "data/jobs/_note.txt"]) == 0
+    assert capsys.readouterr().out.startswith("[OK] Canonical, Junior Project Manager: Applied on ")
+    state = load_job(folder)
+    assert state["status"] == "Applied"
+    assert state["history"][-1]["note"] == "Recruiter said: \"we'll call\" $soon"
+
+    assert main(["status", str(folder), "Interview", "--note", "first round"]) == 0
+    assert load_job(folder)["history"][-1]["note"] == "first round"
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["Job", "Company", "Role", "Verdict", "Status", "Changed"]
+    assert lines[1].split()[:3] == ["canonical-junior-project-manager", "Canonical", "Junior"]
+    assert lines[1].split()[-3:-1] == ["-", "Interview"]
+
+
+def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    before = (folder / "state.yaml").read_bytes()
+    capsys.readouterr()
+
+    assert main(["status", "canonical-junior-project-manager", "Ghosted"]) == 1
+    assert capsys.readouterr().out == ("[FAIL] `Ghosted` isn't a status. Use one of: Evaluated, Applied, Interview, "
+                                       "Offer, Rejected, Discarded.\n")
+    assert main(["status", "canonical-pm", "Applied"]) == 1
+    assert capsys.readouterr().out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+    assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "nope.txt"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] Can't read the note from nope.txt")
+    assert (folder / "state.yaml").read_bytes() == before
+
+
+def test_jobs_says_how_to_start_with_none_and_flags_a_job_it_cant_read(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out == "No job is saved yet: add one with add-job.\n"
+
+    saved_job(root)
+    broken = root / "data" / "jobs" / "umbrella-chemist"
+    broken.mkdir()
+    (broken / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
+    assert main(["jobs"]) == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[1].startswith("canonical-junior-project-manager")
+    assert "\n[FAIL] umbrella-chemist: Can't read" in out
+    assert out.endswith("Fix the file, or delete the job's folder and add the job again.\n")
