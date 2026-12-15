@@ -70,9 +70,22 @@ The technical stage means **questions about the job itself, for any profession**
 - Mock interview questions, listed in the prep document
 - An interactive mock interview session in Claude Code, started by command. Afterwards Claude saves a summary to the job's folder (questions, what went well, what to fix) and, with the user's OK, adds strong answers to the story bank.
 
+## Porting from career-ops (decided 2026-12-15)
+jobfarming takes over the job-search engine of career-ops (an open-source Node project, MIT licence), one slice at a time, so the maintainer's live search keeps running on career-ops until slice 6 is done. jobfarming's ideas and rules stay; career-ops supplies proven design and techniques, rewritten in Python.
+- **Rules for every slice:** one issue per slice, built test-first at an agreed seam; files on disk only; Claude Code is the only LLM (no model calls from Python); the CLI stays thin; every failure carries its fix; user data is never overwritten; job pages are untrusted; HTTP through the standard library unless a slice proves it needs more. Where logic is translated closely, `THIRD_PARTY_NOTICES.md` carries career-ops' MIT copyright line.
+- **Slices, in order:**
+  1. Fetch a job by URL from Greenhouse, Ashby and Lever (#8).
+  2. Is the posting still open? A liveness check, recorded in the job's `state.yaml` (#33).
+  3. Application tracker: a status (Evaluated, Applied, Interview, Offer, Rejected, Discarded) and a dated history in each job's `state.yaml`, and a one-line-per-job list. No separate tracker file and no board (#34).
+  4. Search filters in preferences: title keywords, maximum years required, blocked companies with reasons, remote regions. Applied as a deal-breaker check before the fit report (#35).
+  5. Discovery scan of tracked company boards (Greenhouse, Ashby and Lever first), into a pipeline file. Nothing becomes a job until the user picks it (#36).
+  6. A one-time import of an existing career-ops tracker into job folders, never overwriting a job (#37).
+- Slices 1 to 3 may interleave with the remaining v1 issues; 4 to 6 come after v1.
+- **Not ported:** numeric fit scores from free models (Go, Maybe or Skip stays), OpenRouter and other model providers, translations, plugins, the dashboard, LaTeX, and career-ops' scanner as a whole (only its core loop).
+
 ## Deferred: revisit after v1 (IMPORTANT)
 These were cut from v1 to keep it lean, but they are planned. Revisit them first.
-- **Discovery (v1.1):**
+- **Discovery (v1.1), pulled forward as slice 5 of the career-ops port (2026-12-15):**
   - Users add career-page links, and each link is validated before it is saved (can we actually extract jobs from it?). Saved links are reused in future scans.
   - Start with the Greenhouse, Ashby and Lever APIs only. Generic CSS-selector recipes for other career pages come later.
   - Scans run only when asked, with keyword filtering (title, location, posting age) by default.
@@ -87,7 +100,7 @@ These were cut from v1 to keep it lean, but they are planned. Revisit them first
 - Interview stages other than technical: HR (workplace, hours, timing, logistics), hiring manager, behavioural, final.
 - Profile improvement: guided prompts to add more detail and write stories.
 - Scheduled scans.
-- Application tracking or pipeline board.
+- A pipeline board (application tracking itself is now planned: slice 3 of the career-ops port).
 - A localhost page or other user interface.
 - Cross-platform polish.
 - Stricter security against prompt injection.
