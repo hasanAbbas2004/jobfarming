@@ -239,20 +239,66 @@ def _check_import(root: Path) -> int:
     return 0
 
 
-def _add_job(root: Path, company: str, role: str, description_file: str) -> int:
+NAMES_EXAMPLE = '{"company": "Globex", "role": "Data Engineer"}'
+
+
+def _names(root: Path, names_file: str | None) -> dict | str:
+    """Company and role from a names file (the skill writes it, so names from a posting never reach a shell), or the error."""
+    import json
+
+    if names_file is None:
+        return {}
+    path = _user_path(root, names_file)
+    fix = f"[FAIL] The names file should be JSON like {NAMES_EXAMPLE} (either may be left out): fix {path}."
+    try:
+        names = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return fix
+    if not isinstance(names, dict) or set(names) - {"company", "role"} or not all(isinstance(v, str) for v in names.values()):
+        return fix
+    return names
+
+
+def _add_job(root: Path, company: str | None, role: str | None, description_file: str | None, url: str | None,
+             names_file: str | None = None) -> int:
     from jobfarming.jobs import JobError, add_job, fit_status
 
-    path = _user_path(root, description_file)
-    try:
-        description = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"[FAIL] Can't read the job description from {path} ({e}). Save it as UTF-8 text and give its path.")
+    names = _names(root, names_file)
+    if isinstance(names, str):
+        print(names)
         return 1
-    if not description.strip():
-        print(f"[FAIL] {path} is empty. Save the job description in it first.")
-        return 1
+    company, role = company or names.get("company"), role or names.get("role")
+    if url is not None:
+        from jobfarming.fetch import Closed, Fetched, fetch_job, posting_link
+
+        if not url.strip():
+            print("[FAIL] The link is empty. Give the link to one job posting.")
+            return 1
+
+        url = posting_link(url)
+        found = fetch_job(url)
+        if isinstance(found, Closed):
+            print(f"[CLOSED] {found.reason} Nothing was saved.")
+            return 1
+        if not isinstance(found, Fetched):
+            print(f"[FALLBACK] {found.reason}")
+            return 1
+        description, company, role = found.text, company or found.company, role or found.title
+        if not company:
+            print(f"[FAIL] {found.source} doesn't name the company. Ask the user for it, and give it in a names file.")
+            return 1
+    else:
+        path = _user_path(root, description_file)
+        try:
+            description = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"[FAIL] Can't read the job description from {path} ({e}). Save it as UTF-8 text and give its path.")
+            return 1
+        if not description.strip():
+            print(f"[FAIL] {path} is empty. Save the job description in it first.")
+            return 1
     try:
-        job = add_job(root, company, role, description)
+        job = add_job(root, company or "", role or "", description, url=url)
     except JobError as e:
         print(f"[FAIL] {e}")
         return 1
@@ -342,9 +388,13 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("file")
     sub.add_parser("check-import", help="List every fact in the profile that isn't in the CV it was imported from.")
     add_job = sub.add_parser("add-job", help="Save a job description in its own folder, data/jobs/<company-role>/. Reuses the folder if the job is already there.")
-    add_job.add_argument("--company", required=True)
-    add_job.add_argument("--role", required=True)
-    add_job.add_argument("--description-file", required=True, help="A text file holding the job description exactly as given.")
+    add_job.add_argument("--company", help="Needed with --description-file (or in --names-file). With --url, overrides the posting's company.")
+    add_job.add_argument("--role", help="Needed with --description-file (or in --names-file). With --url, overrides the posting's title.")
+    given = add_job.add_mutually_exclusive_group(required=True)
+    given.add_argument("--description-file", help="A text file holding the job description exactly as given.")
+    given.add_argument("--url", help="A Greenhouse, Ashby or Lever posting link: the description is read from the job system's API.")
+    add_job.add_argument("--names-file", help=f"A JSON file such as {NAMES_EXAMPLE.replace('%', '%%')}: the company and role, "
+                         "kept off the command line. --company and --role win over it.")
     fit = sub.add_parser("fit", help="Check a job's fit.json and render it to fit.html. Refuses if anything in it fails.")
     fit.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
     args = parser.parse_args(argv)
@@ -369,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check-import":
         return _check_import(root)
     if args.command == "add-job":
-        return _add_job(root, args.company, args.role, args.description_file)
+        return _add_job(root, args.company, args.role, args.description_file, args.url, args.names_file)
     if args.command == "fit":
         return _fit(root, args.job)
     return _report(root)

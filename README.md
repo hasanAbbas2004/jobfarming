@@ -40,7 +40,7 @@ In Claude Code, in this folder:
    /jobfarming import
    ```
    Claude builds your profile in `data/profile/`, asks about anything unclear, and checks it against your CV.
-2. **Add a job.** Paste a job description and say "add this job", or type `/jobfarming add-job` and paste it. You get a fit report: each requirement with your evidence or marked as a gap, any deal-breakers, and a Go, Maybe or Skip verdict, in `data/jobs/<company-role>/fit.html`.
+2. **Add a job.** Paste a job description and say "add this job", or give a link to the posting (Greenhouse, Ashby and Lever links are read through their public APIs; for other sites Claude reads the page, or asks you to paste it), or type `/jobfarming add-job`. You get a fit report: each requirement with your evidence or marked as a gap, any deal-breakers, and a Go, Maybe or Skip verdict, in `data/jobs/<company-role>/fit.html`.
 3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/cv.html`.
 4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.html` in the same folder.
 
@@ -71,6 +71,8 @@ Each check prints `[ok]` or `[FAIL]` with the fix. The command exits with an err
 
 Everything about you lives in `data/`: your profile and one folder per job. That folder is ignored by git, so it is never committed or pushed, even from a fork. Running setup again never overwrites it.
 
+Your profile leaves your machine only through your own Claude Code session. When you add a job by link, the Greenhouse, Ashby or Lever API receives only that link, nothing about you.
+
 ## For contributors
 
 Run the tests:
@@ -83,4 +85,4 @@ The `/jobfarming` skill lives in `.claude/skills/jobfarming/`. Task prompts are 
 
 ## License
 
-MIT
+MIT. The job fetcher follows the design of career-ops, also MIT: see `THIRD_PARTY_NOTICES.md`.

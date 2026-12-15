@@ -110,3 +110,37 @@ def test_a_state_file_without_its_company_or_role_is_reported_and_a_blank_output
     (job.folder / "state.yaml").write_text("role: Engineer\noutputs: []\n", encoding="utf-8")
     with pytest.raises(JobError, match="company"):
         load_job(job.folder)
+
+
+def test_a_job_added_from_a_link_keeps_the_link_in_its_state_file(tmp_path):
+    url = "https://job-boards.greenhouse.io/acme/jobs/123"
+
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, today=date(2026, 12, 8), url=url)
+
+    assert load_job(job.folder)["url"] == url
+    record_output(job.folder, "fit-report")
+    assert load_job(job.folder)["url"] == url
+
+
+def test_two_postings_with_the_same_title_are_two_jobs_but_one_posting_is_one_job_however_its_link_is_written(tmp_path):
+    london = add_job(tmp_path, "Acme", "Engineer", "London.\n", url="https://job-boards.greenhouse.io/acme/jobs/111")
+    berlin = add_job(tmp_path, "Acme", "Engineer", "Berlin.\n", url="https://boards.greenhouse.io/acme/jobs/222?gh_src=x")
+    london_again = add_job(tmp_path, "Acme", "Engineer (London)", "again\n", url="http://boards.greenhouse.io/acme/jobs/111/")
+    berlin_again = add_job(tmp_path, "Acme", "Engineer", "again\n", url="https://acme.com/careers?gh_jid=222")
+    pasted = add_job(tmp_path, "Acme", "Engineer", "pasted, no link\n")
+
+    assert (london.slug, berlin.slug) == ("acme-engineer", "acme-engineer-2")
+    assert (london_again.folder, london_again.created) == (london.folder, False)
+    assert (berlin_again.folder, berlin_again.created) == (berlin.folder, False)
+    assert (pasted.folder, pasted.created) == (london.folder, False)  # no link is unknown, never a different posting
+
+
+def test_lever_and_ashby_postings_are_told_apart_by_their_ids(tmp_path):
+    lever = "https://jobs.lever.co/acme/6ed76ce8-4156-4b60-b120-403538bd66cd"
+    first = add_job(tmp_path, "Acme", "Engineer", "one\n", url=lever)
+    other = add_job(tmp_path, "Acme", "Engineer", "two\n", url="https://jobs.lever.co/acme/7458d4e9-da2e-47bd-98cb-adfda43d42b2")
+    applied = add_job(tmp_path, "Acme", "Engineer", "again\n", url=lever.upper().replace("HTTPS://JOBS.LEVER.CO", "jobs.lever.co") + "/apply")
+    ashby = add_job(tmp_path, "Acme", "Engineer", "three\n", url="https://jobs.ashbyhq.com/acme/6ed76ce8-4156-4b60-b120-403538bd66cd/application")
+
+    assert other.folder != first.folder and ashby.folder not in (first.folder, other.folder)
+    assert (applied.folder, applied.created) == (first.folder, False)
