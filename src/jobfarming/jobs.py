@@ -4,6 +4,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -31,8 +32,9 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
-    """Save a new job, with the link to its posting if it came from one. A job already there (same company and role) is
-    reused as it is: never overwritten.
+    """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is: never
+    overwritten. It is already there if a saved job's link names the same posting, or if one has the same company and
+    role, unless both have links naming different postings (one company can post one title twice, in two cities).
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -40,13 +42,19 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             raise JobError(f"Give the {what}: it names the job's folder and heads its documents.")
         if not slug_for(name, ""):
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
+    key = posting_key(url)
+    if key:
+        for folder in sorted(jobs_folder(root).glob("*/state.yaml")):
+            if posting_key(_saved_url(folder.parent)) == key:
+                return Job(folder.parent.name, folder.parent, created=False)
     slug = slug_for(company, role)
     base, n = slug, 1
     while True:
         folder = jobs_folder(root) / slug
         if (folder / "state.yaml").exists():
             state = load_job(folder)
-            if _same_name(state["company"], company) and _same_name(state["role"], role):
+            saved = posting_key(state.get("url"))
+            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
                 return Job(slug, folder, created=False)
         elif _free_or_interrupted_save(folder, description):
             break
@@ -59,6 +67,46 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         state["url"] = url
     _write_state(folder, state)
     return Job(slug, folder, created=True)
+
+
+def _saved_url(folder: Path):
+    try:
+        return load_job(folder).get("url")
+    except JobError:
+        return None
+
+
+_GREENHOUSE_HOSTS = {"boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"}
+_TRACKING = re.compile(r"utm_.*|gh_src|ref|source|src|lever-(source|origin)|trk|trackingid", re.IGNORECASE)
+
+
+def posting_key(url) -> str:
+    """What a posting's link names, written one way however the link is written: scheme, case, `www.`, a trailing slash,
+    tracking parameters and an apply page don't count. Greenhouse ids are global, so a company page's `?gh_jid=` names
+    the same posting as its board link. '' when the link names nothing (missing, not a web link): unknown, never a match."""
+    if not isinstance(url, str) or not url.strip():
+        return ""
+    text = url.strip()
+    try:
+        parts = urlsplit(text if "://" in text else f"https://{text}")
+        query = parse_qsl(parts.query)
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        return ""
+    path = parts.path.rstrip("/")
+    if host in _GREENHOUSE_HOSTS and (m := re.fullmatch(r"/[^/]+/jobs/([0-9]+)", path)):
+        return f"greenhouse:{m[1]}"
+    gh_jid = dict(query).get("gh_jid", "")
+    if re.fullmatch(r"[0-9]+", gh_jid):
+        return f"greenhouse:{gh_jid}"
+    if host in ("jobs.lever.co", "jobs.eu.lever.co") and (m := re.fullmatch(r"/([^/]+)/([^/]+?)(?:/apply)?", path)):
+        return f"lever:{m[1]}/{m[2]}".lower()
+    if host == "jobs.ashbyhq.com" and (m := re.fullmatch(r"/([^/]+)/([^/]+?)(?:/application)?", path)):
+        return f"ashby:{m[1]}/{m[2]}".lower()
+    kept = sorted((k, v) for k, v in query if not _TRACKING.fullmatch(k))
+    return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "")
 
 
 def _free_or_interrupted_save(folder: Path, description: str) -> bool:

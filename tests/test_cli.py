@@ -391,6 +391,16 @@ def test_add_job_from_a_greenhouse_link_saves_the_fetched_posting_and_its_link(t
     assert (state["company"], state["role"], state["url"]) == ("Canonical", "Junior Project Manager", url)
 
 
+def test_add_job_from_a_link_written_without_https_saves_the_link_with_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    answer_with(monkeypatch, "greenhouse-posting.json")
+
+    assert main(["add-job", "--url", " job-boards.greenhouse.io/canonical/jobs/5861481 "]) == 0
+
+    state = load_job(root / "data" / "jobs" / "canonical-junior-project-manager")
+    assert state["url"] == "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+
+
 def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     answer_with(monkeypatch, "lever-posting.json")

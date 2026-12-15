@@ -269,12 +269,13 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         return 1
     company, role = company or names.get("company"), role or names.get("role")
     if url is not None:
-        from jobfarming.fetch import Closed, Fetched, fetch_job
+        from jobfarming.fetch import Closed, Fetched, fetch_job, posting_link
 
         if not url.strip():
             print("[FAIL] The link is empty. Give the link to one job posting.")
             return 1
 
+        url = posting_link(url)
         found = fetch_job(url)
         if isinstance(found, Closed):
             print(f"[CLOSED] {found.reason} Nothing was saved.")

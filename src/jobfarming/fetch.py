@@ -107,13 +107,19 @@ LEVER_HOSTS = {"jobs.lever.co": "api.lever.co", "jobs.eu.lever.co": "api.eu.leve
 _SAFE = re.compile(r"[A-Za-z0-9._-]+")
 
 
+def posting_link(url: str) -> str:
+    """A link as the user meant it: spaces around it dropped, and `https://` added when it was left out."""
+    url = url.strip()
+    return url if "://" in url else f"https://{url}"
+
+
 def _resolve(url: str) -> tuple[str, str, str] | None:
     """Which job system a posting URL belongs to, the fixed-host API URL that serves it, and the posting's id.
 
     None for anything else. Only exact hosts count, and every value copied from the URL into the API URL is a plain
     path segment (letters, digits, `.`, `_`, `-`, never `..`), so a URL can't steer the request anywhere else."""
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(posting_link(url))
         port = parts.port
     except ValueError:
         return None
@@ -159,7 +165,11 @@ def _lever(posting: dict, job_id: str, now: datetime):
     intro = _clean(posting.get("descriptionPlain")) or _html_to_text(posting.get("description") or "")
     body = [intro, *sections, _clean(posting.get("additionalPlain"))] if intro or sections else []
     categories = posting.get("categories") or {}
-    return posting["text"], None, "\n\n".join(p for p in body if p), {"Location": categories.get("location"), "Team": categories.get("team")}
+    location = categories.get("location")
+    meta = {"Location": location, "Additional locations": _others(categories.get("allLocations"), location),
+            "Team": categories.get("team"), "Type": categories.get("commitment"),
+            "Work model": {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}.get(str(posting.get("workplaceType")).lower())}
+    return posting["text"], None, "\n\n".join(p for p in body if p), meta
 
 
 def _ashby(board: dict, job_id: str, now: datetime):
@@ -167,11 +177,32 @@ def _ashby(board: dict, job_id: str, now: datetime):
     if posting is None:  # taken down, or unlisted but still open by direct link: only the page can tell
         return Unreadable("The company's public Ashby board doesn't list this posting. Read the web page to see if it is still open.")
     model = posting.get("workplaceType") or ("Remote" if posting.get("isRemote") is True else None)
-    meta = {"Location": posting.get("location"), "Type": posting.get("employmentType"), "Work model": model}
+    others = [place.get("location") for place in posting.get("secondaryLocations") or [] if isinstance(place, dict)]
+    meta = {"Location": posting.get("location"), "Additional locations": _others(others, posting.get("location")),
+            "Type": _words(posting.get("employmentType")), "Work model": model}
     return posting["title"], None, _clean(posting.get("descriptionPlain")), meta
 
 
 READERS = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby}
+
+
+def _others(places, first) -> str | None:
+    """The places a job is in besides its first, once each, as one line: a job in several cities lists them all."""
+    seen = {str(first).strip().lower()}
+    kept = []
+    for place in places or []:
+        if isinstance(place, str) and place.strip() and place.strip().lower() not in seen:
+            seen.add(place.strip().lower())
+            kept.append(place.strip())
+    return "; ".join(kept) or None
+
+
+def _words(value) -> str | None:
+    """A system's code as words: Ashby's `FullTime` is `Full time`."""
+    if not isinstance(value, str):
+        return None
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", value.strip())
+    return words[:1] + words[1:].lower()
 
 
 def _clean(value) -> str:
@@ -189,6 +220,7 @@ def _with_meta(text: str, fields: dict) -> str:
 
 
 _TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)[^<>]*>|<![^<>]*>")  # never spans another `<`: linear on any input
+_HREF = re.compile(r"""\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.IGNORECASE)
 _BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "tr", "table", "section", "article", "header",
            "footer", "blockquote", "pre"}
 
@@ -198,7 +230,7 @@ def _html_to_text(markup: str) -> str:
 
     Only real tags count as tags, and entities are decoded after the tags are split out, so a literal `&lt;2 years`
     stays text. A line break in the HTML source is just a space, as in a browser."""
-    parts, hidden, at = [], None, 0
+    parts, hidden, at, link = [], None, 0, None  # link: (address, where its words start in parts)
     for tag in _TAG.finditer(markup):
         if hidden is None:
             parts.append(re.sub(r"\s+", " ", html.unescape(markup[at:tag.start()])))
@@ -212,10 +244,29 @@ def _html_to_text(markup: str) -> str:
             parts.append("\n")
         elif name == "li" and not closing:
             parts.append("\n- ")
+        elif name == "a" and not closing:
+            link = (_address(tag.group(0)), len(parts))
+        elif name == "a" and link:
+            address, start = link
+            if address and address not in "".join(parts[start:]):
+                parts.append(f" ({address})")
+            link = None
         elif name in _BLOCKS:
             parts.append("\n")
     if hidden is None:
         parts.append(re.sub(r"\s+", " ", html.unescape(markup[at:])))
     text = re.sub(r"[ \t\u00a0]+", " ", "".join(parts))
     text = re.sub(r" *\n *", "\n", text)
+    text = re.sub(r" +([.,;:!?])(?=\s|$)", r"\1", text)  # "here ." where a tag stood before the full stop
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _address(tag: str) -> str | None:
+    """Where a link points, if it is a web page or an email address: a link's words alone can lose a fact (`here`)."""
+    m = _HREF.search(tag)
+    href = html.unescape(next(g for g in m.groups() if g is not None)).strip() if m else ""
+    if re.match(r"https?://", href, re.IGNORECASE):
+        return href
+    if href.lower().startswith("mailto:"):
+        return href[len("mailto:"):].split("?")[0] or None
+    return None

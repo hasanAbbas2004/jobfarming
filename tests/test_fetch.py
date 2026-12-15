@@ -80,7 +80,7 @@ def test_a_lever_posting_gives_its_title_and_every_section_of_its_text(host, api
 
     assert isinstance(result, Fetched)
     assert (result.title, result.company) == ("Administrative Business Partner", None)
-    assert result.text.startswith("Location: Singapore, Singapore\nTeam: Administrative\n\nA World-Changing Company")
+    assert result.text.startswith("Location: Singapore, Singapore\nTeam: Administrative\nType: Full-time\nWork model: Hybrid\n\nA World-Changing Company")
     for section in ("What We Value\n", "What We Require\n", "Palantir is particularly interested in applicants"):
         assert section in result.text
     assert "What We Require\n- At least three years of previous administrative or personal support experience" in result.text
@@ -105,7 +105,7 @@ def test_an_ashby_posting_is_found_on_its_company_board():
 
     assert isinstance(result, Fetched)
     assert (result.title, result.company) == ("Engineering Manager - EU", None)
-    assert result.text.startswith("Location: Remote - European Union\nType: FullTime\nWork model: Remote\n\n")
+    assert result.text.startswith("Location: Remote - European Union\nAdditional locations: Spain; Italy; Germany; Switzerland; Denmark; Norway; Croatia; Ireland; Stockholm; Romania; Austria; Barcelona; Netherlands; Portugal; France; Berlin; Sweden; Hungary; Estonia\nType: Full time\nWork model: Remote\n\n")
     assert "Mid Market Account Executive" not in result.text
     assert opener.asked == ["https://api.ashbyhq.com/posting-api/job-board/Ashby"]
 
@@ -266,12 +266,12 @@ def test_titles_and_company_names_are_trimmed_and_a_blank_company_or_location_is
 
 
 @pytest.mark.parametrize("is_remote, first_lines", [
-    (True, "Location: Remote - European Union\nType: FullTime\nWork model: Remote\n\n"),
-    (False, "Location: Remote - European Union\nType: FullTime\n\n"),
+    (True, "Type: Full time\nWork model: Remote\n\n"),
+    (False, "Type: Full time\n\n"),
 ])
 def test_ashby_says_remote_from_its_flag_when_it_gives_no_work_model(is_remote, first_lines):
     board = json.loads((FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
-    board["jobs"][0].update(workplaceType=None, isRemote=is_remote)
+    board["jobs"][0].update(workplaceType=None, isRemote=is_remote, location=None, secondaryLocations=[])
 
     result = fetch_job(URLS["ashby"], opener=answering(200, json.dumps(board).encode()))
 
@@ -284,3 +284,39 @@ def test_lever_falls_back_to_its_html_description_and_a_closing_section_alone_is
 
     assert "\n\nA World-Changing Company" in from_html.text and "<" not in from_html.text
     assert isinstance(only_closing, Unreadable)
+
+
+@pytest.mark.parametrize("url", [
+    "job-boards.greenhouse.io/canonical/jobs/5861481",
+    "Boards.Greenhouse.io/canonical/jobs/5861481/",
+    "  http://boards.greenhouse.io/canonical/jobs/5861481  ",
+])
+def test_a_posting_link_without_its_https_or_with_spaces_around_it_is_still_read(url):
+    opener = saved("greenhouse-posting.json")
+
+    assert isinstance(fetch_job(url, opener=opener), Fetched)
+    assert opener.asked == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs/5861481?content=true"]
+
+
+@pytest.mark.parametrize("model, line", [("onsite", "Work model: On-site"), ("remote", "Work model: Remote"), ("unspecified", None)])
+def test_lever_gives_the_work_model_every_location_and_the_commitment(model, line):
+    posting = json.loads((FIXTURES / "lever-posting.json").read_text(encoding="utf-8"))
+    posting["workplaceType"] = model
+    posting["categories"]["allLocations"] = ["Singapore, Singapore", "London, UK"]
+
+    result = fetch_job(URLS["lever"], opener=answering(200, json.dumps(posting).encode()))
+
+    meta = result.text.split("\n\n")[0].split("\n")
+    assert meta[:4] == ["Location: Singapore, Singapore", "Additional locations: London, UK", "Team: Administrative", "Type: Full-time"]
+    assert meta[4:] == ([line] if line else [])
+
+
+def test_a_link_keeps_its_address_after_its_words_so_nothing_it_points_to_is_lost():
+    content = ('<p>Read our <a href="https://example.com/privacy?a=1&amp;b=2">Privacy Notice</a>, '
+               'see <a href="https://example.com/x">https://example.com/x</a> or '
+               '<a href="mailto:jobs@example.com">email us</a> <a href="javascript:alert(1)">here</a> .</p>')
+
+    result = fetch_job(URLS["lever"], opener=lever_with_list(content))
+
+    assert ("Read our Privacy Notice (https://example.com/privacy?a=1&b=2), see https://example.com/x or "
+            "email us (jobs@example.com) here.") in result.text
