@@ -14,7 +14,7 @@ Python is managed by uv. Run everything from the repo root.
 - Validate the profile: `uv run jobfarming validate` (lists each problem with its file and entry)
 - Trace-check a generated document: `uv run jobfarming trace data/master-cv/cv.json` (each failing line with its place and reasons)
 - Check the profile against the imported CV's text: `uv run jobfarming check-import` (every fact not in the CV texts saved in `data/profile/source/`)
-- Save a job: `uv run jobfarming add-job --company C --role R --description-file F` (reuses the folder if the job is already there)
+- Save a job: `uv run jobfarming add-job --company C --role R --description-file F`, or from a Greenhouse, Ashby or Lever link: `uv run jobfarming add-job --url URL` (reuses the folder if the job is already there; `[CLOSED]` and `[FALLBACK]` say why nothing was saved)
 - Check and render a job's fit report: `uv run jobfarming fit data/jobs/<slug>` (refuses while `fit.json` fails the check)
 - Render a CV document to HTML next to it: `uv run jobfarming render data/master-cv/cv.json` (refuses while any line or the layout fails the trace check, and then removes the HTML of the last version). A document with `paragraphs` in a job's folder (`data/jobs/<slug>/cover.json`) renders as a cover letter.
 
@@ -46,7 +46,7 @@ User data lives in `data/` at the repo root: `data/profile/` (one YAML file per 
 
 ## Testing
 
-Development is test-first (red, then green), one test per cycle. Tests go only at seams agreed with the user beforehand, through public interfaces, using real temp folders rather than mocks. Mocks are only for system boundaries, such as saved HTTP responses for the job fetcher. Agreed so far: setup, the health check, the profile store (`load_profile`, `validate`, `add_entry`), the trace checker (`check_lines`, `check_document`, `check_source`), the renderer (`render_cv`), and the CLI (`main([...])` run in a temp repo, a few tests for exit codes and output). Agreed for #7: the job store, the fit report check (evidence cites real profile IDs, a deal-breaker forces Skip) and the fit report renderer. Planned: job fetcher.
+Development is test-first (red, then green), one test per cycle. Tests go only at seams agreed with the user beforehand, through public interfaces, using real temp folders rather than mocks. Mocks are only for system boundaries, such as saved HTTP responses for the job fetcher. Agreed so far: setup, the health check, the profile store (`load_profile`, `validate`, `add_entry`), the trace checker (`check_lines`, `check_document`, `check_source`), the renderer (`render_cv`), and the CLI (`main([...])` run in a temp repo, a few tests for exit codes and output). Agreed for #7: the job store, the fit report check (evidence cites real profile IDs, a deal-breaker forces Skip) and the fit report renderer. Agreed for #8: the job fetcher (`fetch_job(url, opener)`, with saved API responses in `tests/fixtures/fetch/` passed through `opener`; CLI tests replace `jobfarming.fetch._urlopen`, the network boundary).
 
 After a change to setup or packaging, verify on a fresh clone as well. Tests running in the working copy can pass even when files are missing from git.
 

@@ -110,3 +110,13 @@ def test_a_state_file_without_its_company_or_role_is_reported_and_a_blank_output
     (job.folder / "state.yaml").write_text("role: Engineer\noutputs: []\n", encoding="utf-8")
     with pytest.raises(JobError, match="company"):
         load_job(job.folder)
+
+
+def test_a_job_added_from_a_link_keeps_the_link_in_its_state_file(tmp_path):
+    url = "https://job-boards.greenhouse.io/acme/jobs/123"
+
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, today=date(2026, 12, 8), url=url)
+
+    assert load_job(job.folder)["url"] == url
+    record_output(job.folder, "fit-report")
+    assert load_job(job.folder)["url"] == url

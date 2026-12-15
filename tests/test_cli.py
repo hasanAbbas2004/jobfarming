@@ -365,3 +365,60 @@ def test_a_document_that_is_not_one_json_object_fails_with_a_message(tmp_path, m
     assert main(["trace", "cv.json"]) == 1
     out = capsys.readouterr().out
     assert out.startswith("[FAIL]") and "one JSON object" in out
+
+
+FETCH_FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures" / "fetch"
+
+
+def answer_with(monkeypatch, name, status=200):
+    """The job systems' API answers every request with a saved response (the network is the only thing replaced)."""
+    body = (FETCH_FIXTURES / name).read_bytes()
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: (status, body))
+
+
+def test_add_job_from_a_greenhouse_link_saves_the_fetched_posting_and_its_link(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    answer_with(monkeypatch, "greenhouse-posting.json")
+    url = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+    capsys.readouterr()
+
+    assert main(["add-job", "--url", url]) == 0
+
+    folder = root / "data" / "jobs" / "canonical-junior-project-manager"
+    assert f"Saved the job in {folder}" in capsys.readouterr().out
+    assert (folder / "description.txt").read_text(encoding="utf-8").startswith("Location: Home Based - Americas")
+    state = load_job(folder)
+    assert (state["company"], state["role"], state["url"]) == ("Canonical", "Junior Project Manager", url)
+
+
+def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    answer_with(monkeypatch, "lever-posting.json")
+    url = "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd"
+    capsys.readouterr()
+
+    assert main(["add-job", "--url", url]) == 1
+    assert capsys.readouterr().out == "[FAIL] Lever doesn't name the company. Run it again with --company \"<company>\".\n"
+    assert not [p for p in (root / "data" / "jobs").iterdir() if p.is_dir()]
+
+    assert main(["add-job", "--url", url, "--company", "Palantir"]) == 0
+    state = load_job(root / "data" / "jobs" / "palantir-administrative-business-partner")
+    assert (state["role"], state["url"]) == ("Administrative Business Partner", url)
+
+
+@pytest.mark.parametrize("url, fixture, status, expected", [
+    ("https://boards.greenhouse.io/canonical/jobs/1", "greenhouse-not-found.json", 404,
+     "[CLOSED] Greenhouse no longer has this posting (HTTP 404): it was taken down. Nothing was saved.\n"),
+    ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
+     "[FALLBACK] Lever's API doesn't list this posting. Lever hides some live postings from it, so read the web page.\n"),
+    ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
+     "[FALLBACK] jobfarming reads only Greenhouse, Ashby and Lever posting links. Read the web page instead.\n"),
+])
+def test_add_job_from_a_closed_or_unreadable_link_says_so_and_saves_nothing(tmp_path, monkeypatch, capsys, url, fixture, status, expected):
+    root = repo(tmp_path, monkeypatch)
+    answer_with(monkeypatch, fixture, status)
+    capsys.readouterr()
+
+    assert main(["add-job", "--url", url]) == 1
+    assert capsys.readouterr().out == expected
+    assert not [p for p in (root / "data" / "jobs").iterdir() if p.is_dir()]

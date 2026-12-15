@@ -30,8 +30,9 @@ def slug_for(company: str, role: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def add_job(root: Path, company: str, role: str, description: str, today: date | None = None) -> Job:
-    """Save a new job. A job already there (same company and role) is reused as it is: never overwritten.
+def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
+    """Save a new job, with the link to its posting if it came from one. A job already there (same company and role) is
+    reused as it is: never overwritten.
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -54,6 +55,8 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "description.txt").write_text(description, encoding="utf-8", newline="")
     state = {"company": company, "role": role, "added": (today or date.today()).isoformat(), "outputs": []}
+    if url:
+        state["url"] = url
     _write_state(folder, state)
     return Job(slug, folder, created=True)
 
