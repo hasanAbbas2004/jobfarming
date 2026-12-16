@@ -779,7 +779,8 @@ def test_a_job_argument_that_names_no_saved_job_lists_the_jobs_and_never_says_to
     for command in (["status", given, "Applied"], ["check-open", given], ["fit", given]):
         assert main(command) == 1
         out = capsys.readouterr().out
-        assert out.startswith("[FAIL] There's no saved job in ") and "delete" not in out
+        assert out.startswith(f"[FAIL] There's no saved job in `{given}`. " if given else "[FAIL] No job was named. ")
+        assert "delete" not in out
         assert out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
     assert (elsewhere / "state.yaml").read_text(encoding="utf-8") == "company: X\nrole: Y\n"
 

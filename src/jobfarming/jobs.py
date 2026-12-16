@@ -107,7 +107,8 @@ def find_job(root: Path, job: str) -> Path:
 def _no_job(given, root: Path) -> JobError:
     saved = sorted(p.parent.name for p in jobs_folder(root).glob("*/state.yaml"))
     listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
-    return JobError(f"There's no saved job in {given}. Give the job's name or folder, like data/jobs/<company-role>. {listing}")
+    where = f"There's no saved job in `{given}`." if str(given).strip() else "No job was named."
+    return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>. {listing}")
 
 
 def _repo_of(folder: Path) -> Path:
