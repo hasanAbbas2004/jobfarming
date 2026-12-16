@@ -530,7 +530,7 @@ def test_check_open_on_a_folder_that_is_not_a_job_says_how_to_fix_it(tmp_path, m
     capsys.readouterr()
 
     assert main(["check-open", str(root / "data" / "jobs" / "nope")]) == 1
-    assert capsys.readouterr().out.endswith("Give the job's folder, like data/jobs/<company-role>. No job is saved yet: add one with add-job.\n")
+    assert capsys.readouterr().out.endswith("Give the job's name or folder, like data/jobs/<company-role>. No job is saved yet: add one with add-job.\n")
 
 
 def test_add_job_from_a_pasted_description_keeps_the_link_it_was_read_from(tmp_path, monkeypatch, capsys):
@@ -694,3 +694,157 @@ def test_add_job_from_the_link_of_a_saved_job_reuses_it_without_asking_for_the_c
 
     assert main(["add-job", "--url", "jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply"]) == 0
     assert capsys.readouterr().out.startswith(f"This job is already saved in {folder}; nothing was changed.")
+
+
+def test_status_by_job_name_takes_the_note_from_a_file_and_jobs_lists_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    (root / "data" / "jobs" / "_note.txt").write_text("﻿Recruiter said: \"we'll call\" $soon\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["status", "canonical-junior-project-manager", "applied", "--note-file", "data/jobs/_note.txt"]) == 0
+    assert capsys.readouterr().out.startswith("[OK] Canonical, Junior Project Manager: Applied on ")
+    state = load_job(folder)
+    assert state["status"] == "Applied"
+    assert state["history"][-1]["note"] == "Recruiter said: \"we'll call\" $soon"
+
+    assert main(["status", str(folder), "Interview", "--note", "first round"]) == 0
+    assert load_job(folder)["history"][-1]["note"] == "first round"
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["Job", "Company", "Role", "Verdict", "Status", "Changed"]
+    assert lines[1].split()[:3] == ["canonical-junior-project-manager", "Canonical", "Junior"]
+    assert lines[1].split()[-3:-1] == ["-", "Interview"]
+
+
+def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    before = (folder / "state.yaml").read_bytes()
+    capsys.readouterr()
+
+    assert main(["status", "canonical-junior-project-manager", "Ghosted"]) == 1
+    assert capsys.readouterr().out == ("[FAIL] `Ghosted` isn't a status. Use one of: Evaluated, Applied, Responded, Assessment, Interview, "
+                                       "Offer, Hired, Rejected, Discarded.\n")
+    assert main(["status", "canonical-pm", "Applied"]) == 1
+    assert capsys.readouterr().out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+    assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "nope.txt"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] Can't read the note from nope.txt")
+    assert (folder / "state.yaml").read_bytes() == before
+
+
+def test_jobs_says_how_to_start_with_none_and_flags_a_job_it_cant_read(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out == "No job is saved yet: add one with add-job.\n"
+
+    saved_job(root)
+    broken = root / "data" / "jobs" / "umbrella-chemist"
+    broken.mkdir()
+    (broken / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
+    assert main(["jobs"]) == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[1].startswith("canonical-junior-project-manager")
+    assert "\n[FAIL] umbrella-chemist: Can't read" in out
+    assert out.endswith("Fix the file, or delete the job's folder and add the job again.\n")
+
+
+def test_jobs_shows_the_verdict_as_it_was_checked_by_fit_not_as_fit_json_was_edited_later(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, {**GOOD_REPORT, "verdict": "Maybe"})
+    assert main(["fit", "globex-backend-engineer"]) == 0
+    (folder / "fit.json").write_text(json.dumps(GOOD_REPORT), encoding="utf-8")  # Go, not checked yet
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out.splitlines()[1].split()[-3:-1] == ["Maybe", "Evaluated"]
+    assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
+    capsys.readouterr()
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out.splitlines()[1].split()[-3:-1] == ["Go", "Evaluated"]
+
+
+@pytest.mark.parametrize("given", [".", "", "data", "data/jobs/", "..", "elsewhere"])
+def test_a_job_argument_that_names_no_saved_job_lists_the_jobs_and_never_says_to_delete_a_folder(tmp_path, monkeypatch, capsys, given):
+    root = repo(tmp_path, monkeypatch)
+    saved_job(root)
+    elsewhere = root / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "state.yaml").write_text("company: X\nrole: Y\n", encoding="utf-8")
+    capsys.readouterr()
+
+    for command in (["status", given, "Applied"], ["check-open", given], ["fit", given]):
+        assert main(command) == 1
+        out = capsys.readouterr().out
+        assert out.startswith(f"[FAIL] There's no saved job in `{given}`. " if given else "[FAIL] No job was named. ")
+        assert "delete" not in out
+        assert out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+    assert (elsewhere / "state.yaml").read_text(encoding="utf-8") == "company: X\nrole: Y\n"
+
+
+def test_a_job_name_with_a_trailing_slash_is_the_job(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+
+    assert main(["status", "canonical-junior-project-manager/", "Hired"]) == 0
+    assert load_job(folder)["status"] == "Hired"
+
+
+def test_status_says_so_when_the_job_already_has_that_status(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    saved_job(root)
+    assert main(["status", "canonical-junior-project-manager", "Applied"]) == 0
+    capsys.readouterr()
+
+    assert main(["status", "canonical-junior-project-manager", "applied"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("[OK] Canonical, Junior Project Manager is already Applied, since ")
+    assert out.endswith("; nothing was changed.\n")
+
+
+def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    state = folder / "state.yaml"
+    before = state.read_bytes()
+    (root / "data" / "jobs" / "_note.txt").write_bytes(b"caf\xe9")
+    capsys.readouterr()
+
+    assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "data/jobs/_note.txt"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL] Can't read the note from data/jobs/_note.txt") and out.endswith("Save it as UTF-8 text and give its path.\n")
+
+    state.chmod(stat.S_IREAD)
+    try:
+        assert main(["status", "canonical-junior-project-manager", "Applied"]) == 1
+        out = capsys.readouterr().out
+        assert out.startswith("[FAIL] Can't write") and "make it writable or close it" in out
+    finally:
+        state.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert state.read_bytes() == before
+    with pytest.raises(SystemExit) as e:
+        main(["status", "canonical-junior-project-manager", "Applied", "--note", "a", "--note-file", "f"])
+    assert e.value.code == 2
+    assert state.read_bytes() == before
+
+
+def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    add_job(root, "Initech", "Developer", "text\n", today=date(2026, 12, 9))
+    add_job(root, "Globex Corporation", "QA", "text\n", today=date(2026, 12, 1))
+    main(["status", "initech-developer", "Applied"])
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    today = date.today().isoformat()
+    assert capsys.readouterr().out == (
+        "Job                    Company             Role       Verdict  Status   Changed\n"
+        "globex-corporation-qa  Globex Corporation  QA         -        -        2026-12-01\n"
+        f"initech-developer      Initech             Developer  -        Applied  {today}\n"
+    )

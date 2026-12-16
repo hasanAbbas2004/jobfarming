@@ -1,9 +1,10 @@
+import re
 from datetime import date
 
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.jobs import JobError, add_job, load_job, record_check, record_output
+from jobfarming.jobs import JobError, add_job, list_jobs, load_job, record_check, record_output, set_status
 
 DESCRIPTION = "Senior Backend Engineer at Acme Corp\r\n\r\nWe need 5+ years of Python, café-style.\n"
 
@@ -184,3 +185,167 @@ def test_a_job_folder_that_does_not_exist_is_reported_with_the_saved_jobs(tmp_pa
 
     with pytest.raises(JobError, match=r"There's no saved job in .*acme-eng.*The saved jobs are: acme-engineer\."):
         load_job(tmp_path / "data" / "jobs" / "acme-eng")
+
+
+def test_setting_a_status_adds_a_dated_history_entry_and_keeps_every_other_line(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, today=date(2026, 12, 8))
+    path = job.folder / "state.yaml"
+    path.write_text("# my notes\n" + path.read_text(encoding="utf-8") + "salary: 90k  # asked for\n", encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    set_status(job.folder, "applied", today=date(2026, 12, 10))
+    set_status(job.folder, "Interview", note="Recruiter call with Jane", today=date(2026, 12, 14))
+
+    after = path.read_text(encoding="utf-8")
+    assert after.startswith(before)
+    state = YAML(typ="safe").load(after)
+    assert state["status"] == "Interview"
+    assert state["history"] == [
+        {"date": "2026-12-10", "status": "Applied"},
+        {"date": "2026-12-14", "status": "Interview", "note": "Recruiter call with Jane"},
+    ]
+
+
+def test_an_unknown_status_or_a_broken_history_fails_with_its_fix_and_changes_nothing(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION)
+    path = job.folder / "state.yaml"
+    before = path.read_bytes()
+
+    with pytest.raises(JobError, match="`Ghosted` isn't a status. Use one of: Evaluated, Applied, Responded, Assessment, Interview, Offer, Hired, Rejected, Discarded."):
+        set_status(job.folder, "Ghosted")
+    assert path.read_bytes() == before
+
+    path.write_text(path.read_text(encoding="utf-8") + "history: applied last week\n", encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(JobError, match="`history` should be a list"):
+        set_status(job.folder, "Applied")
+    assert path.read_bytes() == before
+
+
+def test_the_job_list_has_every_job_and_works_out_a_status_for_old_ones_without_writing_it(tmp_path):
+    applied = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION, today=date(2026, 12, 1))
+    set_status(applied.folder, "Applied", today=date(2026, 12, 5))
+    old = add_job(tmp_path, "Globex", "Data Engineer", DESCRIPTION, today=date(2026, 11, 20))
+    (old.folder / "fit.json").write_text('{"verdict": "Go"}', encoding="utf-8")
+    record_output(old.folder, "fit-report")
+    fresh = add_job(tmp_path, "Initech", "Developer", DESCRIPTION, today=date(2026, 12, 9))
+    (fresh.folder / "fit.json").write_text('{"verdict": "Skip"}', encoding="utf-8")  # not checked yet: no verdict
+    broken = tmp_path / "data" / "jobs" / "umbrella-chemist"
+    broken.mkdir()
+    (broken / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
+    states = {p: p.read_bytes() for p in (tmp_path / "data" / "jobs").glob("*/state.yaml")}
+
+    rows = {row.slug: row for row in list_jobs(tmp_path)}
+
+    assert list(rows) == ["acme-corp-backend-engineer", "globex-data-engineer", "initech-developer", "umbrella-chemist"]
+    a, g, i, u = rows.values()
+    assert (a.company, a.role, a.verdict, a.status, a.changed) == ("Acme Corp", "Backend Engineer", None, "Applied", "2026-12-05")
+    assert (g.verdict, g.status, g.changed) == ("Go", "Evaluated", "2026-11-20")
+    assert (i.verdict, i.status, i.changed) == (None, None, "2026-12-09")
+    assert u.problem.startswith("Can't read") and u.status is None
+    assert {p: p.read_bytes() for p in states} == states
+
+
+def test_a_second_status_keeps_the_comments_and_lines_written_below_the_history(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION, today=date(2026, 12, 1))
+    set_status(job.folder, "Applied", today=date(2026, 12, 5))
+    path = job.folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "# salary notes\nsalary: 90k\n", encoding="utf-8")
+
+    set_status(job.folder, "Interview", today=date(2026, 12, 9))
+
+    text = path.read_text(encoding="utf-8")
+    assert text.endswith("  status: Interview\n# salary notes\nsalary: 90k\n")
+
+
+def test_an_inline_comment_stays_on_its_line_and_a_note_of_several_lines_is_kept_as_written(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION)
+    path = job.folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "history:\n- date: 2026-12-01\n  status: Applied  # by email\n# end of history\n",
+                    encoding="utf-8")
+
+    set_status(job.folder, "Interview", note="Call with Sam.\nNext: a take-home task.\n", today=date(2026, 12, 9))
+
+    text = path.read_text(encoding="utf-8")
+    assert "  status: Applied  # by email\n- date: '2026-12-09'\n" in text
+    assert "  note: |-\n    Call with Sam.\n    Next: a take-home task.\n# end of history\n" in text
+    assert load_job(job.folder)["history"][-1]["note"] == "Call with Sam.\nNext: a take-home task."
+
+
+@pytest.mark.parametrize("lines, problem", [
+    ("status: Aplied\n", "`status: Aplied` isn't a status. Use one of: Evaluated, Applied,"),
+    ("history:\n- date: last tuesday\n  status: Applied\n", "Write dates as 2026-12-15"),
+    ("history:\n- date: 2026-12-01\n  status: Sent\n", "`status: Sent` isn't a status. Use one of: Evaluated, Applied,"),
+    ("history:\n- applied on monday\n", "each entry in `history` should have a date and a status"),
+])
+def test_a_hand_edited_status_or_history_that_cant_be_used_fails_with_its_fix_and_the_list_says_so(tmp_path, lines, problem):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION)
+    path = job.folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + lines, encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(JobError, match=re.escape(problem)):
+        set_status(job.folder, "Applied")
+    assert path.read_bytes() == before
+    [row] = list_jobs(tmp_path)
+    assert problem in row.problem and str(path) in row.problem
+
+
+def test_a_status_written_by_hand_in_any_case_or_an_empty_history_line_is_fine(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION, today=date(2026, 12, 1))
+    path = job.folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "status: interview\nhistory:\n", encoding="utf-8")
+
+    assert list_jobs(tmp_path)[0].status == "Interview"
+    set_status(job.folder, "  offer ", note="   ", today=date(2026, 12, 10))
+    assert load_job(job.folder)["history"] == [{"date": "2026-12-10", "status": "Offer"}]
+
+
+def test_a_recorded_status_wins_over_evaluated_and_changed_is_the_day_the_shown_status_was_set(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION, today=date(2026, 12, 1))
+    (job.folder / "fit.json").write_text('{"verdict": "Go"}', encoding="utf-8")
+    record_output(job.folder, "fit-report")
+    set_status(job.folder, "Applied", today=date(2026, 12, 5))
+    set_status(job.folder, "Interview", today=date(2026, 12, 12))
+    set_status(job.folder, "Applied", note="sent the take-home", today=date(2026, 12, 14))
+
+    [row] = list_jobs(tmp_path)
+    assert (row.verdict, row.status, row.changed) == ("Go", "Applied", "2026-12-14")
+
+    path = job.folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("status: Applied\nhistory", "status: Offer\nhistory"), encoding="utf-8")
+    assert (list_jobs(tmp_path)[0].status, list_jobs(tmp_path)[0].changed) == ("Offer", "2026-12-01")
+
+
+def test_the_job_list_survives_a_fit_report_edited_after_its_check(tmp_path):
+    for n, text in enumerate(["{not json", '{"verdict": 3}', '﻿{"verdict": "Go"}']):
+        job = add_job(tmp_path, "Acme Corp", f"Engineer {n}", DESCRIPTION)
+        (job.folder / "fit.json").write_text(text, encoding="utf-8")
+        record_output(job.folder, "fit-report")
+
+    assert [row.verdict for row in list_jobs(tmp_path)] == [None, None, "Go"]
+
+
+def test_the_same_status_again_adds_nothing_unless_it_brings_a_note(tmp_path):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION)
+    assert set_status(job.folder, "Interview", today=date(2026, 12, 5)) == ("Interview", True)
+    before = (job.folder / "state.yaml").read_bytes()
+
+    assert set_status(job.folder, "interview", today=date(2026, 12, 6)) == ("Interview", False)
+    assert (job.folder / "state.yaml").read_bytes() == before
+    assert set_status(job.folder, "Interview", note="second round booked", today=date(2026, 12, 7)) == ("Interview", True)
+    assert len(load_job(job.folder)["history"]) == 2
+
+
+def test_a_state_file_that_cant_be_written_is_left_as_it_was_with_no_leftovers(tmp_path, monkeypatch):
+    job = add_job(tmp_path, "Acme Corp", "Backend Engineer", DESCRIPTION)
+    before = (job.folder / "state.yaml").read_bytes()
+
+    def full_disk(*args):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr("jobfarming.jobs.os.replace", full_disk)
+    with pytest.raises(OSError):
+        set_status(job.folder, "Applied")
+
+    assert (job.folder / "state.yaml").read_bytes() == before
+    assert sorted(p.name for p in job.folder.iterdir()) == ["description.txt", "state.yaml"]

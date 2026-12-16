@@ -337,10 +337,10 @@ def _already_saved(job) -> int:
 
 def _check_open(root: Path, job: str) -> int:
     from jobfarming.fetch import Closed, Open, check_open
-    from jobfarming.jobs import JobError, load_job, record_check
+    from jobfarming.jobs import JobError, find_job, load_job, record_check
 
-    folder = _user_path(root, job)
     try:
+        folder = find_job(root, job)
         state = load_job(folder)
     except JobError as e:
         print(f"[FAIL] {e}")
@@ -366,16 +366,67 @@ def _check_open(root: Path, job: str) -> int:
     return 0
 
 
+def _status(root: Path, job: str, status: str, note: str | None, note_file: str | None) -> int:
+    from datetime import date
+
+    from jobfarming.jobs import JobError, find_job, load_job, set_status
+
+    if note_file is not None:
+        path = _user_path(root, note_file)
+        try:
+            note = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"[FAIL] Can't read the note from {note_file} ({e}). Save it as UTF-8 text and give its path.")
+            return 1
+    try:
+        folder = find_job(root, job)
+        name, changed = set_status(folder, status, note)
+        state = load_job(folder)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). It may be read-only, or open in another program: "
+              "make it writable or close it, then run this again.")
+        return 1
+    if not changed:
+        since = next((e["date"] for e in reversed(state.get("history") or []) if str(e["status"]).lower() == name.lower()), None)
+        print(f"[OK] {state['company']}, {state['role']} is already {name}"
+              f"{f', since {since}' if since else ''}; nothing was changed.")
+        return 0
+    print(f"[OK] {state['company']}, {state['role']}: {name} on {date.today().isoformat()}.")
+    return 0
+
+
+def _jobs(root: Path) -> int:
+    from jobfarming.jobs import list_jobs
+
+    rows = list_jobs(root)
+    if not rows:
+        print("No job is saved yet: add one with add-job.")
+        return 0
+    readable = [r for r in rows if r.problem is None]
+    table = [("Job", "Company", "Role", "Verdict", "Status", "Changed")]
+    table += [(r.slug, r.company, r.role, r.verdict or "-", r.status or "-", r.changed or "-") for r in readable]
+    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
+    for row in table:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    for r in rows:
+        if r.problem is not None:
+            print(f"[FAIL] {r.slug}: {r.problem}")
+    return 0 if len(readable) == len(rows) else 1
+
+
 def _fit(root: Path, job: str) -> int:
     import json
 
     from jobfarming.fit import check_fit
-    from jobfarming.jobs import FIT_REPORT, JobError, load_job, record_output
+    from jobfarming.jobs import FIT_REPORT, JobError, find_job, load_job, record_output
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.render import render_fit_report
 
-    folder = _user_path(root, job)
     try:
+        folder = find_job(root, job)
         report_bytes = (folder / "fit.json").read_bytes()
         description = (folder / "description.txt").read_text(encoding="utf-8")
         state = load_job(folder)
@@ -408,7 +459,7 @@ def _fit(root: Path, job: str) -> int:
         else:
             out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url")), encoding="utf-8")
             passed = True
-        record_output(folder, FIT_REPORT, done=passed)
+        record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
         if not passed:
             out.unlink(missing_ok=True)  # an old report would no longer match fit.json
     except OSError as e:
@@ -449,9 +500,16 @@ def main(argv: list[str] | None = None) -> int:
     add_job.add_argument("--names-file", help=f"A JSON file such as {NAMES_EXAMPLE.replace('%', '%%')}: the company and role, "
                          "kept off the command line. --company and --role win over it.")
     fit = sub.add_parser("fit", help="Check a job's fit.json and render it to fit.html. Refuses if anything in it fails.")
-    fit.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
+    fit.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     check = sub.add_parser("check-open", help="Check whether a saved job's posting is still open, and note it in its state.yaml.")
-    check.add_argument("job", help="The job's folder, like data/jobs/globex-backend-engineer.")
+    check.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
+    status = sub.add_parser("status", help="Record where an application stands, with the day, in the job's state.yaml.")
+    status.add_argument("job", help="The job's folder name, like globex-backend-engineer, or its folder.")
+    status.add_argument("status", help="One of: Evaluated, Applied, Responded, Assessment, Interview, Offer, Hired, Rejected, Discarded.")
+    noted = status.add_mutually_exclusive_group()
+    noted.add_argument("--note", help="A short note kept with this change, such as who you spoke to.")
+    noted.add_argument("--note-file", help="A UTF-8 text file holding the note, kept off the command line.")
+    sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
     args = parser.parse_args(argv)
     if args.command == "add-job" and args.link is not None and args.url is not None:
         add_job.error("--link goes with --description-file. With --url, the link is already saved.")
@@ -481,6 +539,10 @@ def main(argv: list[str] | None = None) -> int:
         return _fit(root, args.job)
     if args.command == "check-open":
         return _check_open(root, args.job)
+    if args.command == "status":
+        return _status(root, args.job, args.status, args.note, args.note_file)
+    if args.command == "jobs":
+        return _jobs(root)
     return _report(root)
 
 

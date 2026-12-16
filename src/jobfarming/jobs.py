@@ -1,4 +1,7 @@
+import errno
 import io
+import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -7,7 +10,10 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from ruamel.yaml import YAML
-from ruamel.yaml.error import YAMLError
+from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.error import CommentMark, YAMLError
+from ruamel.yaml.scalarstring import LiteralScalarString
+from ruamel.yaml.tokens import CommentToken
 
 
 class JobError(Exception):
@@ -83,6 +89,28 @@ def find_by_link(root: Path, url) -> Job | None:
     return None
 
 
+def find_job(root: Path, job: str) -> Path:
+    """A saved job's folder from its name (`globex-backend-engineer`) or its folder (`data/jobs/globex-backend-engineer`).
+    Anything else, such as `.`, `data/jobs` or a folder outside it, raises JobError listing the saved jobs."""
+    name = job.strip().rstrip("/\\")
+    if name and not re.search(r"[/\\]", name) and name not in (".", ".."):
+        folder = jobs_folder(root) / name
+    else:
+        folder = Path(job.strip() or ".")
+        if not folder.is_absolute() and not folder.exists() and (Path(root) / folder).exists():
+            folder = Path(root) / folder
+    if folder.resolve().parent != jobs_folder(root).resolve() or not (folder / "state.yaml").is_file():
+        raise _no_job(job, root)
+    return folder
+
+
+def _no_job(given, root: Path) -> JobError:
+    saved = sorted(p.parent.name for p in jobs_folder(root).glob("*/state.yaml"))
+    listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
+    where = f"There's no saved job in `{given}`." if str(given).strip() else "No job was named."
+    return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>. {listing}")
+
+
 def _repo_of(folder: Path) -> Path:
     """The repo a job folder belongs to (the folder above `data/`), or the working folder for a path that names none."""
     for parent in folder.resolve().parents:
@@ -150,10 +178,8 @@ def _same_name(saved, given: str) -> bool:
 def load_job(folder: Path) -> dict:
     """A job's state file. Raises JobError, with the fix, if it is missing or broken."""
     path = Path(folder) / "state.yaml"
-    if not Path(folder).is_dir():
-        saved = sorted(p.parent.name for p in jobs_folder(_repo_of(Path(folder))).glob("*/state.yaml"))
-        listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
-        raise JobError(f"There's no saved job in {folder}. Give the job's folder, like data/jobs/<company-role>. {listing}")
+    if not path.is_file():
+        raise _no_job(folder, _repo_of(Path(folder)))
     try:
         state = YAML().load(path.read_text(encoding="utf-8"))
     except (OSError, YAMLError) as e:
@@ -169,21 +195,84 @@ def load_job(folder: Path) -> dict:
         state["outputs"] = []
     elif not isinstance(state["outputs"], list):
         raise JobError(f"In {path}, `outputs` should be a list, such as `outputs: [fit-report]`.")
+    _check_tracking(path, state)
     return state
 
 
+def _status_name(status) -> str | None:
+    """The status as it is written in a state file, whatever its case, or None if it isn't one."""
+    text = str(status).strip().lower()
+    return next((s for s in STATUSES if s.lower() == text), None)
+
+
+def _check_tracking(path: Path, state: dict) -> None:
+    """A hand-edited `status` in any case is read as the status; anything else that can't be used raises its fix."""
+    statuses = f"Use one of: {', '.join(STATUSES)}. Fix it, or delete the line, then run this again."
+    if state.get("status") is not None:
+        name = _status_name(state["status"])
+        if name is None:
+            raise JobError(f"In {path}, `status: {state['status']}` isn't a status. {statuses}")
+        state["status"] = name
+    history = state.get("history")
+    if history is None:
+        return
+    if not isinstance(history, list):
+        raise JobError(f"In {path}, `history` should be a list of dated entries, such as "
+                       "`history: [{date: 2026-12-15, status: Applied}]`. Fix it or delete the line, then run this again.")
+    for entry in history:
+        if not isinstance(entry, dict) or "date" not in entry or "status" not in entry:
+            raise JobError(f"In {path}, each entry in `history` should have a date and a status, such as "
+                           f"`- {{date: 2026-12-15, status: Applied}}`, not `{entry}`. Fix it, then run this again.")
+        if _iso_date(entry["date"]) is None:
+            raise JobError(f"In {path}, the history date `{entry['date']}` isn't a date. Write dates as 2026-12-15, then run this again.")
+        if _status_name(entry["status"]) is None:
+            raise JobError(f"In {path}, `status: {entry['status']}` isn't a status. {statuses}")
+
+
+def _iso_date(value) -> str | None:
+    if isinstance(value, date):
+        return value.isoformat()
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(value).strip()) else None
+    except ValueError:
+        return None
+
+
 def _write_state(folder: Path, state: dict) -> None:
+    """Write the state file whole or not at all: a crash or a full disk mid-write leaves the old file as it was."""
     out = io.StringIO()
     YAML().dump(state, out)
-    (folder / "state.yaml").write_text(out.getvalue(), encoding="utf-8")
+    path = Path(folder) / "state.yaml"
+    if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
+        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
+    temp = path.with_name(".state.yaml.tmp")
+    try:
+        temp.write_text(out.getvalue(), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
 
 
-def record_output(folder: Path, name: str, done: bool = True) -> None:
-    """Note in the job's state file that an output (such as `fit-report`) is done, or with done=False, that it no longer is."""
+def record_output(folder: Path, name: str, done: bool = True, verdict: str | None = None) -> None:
+    """Note in the job's state file that an output (such as `fit-report`) is done, or with done=False, that it no longer is.
+    A fit report that passed its check records its verdict with it, and loses it when it no longer passes."""
     state = load_job(folder)
-    if (name in state["outputs"]) == done:
+    outputs, had = state["outputs"], state.get("verdict")
+    if done:
+        now_outputs = outputs if name in outputs else [*outputs, name]
+        now_verdict = had if verdict is None else verdict
+    else:
+        now_outputs = [o for o in outputs if o != name]
+        now_verdict = None if name == FIT_REPORT else had
+    if now_outputs == outputs and now_verdict == had:
         return
-    state["outputs"] = [*state["outputs"], name] if done else [o for o in state["outputs"] if o != name]
+    if now_outputs != outputs:
+        state["outputs"] = now_outputs
+    if now_verdict is None:
+        state.pop("verdict", None)
+    else:
+        state["verdict"] = now_verdict
     _write_state(Path(folder), state)
 
 
@@ -204,3 +293,90 @@ def fit_status(folder: Path) -> str:
     if FIT_REPORT in load_job(folder)["outputs"]:
         return "done"
     return "unchecked" if (Path(folder) / "fit.json").exists() else "none"
+
+
+STATUSES = ("Evaluated", "Applied", "Responded", "Assessment", "Interview", "Offer", "Hired", "Rejected", "Discarded")
+
+
+def set_status(folder: Path, status: str, note: str | None = None, today: date | None = None) -> tuple[str, bool]:
+    """Set where the application stands, and add a dated entry, with the note if one is given, to the job's history.
+    Every other line, comments included, stays as it was. The status the job already has, with no note, adds nothing.
+    Returns the status as it is written, and whether anything was."""
+    name = _status_name(status)
+    if name is None:
+        raise JobError(f"`{status}` isn't a status. Use one of: {', '.join(STATUSES)}.")
+    state = load_job(folder)
+    history = state.get("history") or []
+    if state.get("status") == name and not (note and note.strip()):
+        return name, False
+    entry = {"date": (today or date.today()).isoformat(), "status": name}
+    if note and note.strip():
+        note = note.strip()
+        entry["note"] = LiteralScalarString(note) if "\n" in note else note  # several lines stay readable by hand
+    state["status"] = name
+    entry = CommentedMap(entry)
+    if history:
+        _move_trailing_comment(history[-1], entry)
+        history.append(entry)
+    else:
+        state["history"] = [entry]
+    _write_state(Path(folder), state)
+    return name, True
+
+
+@dataclass(frozen=True)
+class JobSummary:
+    slug: str
+    company: str | None
+    role: str | None
+    verdict: str | None  # the fit report's, once it has passed the check
+    status: str | None  # where the application stands; Evaluated for a job saved before statuses with a fit report
+    changed: str | None  # the day the status last changed, or the job was added
+    problem: str | None = None  # why the job's state file can't be read, with the fix
+
+
+def _move_trailing_comment(old, new: CommentedMap) -> None:
+    """YAML keeps the comment lines written under a list with its last entry. Before an entry is appended, they move to
+    the new one, so they stay under the list (above the lines they were written for), and an inline comment stays put."""
+    if not isinstance(old, CommentedMap) or not old:
+        return
+    last = list(old)[-1]
+    token = (old.ca.items.get(last) or [None, None, None])[2]
+    if token is None or "\n" not in token.value.rstrip("\n"):
+        return
+    inline, _, below = token.value.partition("\n")
+    old.ca.items[last][2] = CommentToken(inline + "\n", token.start_mark) if inline.strip() else None
+    key = list(new)[-1]
+    gap = "" if isinstance(new[key], LiteralScalarString) else "\n"  # a block of lines already ends its line
+    new.ca.items[key] = [None, None, CommentToken(gap + below, CommentMark(0)), None]
+
+
+def list_jobs(root: Path) -> list[JobSummary]:
+    """Every saved job, by folder name. Reads only: a status worked out for an old job is shown, never written."""
+    rows = []
+    for path in sorted(jobs_folder(root).glob("*/state.yaml")):
+        folder = path.parent
+        try:
+            state = load_job(folder)
+        except JobError as e:
+            rows.append(JobSummary(folder.name, None, None, None, None, None, problem=str(e)))
+            continue
+        verdict = None
+        if FIT_REPORT in state["outputs"]:  # as checked by `fit`; a job checked before verdicts were recorded: fit.json
+            verdict = state["verdict"] if isinstance(state.get("verdict"), str) else _verdict(folder)
+        status = state.get("status")
+        if status is None and FIT_REPORT in state["outputs"]:
+            status = "Evaluated"
+        set_on = [e["date"] for e in state.get("history") or [] if _status_name(e["status"]) == status]
+        changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
+        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed))
+    return rows
+
+
+def _verdict(folder: Path) -> str | None:
+    try:
+        report = json.loads((folder / "fit.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    verdict = report.get("verdict") if isinstance(report, dict) else None
+    return verdict if isinstance(verdict, str) else None
