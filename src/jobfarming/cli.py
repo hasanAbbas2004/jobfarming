@@ -417,9 +417,43 @@ def _jobs(root: Path) -> int:
     return 0 if len(readable) == len(rows) else 1
 
 
+def _filters(root: Path, job: str) -> int:
+    import json
+
+    from jobfarming.filters import passes_filters
+    from jobfarming.jobs import JobError, find_job, load_job
+    from jobfarming.profile import ProfileInvalid, load_profile
+
+    try:
+        folder = find_job(root, job)
+        state = load_job(folder)
+        description = (folder / "description.txt").read_text(encoding="utf-8")
+        profile = load_profile(root)
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+        return 1
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"[FAIL] Can't read the job's description in {folder} ({e}). Keep description.txt as UTF-8 text.")
+        return 1
+    _, hits = passes_filters({**state, "description": description}, profile.preferences)
+    for hit in hits:
+        if hit.forces_skip:
+            entry = json.dumps({"preference": hit.preference, "job_says": hit.job_says}, ensure_ascii=False)
+            print(f"[SKIP] {hit.reason} Deal-breaker: {entry}")
+        else:
+            print(f"[WARN] {hit.reason}")
+    if not hits:
+        print("[OK] The job passes your search filters.")
+    return 0
+
+
 def _fit(root: Path, job: str) -> int:
     import json
 
+    from jobfarming.filters import passes_filters
     from jobfarming.fit import check_fit
     from jobfarming.jobs import FIT_REPORT, JobError, find_job, load_job, record_output
     from jobfarming.profile import ProfileInvalid, load_profile
@@ -443,6 +477,10 @@ def _fit(root: Path, job: str) -> int:
     except (OSError, UnicodeDecodeError) as e:
         print(f"[FAIL] Can't read the job's files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as UTF-8 text.")
         return 1
+    _, hits = passes_filters({**state, "description": description}, profile.preferences)
+    for hit in hits:
+        if not hit.forces_skip:
+            print(f"[WARN] {hit.reason}")
     report, unreadable, passed = None, None, False
     try:
         report = json.loads(report_bytes.decode("utf-8-sig"))
@@ -454,10 +492,11 @@ def _fit(root: Path, job: str) -> int:
             print(f"[FAIL] {folder / 'fit.json'} can't be read as JSON ({unreadable}). Write it again as JSON.")
         elif not isinstance(report, dict):
             print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
-        elif _print_failures(check_fit(report, profile, description)):
+        elif _print_failures(check_fit(report, profile, description, state)):
             print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
         else:
-            out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url")), encoding="utf-8")
+            reasons = {h.preference: h.reason for h in hits}
+            out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url"), reasons), encoding="utf-8")
             passed = True
         record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
         if not passed:
@@ -509,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
     noted = status.add_mutually_exclusive_group()
     noted.add_argument("--note", help="A short note kept with this change, such as who you spoke to.")
     noted.add_argument("--note-file", help="A UTF-8 text file holding the note, kept off the command line.")
+    filters = sub.add_parser("filters", help="Check a saved job against the search filters in preferences.yaml, before judging its fit.")
+    filters.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
     args = parser.parse_args(argv)
     if args.command == "add-job" and args.link is not None and args.url is not None:
@@ -543,6 +584,8 @@ def main(argv: list[str] | None = None) -> int:
         return _status(root, args.job, args.status, args.note, args.note_file)
     if args.command == "jobs":
         return _jobs(root)
+    if args.command == "filters":
+        return _filters(root, args.job)
     return _report(root)
 
 

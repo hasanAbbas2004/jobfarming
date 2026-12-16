@@ -256,3 +256,37 @@ def test_a_deal_breaker_has_exactly_a_preference_and_the_jobs_words(tmp_path):
         changed = report(deal_breakers=[hit], verdict="Skip")
 
         assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == [("deal_breakers[0]", [shape])]
+
+
+FILTERS = """\
+locations: [Remote, Karachi]
+max_years_required: 3
+blocked_companies:
+  - {name: Initech, reason: The process was a mess}
+"""
+
+
+def filtered_profile(tmp_path):
+    (tmp_path / "data" / "profile").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "profile" / "preferences.yaml").write_text(FILTERS, encoding="utf-8")
+    (tmp_path / "data" / "profile" / "experience.yaml").write_text(textwrap.dedent(EXPERIENCE), encoding="utf-8")
+    return load_profile(tmp_path)
+
+
+def test_a_job_that_fails_a_filter_must_list_it_as_a_deal_breaker_and_be_a_skip(tmp_path):
+    job = {"company": "Initech", "role": "Backend Engineer"}
+
+    failed = failures(check_fit(report(), filtered_profile(tmp_path), DESCRIPTION, job))
+
+    assert [where for where, _ in failed] == ["deal_breakers", "deal_breakers"]
+    assert failed[0][1] == ['You blocked Initech: The process was a mess. Add {"preference": "blocked_companies", "job_says": "Initech"} '
+                            "to deal_breakers and set the verdict to Skip."]
+    assert failed[1][1] == ["The job asks for 5+ years of experience; your limit is 3. Add "
+                            '{"preference": "max_years_required", "job_says": "Backend Engineer at Globex. 5+ years of Python."} to deal_breakers and set the verdict to Skip.']
+
+
+def test_a_report_that_lists_the_failed_filters_passes_and_the_blocked_name_needs_no_quote_from_the_description(tmp_path):
+    job = {"company": "Initech", "role": "Backend Engineer"}
+    hits = [{"preference": "blocked_companies", "job_says": "initech"}, {"preference": "max_years_required", "job_says": "5+ years of Python."}]
+
+    assert failures(check_fit(report(deal_breakers=hits, verdict="Skip"), filtered_profile(tmp_path), DESCRIPTION, job)) == []

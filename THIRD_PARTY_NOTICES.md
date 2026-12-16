@@ -4,6 +4,8 @@
 
 `src/jobfarming/fetch.py` (the job fetcher) follows the design of career-ops: the posting-URL patterns and API endpoints for Greenhouse, Ashby and Lever, the rules for reading a closed posting (including that a Lever 404 is not proof of closure), and how each API's answer is turned into text. The code is a Python rewrite, not a copy.
 
+`src/jobfarming/filters.py` (`years_required`, reading the years of experience a job asks for) is a close Python translation of the English rules in career-ops' `jd-years.mjs`, and `tests/test_filters.py` uses the real phrasings from its `tests/jd-years.test.mjs`. Matching a blocked company ignoring case and punctuation follows its blacklist.
+
 Source: https://github.com/career-ops-hq/career-ops
 
 MIT License

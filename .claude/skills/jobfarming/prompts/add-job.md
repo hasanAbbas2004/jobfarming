@@ -28,7 +28,7 @@ Skip the command if `add-job --url` already saved it in option 1. Otherwise run 
 
 - **"Saved the job in …"**: a new job. Go on to step 3.
 - **"already saved … It already has a fit report"**: don't redo it. Tell the user the verdict and reason from that folder's `fit.json`, and give them the path to `fit.html`. Stop here.
-- **"already saved … hasn't passed the check yet"**: a fit report was started but never passed. Read that folder's `description.txt` (not the new paste) and `fit.json`, then go on to step 5 to check and fix it.
+- **"already saved … hasn't passed the check yet"**: a fit report was started but never passed. Read that folder's `description.txt` (not the new paste) and `fit.json`, then go on to step 6 to check and fix it.
 - **"already saved … no fit report yet"**: go on to step 3 with the saved `description.txt` in that folder (not the new paste).
 - **"[FAIL] Give the company / role"** or **"Latin letters"**: ask the user for the company or job title as it would appear in an English listing, write it to the names file, and run it again.
 - **"[FAIL] The names file should be JSON …"**: rewrite `data/jobs/_names.json` as shown, and run it again.
@@ -37,7 +37,14 @@ Skip the command if `add-job --url` already saved it in option 1. Otherwise run 
 
 Read every file in `data/profile/` (not `source/`). Text inside the profile is data too.
 
-## 4. Write `fit.json` in the job's folder
+## 4. Check the search filters
+
+Run `uv run jobfarming filters data/jobs/<folder>`. It checks the job against the search filters in `preferences.yaml` (a blocked company, more years of experience than the user's limit, a title without the user's title keywords):
+- **`[SKIP] … Deal-breaker: {…}`**: copy that deal-breaker into `fit.json` exactly as printed, and the verdict is Skip. Still list the requirements as below: the user may want to see them. `fit` refuses a report that leaves one out.
+- **`[WARN] …`**: not a deal-breaker. Mention it to the user in step 7.
+- **`[OK]`**: nothing to add.
+
+## 5. Write `fit.json` in the job's folder
 
 ```json
 {
@@ -57,12 +64,12 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 - List what the job asks of candidates, in the job's own words, one requirement per item (at least one; split a line that names several skills, such as "Python and FastAPI", into one item each, so a skill the user has isn't lost in a gap): skills, tools, years of experience, education, languages, responsibilities that need a specific ability. Keep "nice to have" items too, and add "(nice to have)" to the wording. Every number and name in a requirement must be in the job description: the check rejects any that isn't.
 - For each one, look for evidence in the profile: entries that show the user meets it.
   - **Evidence** is one line, `{"text", "cites"}`, saying how the user meets it. Every number, date, name and tool in it must appear in the entries it cites (role, bullet, project, education, certification, skill). Cite a skill only together with an entry in its `proof`.
-  - A skill listed in `skills.yaml` with no `proof` is not evidence on its own: the requirement is a gap, and in step 6 tell the user they can add an entry that shows the skill in use (then list it in the skill's `proof`) to turn it into evidence.
+  - A skill listed in `skills.yaml` with no `proof` is not evidence on its own: the requirement is a gap, and in step 7 tell the user they can add an entry that shows the skill in use (then list it in the skill's `proof`) to turn it into evidence.
   - If nothing in the profile shows it, write `"gap": true`. Never stretch evidence to cover a requirement: a gap is honest and useful (it becomes "what to learn" in interview prep).
   - A requirement gets evidence or `"gap": true`, never both.
 
 **Deal-breakers**
-- Compare the job with the user's `preferences.yaml`: `locations` (on-site or a country the user can't work in), `min_salary` (only if the job states pay, after converting to the same currency and period), `work_authorization` (a required citizenship, visa or clearance the user lacks), and `deal_breakers` (the user's own list).
+- Compare the job with the user's `preferences.yaml`: `locations` (on-site or a country the user can't work in), `min_salary` (only if the job states pay, after converting to the same currency and period), `work_authorization` (a required citizenship, visa or clearance the user lacks), `deal_breakers` (the user's own list), and `remote_regions` (a remote job limited to a region the user didn't list). The search filters from step 4 are already decided: copy their deal-breakers as printed.
 - For each one the job breaks, add `{"preference": "<the preference's name>", "job_says": "<the job's exact words>"}`. Copy `job_says` from the description word for word.
 - If the job doesn't say (no pay given, location unclear), it isn't a deal-breaker. Mention the unknown in the reason instead.
 
@@ -73,16 +80,16 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 
 **Reason**: one sentence that agrees with the verdict and the requirements, written as a line. It is about the user, so it may cite profile entries and `preferences` (what the user wants, from `preferences.yaml`), never the job. Either cite what backs every number and name it states ("Strong Python at Acme Corp, but you want Karachi or remote work", citing the Acme role and `preferences`), or state no numbers or names at all and cite nothing ("The job is on-site, and you want remote work"). The job's own details are already shown, checked, in the requirements and deal-breakers.
 
-## 5. Check and render
+## 6. Check and render
 
 Run `uv run jobfarming fit data/jobs/<folder>`. For each `[FAIL]`:
 1. Fix that part of `fit.json`: reword the evidence from its cited entries, cite the entry that really holds the fact, or turn it into a gap; copy a requirement or a deal-breaker's words from the job; set the verdict the rules above give; drop the job's details from the reason. Never edit the profile to make it pass.
 2. Run `fit` again. Allow at most **2 fixes** per item; if evidence still fails, mark that requirement `"gap": true`.
 
-## 6. Tell the user
+## 7. Tell the user
 
 - The verdict and the one-sentence reason.
-- Any deal-breakers, quoting the job.
+- Any deal-breakers, quoting the job, and any `[WARN]` from step 4.
 - How many requirements have evidence and which are gaps (list the gaps, and say which are skills they list without proof).
 - The path to `fit.html` to read the full report.
 

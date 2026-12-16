@@ -361,3 +361,24 @@ def test_a_certification_needs_no_issuer(tmp_path):
 
     assert validate(tmp_path) == []
     assert load_profile(tmp_path).get("scrum").issuer is None
+
+
+def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="""\
+        target_roles: [Product Manager]
+        title_keywords: [product, program]
+        max_years_required: 3
+        blocked_companies:
+          - {name: Initech, reason: Interviewed in 2025; the process was a mess}
+        remote_regions: [Worldwide, EMEA]
+        """)
+
+    preferences = load_profile(tmp_path).preferences
+    assert (preferences.title_keywords, preferences.max_years_required, preferences.remote_regions) == (["product", "program"], 3, ["Worldwide", "EMEA"])
+    assert (preferences.blocked_companies[0].name, preferences.blocked_companies[0].reason) == ("Initech", "Interviewed in 2025; the process was a mess")
+
+    write_profile(tmp_path, preferences="max_years_required: -1\nblocked_companies: [Initech]\n")
+    problems = validate(tmp_path)
+    assert [p.file for p in problems] == ["preferences.yaml", "preferences.yaml"]
+    assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
