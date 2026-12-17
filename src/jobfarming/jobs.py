@@ -38,9 +38,10 @@ def slug_for(company: str, role: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
+def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
+            fill_link: bool = True) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
-    overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link names the same posting, or if one has the same company and
+    overwritten, except that one saved without a link gains the link given (unless `fill_link` is False). It is already there if a saved job's link names the same posting, or if one has the same company and
     role, unless both have links naming different postings (one company can post one title twice, in two cities).
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
@@ -61,7 +62,7 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             state = load_job(folder)
             saved = posting_key(state.get("url"))
             if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
-                if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
+                if fill_link and key and not (isinstance(state.get("url"), str) and state["url"].strip()):
                     state["url"] = url
                     _write_state(folder, state)
                     return Job(slug, folder, created=False, link_added=True)

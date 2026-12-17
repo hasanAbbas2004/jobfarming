@@ -2,11 +2,13 @@
 tracker becomes a job, with its status. Profile facts are never taken from career-ops' files."""
 
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-from jobfarming.jobs import JobError, add_job, find_by_link, load_job, set_status, write_yaml
+from jobfarming.fetch import one_line
+from jobfarming.jobs import JobError, add_job, load_job, set_status
 
 
 class CareerOpsError(Exception):
@@ -55,6 +57,22 @@ def _status(text: str) -> str | None:
     return _STATUS_OF.get(text.replace("**", "").strip().lower())
 
 
+def _text(path: Path) -> str | None:
+    """A file's text, or None if it isn't text (a PDF, or text saved in another encoding than UTF-8)."""
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+
+
+def _must_read(path: Path) -> str:
+    text = _text(path)
+    if text is None:
+        raise CareerOpsError(f"{path} isn't saved as UTF-8 text, so it can't be read. Open it in a text editor, save it "
+                             "as UTF-8, then import again.")
+    return text
+
+
 def _tracker(folder: Path) -> Path:
     """career-ops' tracker in its folder: data/applications.md, or applications.md in an older install."""
     for tracker in (folder / "data" / "applications.md", folder / "applications.md"):
@@ -64,13 +82,16 @@ def _tracker(folder: Path) -> Path:
                          "Give the folder career-ops is installed in, the one with its data/ folder.")
 
 
+_CELL_EDGE = re.compile(r"(?<!\\)\|")  # a pipe in a cell is written \|
+
+
 def _rows(text: str) -> list[dict]:
     """The tracker's rows, each as {field: cell}, its columns found by their headers."""
     columns, rows = None, []
     for line in text.splitlines():
         if not line.startswith("|"):
             continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        cells = [one_line(cell.replace("**", "").replace("\\|", "|")) for cell in _CELL_EDGE.split(line.strip().strip("|"))]
         if columns is None:
             found = {_HEADERS[c.lower()]: i for i, c in enumerate(cells) if c.lower() in _HEADERS}
             if {"company", "role", "status"} <= found.keys():
@@ -88,20 +109,25 @@ def _rows(text: str) -> list[dict]:
 
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _URL = re.compile(r"^\*\*URL:\*\*\s*(https?://\S+)", re.MULTILINE)
+_POSTED = re.compile(r"\APosted:[^\n]*\n\s*")  # career-ops may note the day it was posted before a pointer
 _POINTER = re.compile(r"See (jds/[^\s/\\]+) for the full archive\b.*")
 
 
-def _inside(folder: Path, path: Path) -> Path | None:
-    """The file at `path`, if it is inside the career-ops folder: a link in the tracker never reads anything else."""
-    path = path.resolve()
+def _inside(folder: Path, base: Path, link: str) -> Path | None:
+    """The file `link` names from `base`, if it is inside the career-ops folder: a link in the tracker never reads
+    anything else. A link with a drive, a root or a network share is refused before any lookup, which on Windows would
+    reach out to that share."""
+    if PureWindowsPath(link).anchor or link.startswith(("/", "\\")):
+        return None
+    path = (base / link).resolve()
     return path if path.is_relative_to(folder.resolve()) and path.is_file() else None
 
 
 def _report(folder: Path, tracker: Path, report_cell: str) -> str:
     """The text of the row's report, or nothing if it has none."""
     link = _LINK.search(report_cell)
-    report = link and _inside(folder, tracker.parent / link.group(1))
-    return report.read_text(encoding="utf-8") if report else ""
+    report = link and _inside(folder, tracker.parent, link.group(1))
+    return (_text(report) or "") if report else ""
 
 
 def _description(folder: Path, report: str) -> str:
@@ -117,10 +143,10 @@ def _description(folder: Path, report: str) -> str:
         else:
             section.append(line)
     body = "\n".join(section or []).strip()
-    pointer = _POINTER.fullmatch(body)
+    pointer = _POINTER.fullmatch(_POSTED.sub("", body, count=1))
     if pointer:
-        saved = _inside(folder, folder / pointer.group(1))
-        body = saved.read_text(encoding="utf-8").strip() if saved else ""
+        saved = pointer.group(1).lower().endswith((".md", ".txt")) and _inside(folder, folder, pointer.group(1))  # not a PDF
+        body = ((_text(saved) or "") if saved else "").strip()
     return body + "\n" if body else ""
 
 
@@ -148,47 +174,79 @@ def _number(text: str) -> int | None:
 
 def _ledger(tracker: Path) -> dict[int, list[tuple[date, str | None, str | None, str]]]:
     """career-ops' status changes (status-log.tsv, next to the tracker), by row number, oldest first: each
-    (day, from, to, note), with the statuses as jobfarming's or None. A line that can't be read is left out."""
+    (day, from, to, note), with the statuses as jobfarming's or None. Replayed as career-ops does, in the file's order:
+    a change to `-` takes back the row's last one, and a `correction` replaces the last change to the same status.
+    A line that can't be read is left out."""
     path = tracker.parent / "status-log.tsv"
     changes = {}
     if not path.is_file():
         return changes
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _must_read(path).splitlines():
         cells = line.split("\t") + [""] * 6
-        num, day = _number(cells[0]), _day(cells[1])
+        num, day, to = _number(cells[0]), _day(cells[1]), cells[3].strip()
         if num is None or day is None:
             continue
-        changes.setdefault(num, []).append((day, _status(cells[2]), _status(cells[3]), cells[5].strip()))
-    for rows in changes.values():
-        rows.sort(key=lambda change: change[0])
-    return changes
+        timeline = changes.setdefault(num, [])
+        if to == "-":
+            if timeline:
+                timeline.pop()
+            continue
+        change = [day, _status(cells[2]), _status(to), one_line(cells[5]), to.lower()]
+        same = [c for c in timeline if c[4] == change[4]]
+        if cells[4].strip() == "correction" and same:
+            same[-1][0] = day
+            same[-1][3] = change[3] or same[-1][3]
+            continue
+        timeline.append(change)
+    return {num: [tuple(c[:4]) for c in sorted(timeline, key=lambda c: c[0])] for num, timeline in changes.items()}
 
 
-def _history(row: dict, changes: list, status: str, today: date) -> list[tuple[date, str, str]]:
+_UNDATED = "As in career-ops' tracker, whose log doesn't say when: this is the last day it records."
+
+
+def _history(row: dict, changes: list, status: str | None, today: date) -> list[tuple[date, str, str]]:
     """The job's history as (day, status, note): one entry for each status change in the ledger, from the status it
-    left first, dated the tracker's day; or, with none, the tracker's status on its day. The tracker has the last word."""
+    left first, dated the tracker's day; or, with none, the tracker's status on its day. The tracker's status has the
+    last word, dated the last day career-ops records; one career-ops doesn't have (None) keeps the ledger's last one,
+    or is Evaluated."""
     day = _day(row.get("date", "")) or today
     steps = []
     if changes and changes[0][1]:
         steps.append((day, changes[0][1], ""))
     steps += [(when, to, note) for when, _, to, note in changes if to]
-    if not steps or steps[-1][1] != status:
-        steps.append((day if not steps else today, status, ""))
+    if not steps:
+        return [(day, status or "Evaluated", "")]
+    if status and steps[-1][1] != status:
+        steps.append((max(day, steps[-1][0]), status, _UNDATED))
     return steps
 
 
-def _import_note(row: dict, no_text: bool, unknown_status: str | None) -> str:
-    score = row.get("score", "").replace("**", "").strip()
-    where = f"row {row.get('num', '').strip()}" + (f", score {score}" if score[:1].isdigit() else "")
-    parts = [f"Imported from career-ops ({where})."]
+def _import_note(row: dict, no_text: bool, unknown_status: str | None, status: str) -> str:
+    num, score = row.get("num", "").strip(), row.get("score", "").strip()
+    where = ", ".join(([f"row {num}"] if num else []) + ([f"score {score}"] if score[:1].isdigit() else []))
+    parts = [f"Imported from career-ops ({where})." if where else "Imported from career-ops."]
     notes = row.get("notes", "").strip()
     if notes:
         parts.append(f"Its notes there: {notes}" + ("" if notes[-1] in ".!?" else "."))
     if unknown_status:
-        parts.append(f"Its status there was `{unknown_status}`, so it was imported as Evaluated.")
+        parts.append(f"Its status there was `{unknown_status}`, so it was imported as {status}"
+                     + (", the last one its log records." if status != "Evaluated" else "."))
     if no_text:
         parts.append("No posting text was found there: paste it into description.txt before a fit report.")
     return " ".join(parts)
+
+
+def _already_saved(job, status: str) -> str:
+    """Why a row was skipped: its job is already saved. If the saved job's status isn't career-ops', how to match it."""
+    reason = f"already saved as {job.slug}"
+    try:
+        here = load_job(job.folder).get("status")
+    except JobError:
+        return reason
+    if here == status:
+        return reason
+    here = f"is {here} here" if here else "has no status here"
+    return f"{reason}, which {here} but is {status} in career-ops: run `jobfarming status {job.slug} {status}` to match"
 
 
 @dataclass(frozen=True)
@@ -199,7 +257,7 @@ class Imported:
     role: str
     status: str
     no_text: bool  # no posting text was found, so its description is empty
-    unknown_status: str | None  # the tracker's status, when it isn't one career-ops has, so the job is Evaluated
+    unknown_status: str | None  # the tracker's status, when it isn't one career-ops has: the ledger's last, or Evaluated
 
 
 @dataclass(frozen=True)
@@ -221,10 +279,12 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
     report, and a history from its status changes."""
     today = today or date.today()
     folder = Path(path)
+    if folder.name.lower() == "data" and (folder.parent / "data" / "applications.md").is_file():
+        folder = folder.parent  # its data/ folder, given for the install: its reports are beside it, not in it
     tracker = _tracker(folder)
     ledger = _ledger(tracker)
     report = ImportReport()
-    for row in _rows(tracker.read_text(encoding="utf-8")):
+    for row in _rows(_must_read(tracker)):
         num = row.get("num", "").strip()
         blank = next((what for what in ("company", "role") if not row[what].strip()), None)
         if blank:
@@ -234,26 +294,25 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         report_text = _report(folder, tracker, row.get("report", ""))
         text, url = _description(folder, report_text), _link(row, report_text)
         status = _status(row["status"])
-        unknown = None if status else row["status"].replace("**", "").strip()
-        status = status or "Evaluated"
+        unknown = None if status else row["status"]
         steps = _history(row, ledger.get(_number(row.get("num", "")), []), status, today)
-        # The link goes in only once the job is new: add_job would give it to a job already saved without one.
-        try:
-            job = find_by_link(root, url) or add_job(root, row["company"], row["role"], text, today=steps[0][0])
+        status = steps[-1][1]
+        try:  # a job already saved is never changed, not even to add its link
+            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, fill_link=False)
         except JobError as e:
             report.skipped.append(Skipped(num, row["company"], row["role"], str(e)))
             continue
         if not job.created:
-            report.skipped.append(Skipped(num, row["company"], row["role"], f"already saved as {job.slug}"))
+            report.skipped.append(Skipped(num, row["company"], row["role"], _already_saved(job, status)))
             continue
-        if url:
-            state = load_job(job.folder)
-            state["url"] = url
-            write_yaml(job.folder / "state.yaml", state)
-        for i, (day, name, note) in enumerate(steps):
-            if i == 0:
-                note = " ".join(part for part in (_import_note(row, not text, unknown), note) if part)
-            set_status(job.folder, name, note or None, today=day)
+        try:
+            for i, (day, name, note) in enumerate(steps):
+                if i == 0:
+                    note = " ".join(part for part in (_import_note(row, not text, unknown, status), note) if part)
+                set_status(job.folder, name, note or None, today=day)
+        except BaseException:  # a job saved without its history would be skipped by the next import, never completed
+            shutil.rmtree(job.folder, ignore_errors=True)
+            raise
         report.imported.append(Imported(num, job.slug, row["company"], row["role"], status,
                                         not text, unknown))
     return report

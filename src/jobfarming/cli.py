@@ -597,9 +597,9 @@ def _import_career_ops(root: Path, path: str) -> int:
             print(f"[NOTE] {name} has no posting text: paste it into data/jobs/{job.slug}/description.txt before its fit report.")
         if job.unknown_status:
             print(f"[NOTE] {name} was `{one_line(job.unknown_status)}` in career-ops, which jobfarming has no status for, so it "
-                  f"is Evaluated: set it with `jobfarming status {job.slug} <status>`.")
+                  f"is {job.status}: set it with `jobfarming status {job.slug} <status>`.")
     for row in report.skipped:
-        print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {row.reason}")
+        print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
     summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
     if report.skipped:
         rows = len(report.skipped)

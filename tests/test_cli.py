@@ -1198,3 +1198,32 @@ def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tm
 
     assert main(["import-career-ops", str(tmp_path / "nowhere")]) == 1
     assert capsys.readouterr().out.startswith("[FAIL] There's no career-ops tracker in ")
+
+
+def test_import_career_ops_prints_no_control_characters_from_the_tracker_and_says_how_to_fix_a_failed_write(
+        tmp_path, monkeypatch, capsys):
+    import jobfarming.jobs
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    tracker = source / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8") + "| 6 | 2026-11-06 | \x1b[2J | Wiper\x1b[31m | 1/5 | Applied |\n",
+                       encoding="utf-8")
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "[SKIP] Row 6, " in out
+
+    def locked(src, dst):
+        raise PermissionError(13, "Permission denied", str(dst))
+
+    monkeypatch.setattr(jobfarming.jobs.os, "replace", locked)
+    shutil.rmtree(tmp_path / "repo" / "data" / "jobs")
+    assert main(["import-career-ops", str(source)]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL] Can't read or write ")
+    assert "a second import skips them" in out

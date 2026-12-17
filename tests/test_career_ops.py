@@ -135,7 +135,9 @@ def test_a_job_the_user_already_saved_is_left_as_it_is(root, career_ops):
 
     report = import_career_ops(root, career_ops, today=TODAY)
 
-    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-backend-engineer")]
+    assert [(job.row, job.reason) for job in report.skipped] == [(
+        "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
+             "run `jobfarming status acme-backend-engineer Applied` to match")]
     assert {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name} == before
 
 
@@ -151,7 +153,7 @@ def test_a_job_saved_from_the_same_posting_under_other_names_counts_as_already_s
 
     report = import_career_ops(root, career_ops, today=TODAY)
 
-    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer")]
+    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
     assert not (jobs_folder(root) / "acme-backend-engineer").exists()
 
 
@@ -190,3 +192,269 @@ def test_a_row_that_cant_be_saved_is_skipped_with_the_reason_and_the_rest_are_im
     assert len(report.imported) == 5
     assert [(job.row, job.role, job.reason) for job in report.skipped] == [
         ("6", "Analyst", "it has no company, and a job needs one: add it in the tracker, then import again")]
+
+
+def test_a_tracker_and_ledger_saved_with_a_byte_order_mark_are_read_as_usual(root, career_ops):
+    for name in ("applications.md", "status-log.tsv"):
+        path = career_ops / "data" / name
+        path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5
+    assert [entry["status"] for entry in history(root, "acme-backend-engineer")] == ["Evaluated", "Applied"]
+
+
+def test_a_report_or_saved_posting_that_isnt_text_gives_a_job_with_no_posting_text_and_the_rest_import(root, career_ops):
+    (career_ops / "reports" / "001-acme-2026-11-01.md").write_bytes("Café de l'équipe\n".encode("cp1252"))
+    (career_ops / "jds" / "003-initech-platform-engineer.pdf").write_bytes(b"%PDF-1.7\n\xff\xfe binary")
+    report_3 = career_ops / "reports" / "003-initech-2026-11-03.md"
+    report_3.write_text(report_3.read_text(encoding="utf-8").replace(".txt for", ".pdf for"), encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5
+    assert {job.slug for job in report.imported if job.no_text} >= {"acme-backend-engineer", "initech-platform-engineer"}
+
+
+def test_a_tracker_that_isnt_utf8_says_to_save_it_as_utf8(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_bytes(tracker.read_text(encoding="utf-8").replace("Geo blocker", "Géo").replace("✅", "y")
+                        .replace("❌", "n").encode("cp1252"))
+
+    with pytest.raises(CareerOpsError, match="UTF-8"):
+        import_career_ops(root, career_ops, today=TODAY)
+
+
+def add_row(career_ops: Path, row: str) -> None:
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8") + row + "\n", encoding="utf-8")
+
+
+def add_report(career_ops: Path, name: str, url: str, text: str = "The posting.") -> None:
+    (career_ops / "reports" / name).write_text(
+        f"# Evaluation\n\n**URL:** {url}\n\n## Job Description (archived verbatim)\n\n{text}\n\n## Machine Summary\n",
+        encoding="utf-8")
+
+
+def test_two_rows_with_the_same_company_and_role_but_different_postings_are_two_jobs(root, career_ops):
+    add_report(career_ops, "006-acme.md", "https://job-boards.greenhouse.io/acme/jobs/2002")
+    add_row(career_ops, "| 6 | 2026-11-06 | Acme | Backend Engineer | 4.0/5 | Evaluated | ❌ | [006](../reports/006-acme.md) |  |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert report.skipped == []
+    assert state(root, "acme-backend-engineer-2")["url"] == "https://job-boards.greenhouse.io/acme/jobs/2002"
+
+
+def test_the_ledger_is_replayed_as_career_ops_does_oldest_first_with_its_retractions_and_corrections(root, career_ops):
+    (career_ops / "data" / "status-log.tsv").write_text("".join(f"{line}\n" for line in [
+        "3\t2026-11-10\tApplied\tInterview\tset-status\tfirst round booked",  # out of date order
+        "3\t2026-11-04\tEvaluated\tApplied\tset-status\t",
+        "3\t2026-11-12\tApplied\tInterview\tcorrection\t",  # the interview was booked on the 12th
+        "1\t2026-11-03\tEvaluated\tApplied\tset-status\t",
+        "1\t2026-11-05\tApplied\tOffer\tset-status\t",
+        "1\t2026-11-06\t-\t-\tset-status\tmis-click",  # takes back the Offer
+        "3\tnot-a-date\tApplied\tOffer\tset-status\t",
+        "junk line",
+        "3\t2026-11-13\tInterview\tWhatever\tset-status\t",
+    ]), encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert [(e["date"], e["status"], e.get("note")) for e in history(root, "initech-platform-engineer")] == [
+        ("2026-11-03", "Evaluated", "Imported from career-ops (row 3, score 3.8/5)."),
+        ("2026-11-04", "Applied", None),
+        ("2026-11-12", "Interview", "first round booked"),
+    ]
+    assert [(e["date"], e["status"]) for e in history(root, "acme-backend-engineer")] == [
+        ("2026-11-01", "Evaluated"), ("2026-11-03", "Applied")]
+
+
+def set_cell(career_ops: Path, old: str, new: str) -> None:
+    tracker = career_ops / "data" / "applications.md"
+    text = tracker.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    tracker.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_a_tracker_status_the_ledger_doesnt_record_comes_last_dated_the_last_day_career_ops_records(root, career_ops):
+    set_cell(career_ops, "| 4.2/5 | Applied |", "| 4.2/5 | Offer |")  # the ledger ends at Applied, on 2026-11-03
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert history(root, "acme-backend-engineer") == [
+        {"date": "2026-11-01", "status": "Evaluated",
+         "note": "Imported from career-ops (row 1, score 4.2/5). Its notes there: Referred by a former colleague."},
+        {"date": "2026-11-03", "status": "Applied"},
+        {"date": "2026-11-03", "status": "Offer",
+         "note": "As in career-ops' tracker, whose log doesn't say when: this is the last day it records."},
+    ]
+
+
+def test_a_status_career_ops_does_not_have_keeps_the_last_one_its_ledger_records(root, career_ops):
+    with (career_ops / "data" / "status-log.tsv").open("a", encoding="utf-8") as ledger:
+        ledger.write("5\t2026-11-06\tEvaluated\tApplied\tset-status\t\n")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [(e["date"], e["status"]) for e in history(root, "hooli-product-manager")] == [
+        ("2026-11-05", "Evaluated"), ("2026-11-06", "Applied")]
+    assert "Its status there was `Thinking about it`, so it was imported as Applied, the last one its log records." in (
+        history(root, "hooli-product-manager")[0]["note"])
+    assert [(job.status, job.unknown_status) for job in report.imported if job.slug == "hooli-product-manager"] == [
+        ("Applied", "Thinking about it")]
+
+
+def test_an_import_stopped_by_a_failed_write_leaves_no_half_saved_job_so_a_second_import_completes_it(
+        root, career_ops, monkeypatch):
+    import jobfarming.jobs
+
+    real_replace, writes = jobfarming.jobs.os.replace, []
+
+    def failing_replace(src, dst):  # the file system: Globex's status write fails, as a locked file would
+        writes.append(dst)
+        if len(writes) == 5:  # Acme: saved, Evaluated, Applied; Globex: saved, then this
+            raise PermissionError(13, "the file is locked", str(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(jobfarming.jobs.os, "replace", failing_replace)
+    with pytest.raises(PermissionError):
+        import_career_ops(root, career_ops, today=TODAY)
+    monkeypatch.setattr(jobfarming.jobs.os, "replace", real_replace)
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [row.reason for row in report.skipped] == ["already saved as acme-backend-engineer"]  # saved whole before
+    assert len(report.imported) == 4
+    assert state(root, "globex-data-engineer")["status"] == "Discarded"
+
+
+def test_giving_career_ops_data_folder_imports_from_the_folder_it_is_in(root, career_ops):
+    report = import_career_ops(root, career_ops / "data", today=TODAY)
+
+    assert [job.slug for job in report.imported if job.no_text] == ["umbrella-ml-engineer", "hooli-product-manager"]
+    assert state(root, "acme-backend-engineer")["url"] == "https://job-boards.greenhouse.io/acme/jobs/1001"
+
+
+def test_a_tracker_in_data_wins_over_an_old_one_left_at_the_top_of_the_folder(root, career_ops):
+    (career_ops / "applications.md").write_text(
+        "| # | Date | Company | Role | Score | Status |\n|---|---|---|---|---|---|\n| 1 | 2026-01-01 | Old | Gone | 1/5 | SKIP |\n",
+        encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5
+    assert not (jobs_folder(root) / "old-gone").exists()
+
+
+@pytest.mark.parametrize("link", ["../../secret.md", "{secret}", "//server/share/secret.md"])
+def test_a_report_link_that_leads_outside_the_career_ops_folder_is_never_read(root, career_ops, tmp_path, link):
+    secret = tmp_path / "secret.md"
+    secret.write_text("## Job Description\n\nSECRET\n\n## Machine Summary\n", encoding="utf-8")
+    set_cell(career_ops, "[001](../reports/001-acme-2026-11-01.md)", f"[001]({link.format(secret=secret.as_posix())})")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "acme-backend-engineer") == ""
+    assert "acme-backend-engineer" in {job.slug for job in report.imported if job.no_text}
+
+
+def test_a_pointer_to_the_saved_posting_may_follow_a_posted_line(root, career_ops):
+    report_3 = career_ops / "reports" / "003-initech-2026-11-03.md"
+    report_3.write_text(report_3.read_text(encoding="utf-8").replace("See jds/", "Posted: 2026-10-30\n\nSee jds/"),
+                        encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "initech-platform-engineer").startswith("Platform Engineer at Initech\n")
+
+
+def test_a_pointer_to_a_saved_posting_that_is_gone_gives_no_posting_text(root, career_ops):
+    (career_ops / "jds" / "003-initech-platform-engineer.txt").unlink()
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "initech-platform-engineer") == ""
+    assert "initech-platform-engineer" in {job.slug for job in report.imported if job.no_text}
+
+
+def test_a_posting_that_mentions_a_saved_file_is_kept_as_it_is(root, career_ops):
+    add_report(career_ops, "006-vandelay.md", "(pasted)",
+               "Importer at Vandelay.\nSee jds/other.txt for the full archive of our openings.")
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay | Importer | 3.0/5 | Applied | ❌ | [006](../reports/006-vandelay.md) |  |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "vandelay-importer") == (
+        "Importer at Vandelay.\nSee jds/other.txt for the full archive of our openings.\n")
+
+
+def test_tracker_rows_are_read_as_career_ops_writes_them(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8").replace("|---|------|", "|:--|:----:|"), encoding="utf-8")
+    add_row(career_ops, r"| **6** | 2026-11-06 | Vandelay | Importer \| Exporter | 3.0/5 | **Maybe** | ❌ | — | Call back! |")
+    add_row(career_ops, "| 7 | 2026-11-07 | Kramerica | Intern | 2.0/5 | Applied |")  # its last cells left off
+    add_row(career_ops, "|  | 2026-11-08 | Pendant | Editor | 2.0/5 | Applied | ❌ | — |  |")
+    with (career_ops / "data" / "status-log.tsv").open("a", encoding="utf-8") as ledger:
+        ledger.write("6\t2026-11-07\tEvaluated\tApplied\tset-status\t\n")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 8
+    assert state(root, "vandelay-importer-exporter")["role"] == "Importer | Exporter"
+    assert history(root, "vandelay-importer-exporter")[0]["note"] == (
+        "Imported from career-ops (row 6, score 3.0/5). Its notes there: Call back! Its status there was `Maybe`, so "
+        "it was imported as Applied, the last one its log records. No posting text was found there: paste it into "
+        "description.txt before a fit report.")
+    assert state(root, "kramerica-intern")["status"] == "Applied"
+    assert history(root, "pendant-editor")[0]["note"].startswith("Imported from career-ops (score 2.0/5). No posting text")
+
+
+def test_a_url_column_in_the_tracker_gives_the_job_its_link(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    lines = tracker.read_text(encoding="utf-8").splitlines()
+    links = {"5": "https://jobs.lever.co/hooli/abc", "4": "(pasted)"}
+    lines = [line + (" URL |" if line.startswith("| #") else " --- |" if line.startswith("|--")
+                     else f" {links.get(line.split('|')[1].strip(), '')} |" if line.startswith("|") else "")
+             for line in lines]
+    tracker.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "hooli-product-manager")["url"] == "https://jobs.lever.co/hooli/abc"
+    assert "url" not in state(root, "umbrella-ml-engineer")
+
+
+def test_a_header_without_a_status_column_is_not_the_trackers_header(root, career_ops):
+    (career_ops / "data" / "applications.md").write_text(
+        "| # | Date | Company | Role |\n|---|---|---|---|\n| 1 | 2026-11-01 | Acme | Engineer |\n", encoding="utf-8")
+
+    with pytest.raises(CareerOpsError, match="header row"):
+        import_career_ops(root, career_ops, today=TODAY)
+
+
+@pytest.mark.parametrize("company, role, reason", [
+    ("Vandelay", "", "it has no role, and a job needs one"),
+    ("株式会社", "Engineer", "Latin letters"),
+])
+def test_a_row_jobfarming_cant_name_a_job_from_is_skipped_with_the_fix(root, career_ops, company, role, reason):
+    add_row(career_ops, f"| 6 | 2026-11-06 | {company} | {role} | 3.0/5 | Evaluated | ❌ | — |  |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5
+    assert [row.row for row in report.skipped] == ["6"]
+    assert reason in report.skipped[0].reason
+
+
+def test_a_job_saved_with_another_status_says_how_to_match_career_ops(root, career_ops):
+    from jobfarming.jobs import set_status
+
+    set_status(add_job(root, "Globex", "Data Engineer", "Text.\n").folder, "Applied", today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [row.reason for row in report.skipped] == [
+        "already saved as globex-data-engineer, which is Applied here but is Discarded in career-ops: "
+        "run `jobfarming status globex-data-engineer Discarded` to match"]
