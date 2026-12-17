@@ -126,7 +126,7 @@ deal_breakers:
   - Roles limited to a country I can't work in
   - Pay below my minimum
 # Search filters (all optional), checked by `jobfarming filters` before a job's fit is judged:
-title_keywords: [product, program]   # a title with none of these gets a warning (and, later, the discovery scan skips it); each matches at the start of a word, so `AI` isn't in "Retail"
+title_keywords: [product, program]   # a title with none of these gets a warning in a fit report, and is skipped by a scan; each matches at the start of a word, so `AI` isn't in "Retail"
 max_years_required: 3                # a job that clearly requires more years of experience gets a Skip
 blocked_companies:                   # a job from one of these gets a Skip (case, accents, spaces, punctuation and a suffix like Inc or Technologies don't matter)
   - {name: Initech, reason: Interviewed in 2025; the process was a mess}

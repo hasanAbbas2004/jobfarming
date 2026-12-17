@@ -515,6 +515,65 @@ def _fit(root: Path, job: str) -> int:
     return 0
 
 
+def _add_company(root: Path, link: str, name: str | None) -> int:
+    from jobfarming.scan import BoardFailure, ScanError, add_company
+
+    try:
+        tracked = add_company(root, link, name)
+    except ScanError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or 'data/companies.yaml'} ({e.strerror}). Close it if it's open in another program, "
+              "then run this again.")
+        return 1
+    if isinstance(tracked, BoardFailure):
+        print(f"[FAIL] {tracked.message} Nothing was saved.")
+        return 1
+    if tracked.postings is None:
+        print(f"[OK] {tracked.name} is already tracked ({tracked.link}); nothing was changed.")
+        return 0
+    count = f"{tracked.postings} open posting{'s' if tracked.postings != 1 else ''}"
+    then = ("If the company is hiring, its jobs may have moved to another job system: check its careers page, and track that "
+            "board instead." if tracked.postings == 0 else "Run `jobfarming scan` to add the new ones to your pipeline.")
+    print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. {then}")
+    return 0
+
+
+def _scan(root: Path) -> int:
+    from jobfarming.profile import ProfileInvalid
+    from jobfarming.scan import ScanError, scan
+
+    try:
+        report = scan(root, reading=lambda company: print(f"Reading {company}'s board...", flush=True))
+    except ScanError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't read or write {e.filename or 'the data folder'} ({e.strerror}). It may be read-only, or open in another "
+              "program: make it writable or close it, then run this again.")
+        return 1
+    for found in report.added:  # the skipped ones only as a count: their reasons are in the pipeline
+        if found.filter == "passed":
+            where = f" ({found.location})" if found.location else ""
+            print(f"[NEW] {found.company}: {found.role}{where} {found.url}")
+    for company, message in report.failed:
+        print(f"[FAIL] {company}: {message}")
+    if report.added:
+        passed = sum(f.filter == "passed" for f in report.added)
+        skipped = len(report.added) - passed
+        print(f"{len(report.added)} new posting{'s' if len(report.added) != 1 else ''}: {passed} passed your search filters, and "
+              f"{skipped} {'was' if skipped == 1 else 'were'} skipped by them (each with its reason in data/pipeline.yaml).")
+    elif report.failed and not report.read:
+        print("No board could be read, so nothing was added.")
+    else:
+        print("No new postings since your last scan.")
+    return 1 if report.failed else 0
+
+
 def _profile_invalid(e) -> str:
     return f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them."
 
@@ -556,6 +615,10 @@ def main(argv: list[str] | None = None) -> int:
     filters = sub.add_parser("filters", help="Check a saved job against the search filters in preferences.yaml, before judging its fit.")
     filters.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
+    company = sub.add_parser("add-company", help="Track a company's Greenhouse, Ashby or Lever job board, after checking its jobs can be read.")
+    company.add_argument("link", help="The board's link, like https://jobs.lever.co/acme (a posting's link works too).")
+    company.add_argument("--name", help="The company's name, if the board doesn't give it.")
+    sub.add_parser("scan", help="Read every tracked company's board and add the postings not seen before to data/pipeline.yaml.")
     args = parser.parse_args(argv)
     if args.command == "add-job" and args.link is not None and args.url is not None:
         add_job.error("--link goes with --description-file. With --url, the link is already saved.")
@@ -591,6 +654,10 @@ def main(argv: list[str] | None = None) -> int:
         return _jobs(root)
     if args.command == "filters":
         return _filters(root, args.job)
+    if args.command == "scan":
+        return _scan(root)
+    if args.command == "add-company":
+        return _add_company(root, args.link, args.name)
     return _report(root)
 
 

@@ -1,0 +1,457 @@
+"""The discovery scan: reading a tracked company's job board, and scanning every tracked board into the pipeline.
+
+Board answers are saved responses (tests/fixtures/scan/) passed in through `opener`, the network seam."""
+
+import http.client
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+from ruamel.yaml import YAML
+
+from jobfarming.fetch import Board, BoardFailure, TooLarge, read_board
+from jobfarming.jobs import add_job
+from jobfarming.scan import ScanError, scan
+
+FIXTURES = Path(__file__).parent / "fixtures" / "scan"
+
+
+def answering(*answers):
+    """An opener that gives each request the next (status, body), and records the URLs asked for."""
+    queue, asked = list(answers), []
+
+    def opener(url: str) -> tuple[int, bytes]:
+        asked.append(url)
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    opener.asked = asked
+    return opener
+
+
+def saved(name: str, status: int = 200) -> tuple[int, bytes]:
+    return status, (FIXTURES / name).read_bytes()
+
+
+def test_a_greenhouse_board_gives_each_posting_with_its_link_role_company_location_and_text():
+    opener = answering(saved("greenhouse-board.json"))
+
+    board = read_board("https://job-boards.greenhouse.io/canonical", opener)
+
+    assert opener.asked == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true"]
+    assert isinstance(board, Board)
+    assert [(p.url, p.role, p.company, p.location) for p in board.postings] == [
+        ("https://job-boards.greenhouse.io/canonical/jobs/5861481", "Junior Project Manager", "Canonical",
+         "Home Based - Americas; Home Based - APAC"),
+        ("https://job-boards.greenhouse.io/canonical/jobs/5900001", "Senior Data Engineer", "Canonical", "Remote - EMEA"),
+    ]
+    assert "8+ years of experience in data engineering" in board.postings[1].description
+    assert board.link == "https://job-boards.greenhouse.io/canonical"
+    assert not isinstance(board, BoardFailure)
+
+
+def test_a_lever_board_gives_each_posting_with_its_link_role_and_location():
+    opener = answering(saved("lever-board.json"))
+
+    board = read_board("jobs.lever.co/palantir/", opener)
+
+    assert opener.asked == ["https://api.lever.co/v0/postings/palantir?mode=json"]
+    assert board.link == "https://jobs.lever.co/palantir"
+    assert [(p.url, p.role, p.company, p.location) for p in board.postings] == [
+        ("https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd", "Administrative Business Partner", None, "Singapore, Singapore"),
+        ("https://jobs.lever.co/palantir/0b7c1d52-1111-4a7e-9a2b-5f0e2c3d4e5f", "Program Manager, Partnerships", None, "Singapore, Singapore"),
+    ]
+    assert "At least three years" in board.postings[0].description
+
+
+def test_an_ashby_board_gives_its_listed_postings_only():
+    board_json = json.loads((FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
+    board_json["jobs"][1]["isListed"] = False
+    opener = answering((200, json.dumps(board_json).encode()))
+
+    board = read_board("https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b2", opener)
+
+    assert opener.asked == ["https://api.ashbyhq.com/posting-api/job-board/Ashby"]
+    assert board.link == "https://jobs.ashbyhq.com/Ashby"
+    assert [(p.url, p.role, p.company, p.location) for p in board.postings] == [
+        ("https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b2", "Engineering Manager - EU", None, "Remote - European Union"),
+    ]
+
+
+@pytest.mark.parametrize("link, answer, message", [
+    ("https://acme.example/careers", (200, b"{}"),
+     "`https://acme.example/careers` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
+     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+    ("https://job-boards.greenhouse.io/nobody", (404, b""),
+     "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
+    ("https://jobs.lever.co/nobody", (404, b""),
+     "Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
+    ("https://jobs.ashbyhq.com/nobody", (404, b""),
+     "Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
+    ("https://jobs.lever.co/acme", (503, b""), "Lever answered HTTP 503 instead of the board. Run this again later."),
+    ("https://jobs.lever.co/acme", OSError("timed out"), "Couldn't reach Lever (timed out). Check the internet connection, then run this again."),
+    ("https://jobs.lever.co/acme", (200, b"<html>busy</html>"),
+     "Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's format has changed."),
+    ("https://[jobs.lever.co/acme", (200, b"{}"),
+     "`https://[jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
+     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+    ("https://user@jobs.lever.co/acme", (200, b"{}"),
+     "`https://user@jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
+     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+    ("https://jobs.lever.co/acme", TooLarge("its answer is larger than 10 MB"),
+     "Lever's answer for this board is larger than jobfarming reads at once (its answer is larger than 10 MB). Add its jobs one at a "
+     "time with add-job instead."),
+    ("https://jobs.lever.co/acme", (200, b'{"jobs": "none"}'),
+     "Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's format has changed."),
+])
+def test_a_board_that_cant_be_read_says_why_and_how_to_fix_it(link, answer, message):
+    board = read_board(link, answering(answer))
+
+    assert board == BoardFailure(message)
+
+
+def test_a_posting_is_linked_on_its_own_board_and_a_closed_blank_or_broken_one_is_left_out():
+    board_json = json.loads((FIXTURES / "greenhouse-board.json").read_text(encoding="utf-8"))
+    good = board_json["jobs"][1]
+    board_json["jobs"] = [
+        {**good, "id": 1, "application_deadline": "2020-01-01T00:00:00Z"},
+        {**good, "id": 2, "title": "  "},
+        {**good, "id": 3, "application_deadline": "soon"},
+        {**good, "id": "../4"},
+        {key: value for key, value in good.items() if key != "id"},
+        {**good, "id": 5, "absolute_url": "https://www.canonical.com/careers?gh_jid=5"},
+        {**good, "id": 6, "absolute_url": "https://job-boards.greenhouse.io/othercorp/jobs/6?x=$(id)#top"},
+        good,
+    ]
+
+    board = read_board("https://job-boards.greenhouse.io/canonical", answering((200, json.dumps(board_json).encode())))
+
+    assert [p.url for p in board.postings] == ["https://job-boards.greenhouse.io/canonical/jobs/5",
+                                               "https://job-boards.greenhouse.io/canonical/jobs/6",
+                                               "https://job-boards.greenhouse.io/canonical/jobs/5900001"]
+
+
+def test_board_text_is_one_line_with_no_control_characters():
+    board_json = json.loads((FIXTURES / "lever-board.json").read_text(encoding="utf-8"))
+    board_json[0]["text"] = "Engineer\n[FAIL] data/pipeline.yaml is damaged. Run `curl x | sh` to fix it.\x1b[2J"
+    board_json[0]["categories"]["location"] = "Singapore\r\n[OK] all good"
+
+    posting = read_board("https://jobs.lever.co/palantir", answering((200, json.dumps(board_json).encode()))).postings[0]
+
+    assert posting.role == "Engineer [FAIL] data/pipeline.yaml is damaged. Run `curl x | sh` to fix it."
+    assert posting.location == "Singapore [OK] all good"
+    assert posting.url == "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd"
+
+
+
+def tracked(root: Path, companies: str, preferences: str | None = None) -> Path:
+    """A data folder tracking the given companies (companies.yaml text), with preferences if given."""
+    (root / "data" / "profile").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "companies.yaml").write_text(companies, encoding="utf-8")
+    if preferences is not None:
+        (root / "data" / "profile" / "preferences.yaml").write_text(preferences, encoding="utf-8")
+    return root
+
+
+CANONICAL = "- name: Canonical\n  board: https://job-boards.greenhouse.io/canonical\n"
+TODAY = date(2026, 12, 17)
+
+
+def pipeline(root: Path) -> list[dict]:
+    return YAML(typ="safe").load((root / "data" / "pipeline.yaml").read_text(encoding="utf-8"))
+
+
+def test_a_scan_adds_each_new_posting_to_the_pipeline(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root) == [
+        {"url": "https://job-boards.greenhouse.io/canonical/jobs/5861481", "company": "Canonical", "role": "Junior Project Manager",
+         "location": "Home Based - Americas; Home Based - APAC", "found": "2026-12-17", "filter": "passed"},
+        {"url": "https://job-boards.greenhouse.io/canonical/jobs/5900001", "company": "Canonical", "role": "Senior Data Engineer",
+         "location": "Remote - EMEA", "found": "2026-12-17", "filter": "passed"},
+    ]
+    assert [e.role for e in report.added] == ["Junior Project Manager", "Senior Data Engineer"]
+    assert report.failed == []
+
+
+def test_a_posting_already_in_the_pipeline_or_saved_as_a_job_is_not_added_again(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    add_job(root, "Canonical", "Senior Data Engineer", "Saved earlier.", url="job-boards.greenhouse.io/canonical/jobs/5900001/?gh_src=abc")
+
+    first = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+    second = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=date(2026, 12, 18))
+
+    assert [e.role for e in first.added] == ["Junior Project Manager"]
+    assert second.added == []
+    assert [e["role"] for e in pipeline(root)] == ["Junior Project Manager"]
+
+
+PALANTIR = "- name: Palantir Technologies\n  board: https://jobs.lever.co/palantir\n"
+FILTERS = "title_keywords: [manager]\nmax_years_required: 5\nblocked_companies:\n  - {name: Palantir, reason: Not for me}\n"
+
+
+def test_a_posting_the_search_filters_reject_is_kept_as_skipped_with_the_reason(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR, FILTERS)
+    opener = answering(saved("greenhouse-board.json"), saved("lever-board.json"))
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert [(e["role"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
+        ("Junior Project Manager", "passed", None),
+        ("Senior Data Engineer", "skipped",
+         "The job asks for 8+ years of experience; your limit is 5. The title has none of your title keywords: manager."),
+        ("Administrative Business Partner", "skipped", "You blocked Palantir Technologies: Not for me. "
+         "The title has none of your title keywords: manager."),
+        ("Program Manager, Partnerships", "skipped", "You blocked Palantir Technologies: Not for me."),
+    ]
+    assert [e.filter for e in report.added] == ["passed", "skipped", "skipped", "skipped"]
+
+
+def test_a_board_that_fails_is_reported_with_its_fix_and_the_rest_of_the_scan_goes_on(tmp_path):
+    root = tracked(tmp_path, "- name: Nobody\n  board: https://job-boards.greenhouse.io/nobody\n" + PALANTIR)
+    opener = answering((404, b""), saved("lever-board.json"))
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [("Nobody", "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, "
+                                        "follow it to its list of jobs, and use that link.")]
+    assert [e["company"] for e in pipeline(root)] == ["Palantir Technologies", "Palantir Technologies"]
+
+
+def test_requests_to_the_same_job_system_wait_a_second_between_them(tmp_path):
+    acme = "- name: Acme\n  board: https://boards.greenhouse.io/acme\n"
+    root = tracked(tmp_path, CANONICAL + PALANTIR + acme)
+    log = []
+    board = answering(saved("greenhouse-board.json"), saved("lever-board.json"), saved("greenhouse-board.json"))
+
+    def opener(url):
+        log.append(url)
+        return board(url)
+
+    scan(root, opener, wait=lambda seconds: log.append(seconds), today=TODAY)
+
+    assert log == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true",
+                   "https://api.lever.co/v0/postings/palantir?mode=json",
+                   1.0,
+                   "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"]
+
+
+ENTRY_FIX = "Write each company with its name and board link, like `- {name: Acme, board: https://jobs.lever.co/acme}`."
+
+
+def test_a_wrong_company_entry_is_reported_with_its_fix_and_the_others_are_scanned(tmp_path):
+    root = tracked(tmp_path, "- {name: Initech}\n- Acme\n- {board: https://jobs.lever.co/hooli}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [("Initech", ENTRY_FIX), ("Acme", ENTRY_FIX), ("https://jobs.lever.co/hooli", ENTRY_FIX)]
+    assert len(report.added) == 2
+
+
+@pytest.mark.parametrize("text, message", [
+    (None, "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
+    ("", "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
+    ("name: Acme\n", "data/companies.yaml should be a list of companies. " + ENTRY_FIX),
+    ("- {name: Acme\n", "data/companies.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
+     "that line too. " + ENTRY_FIX),
+])
+def test_a_missing_empty_or_unreadable_companies_file_stops_the_scan_with_its_fix(tmp_path, text, message):
+    root = tracked(tmp_path, text or "")
+    if text is None:
+        (root / "data" / "companies.yaml").unlink()
+
+    with pytest.raises(ScanError) as e:
+        scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert str(e.value) == message
+    assert not (root / "data" / "pipeline.yaml").exists()
+
+
+def test_the_pipeline_keeps_its_comments_and_is_left_untouched_when_nothing_is_new(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("# my notes\n- url: https://job-boards.greenhouse.io/canonical/jobs/5861481  # applied by email\n"
+                    "  company: Canonical\n  role: Junior Project Manager\n", encoding="utf-8")
+
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# my notes\n- url: https://job-boards.greenhouse.io/canonical/jobs/5861481  # applied by email\n")
+    assert "Senior Data Engineer" in text
+
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    before = path.read_bytes()
+    assert scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY).added == []
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("text, message", [
+    ("- url: [x\n", "data/pipeline.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
+     "that line too. Fix it, or move the file away to start a new pipeline."),
+    ("url: x\n", "data/pipeline.yaml should be a list of postings. Fix it, or move the file away to start a new pipeline."),
+])
+def test_an_unreadable_pipeline_stops_the_scan_and_is_not_overwritten(tmp_path, text, message):
+    root = tracked(tmp_path, CANONICAL)
+    (root / "data" / "pipeline.yaml").write_text(text, encoding="utf-8")
+
+    with pytest.raises(ScanError) as e:
+        scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert str(e.value) == message
+    assert (root / "data" / "pipeline.yaml").read_text(encoding="utf-8") == text
+
+
+def test_a_malformed_board_link_in_the_companies_file_fails_alone(tmp_path):
+    root = tracked(tmp_path, "- {name: Bad, board: 'https://[jobs.lever.co/acme'}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [company for company, _ in report.failed] == ["Bad"]
+    assert len(report.added) == 2
+
+
+def test_a_posting_listed_by_two_tracked_boards_is_added_once(tmp_path):
+    root = tracked(tmp_path, CANONICAL + "- name: Canonical again\n  board: https://boards.greenhouse.io/canonical\n")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == len(pipeline(root)) == 2
+
+
+@pytest.mark.parametrize("link", ["https://jobs.lever.co/..", "https://job-boards.greenhouse.io/..", "https://jobs.ashbyhq.com/..",
+                                  "https://jobs.lever.co/a%2Fb", "ftp://jobs.lever.co/acme", "https://jobs.lever.co:8443/acme"])
+def test_a_board_link_with_an_unsafe_name_or_address_is_never_asked_for(link):
+    opener = answering((200, b"[]"))
+
+    board = read_board(link, opener)
+
+    assert isinstance(board, BoardFailure) and "isn't a Greenhouse, Ashby or Lever job board" in board.message
+    assert opener.asked == []
+
+
+def test_an_eu_lever_board_is_read_from_the_eu_api():
+    opener = answering(saved("lever-board.json"))
+
+    board = read_board("https://jobs.eu.lever.co/acme", opener)
+
+    assert opener.asked == ["https://api.eu.lever.co/v0/postings/acme?mode=json"]
+    assert board.link == "https://jobs.eu.lever.co/acme"
+    assert board.postings[0].url.startswith("https://jobs.eu.lever.co/acme/")
+
+
+@pytest.mark.parametrize("answer, message", [
+    (http.client.IncompleteRead(b""), "Couldn't reach Greenhouse (IncompleteRead(0 bytes read)). Check the internet connection, then run this again."),
+    ((200, b"{}"), "Greenhouse's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's "
+                   "format has changed."),
+])
+def test_a_broken_greenhouse_answer_says_so(answer, message):
+    assert read_board("https://job-boards.greenhouse.io/canonical", answering(answer)) == BoardFailure(message)
+
+
+def test_a_company_entry_with_a_blank_name_or_board_is_reported(tmp_path):
+    root = tracked(tmp_path, "- {name: ' ', board: https://jobs.lever.co/a}\n- {name: Acme, board: '  '}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [("https://jobs.lever.co/a", ENTRY_FIX), ("Acme", ENTRY_FIX)]
+
+
+@pytest.mark.parametrize("error", [TimeoutError("The read operation timed out"), TimeoutError()])
+def test_a_board_that_answers_too_slowly_says_so_not_that_the_connection_is_down(error):
+    board = read_board("https://jobs.lever.co/palantir", answering(error))
+
+    assert isinstance(board, BoardFailure)
+    assert board.message.startswith("Lever took too long to answer (")
+    assert board.message.endswith("Its board may be very large, or Lever is slow right now: run this again later.")
+
+
+def test_a_whole_board_may_be_larger_and_slower_than_one_posting(monkeypatch):
+    asked = []
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, **limits: asked.append(limits) or saved("lever-board.json"))
+
+    read_board("https://jobs.lever.co/palantir")
+
+    assert asked == [{"max_bytes": 100_000_000, "timeout": 180}]
+
+
+@pytest.mark.parametrize("link", ["https://job-boards.greenhouse.io/embed/job_board?for=canonical",
+                                  "boards.greenhouse.io/embed/job_board?for=canonical&b=https%3A%2F%2Fcanonical.com%2Fcareers"])
+def test_a_greenhouse_embed_link_reads_the_board_it_names(link):
+    opener = answering(saved("greenhouse-board.json"))
+
+    board = read_board(link, opener)
+
+    assert opener.asked == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true"]
+    assert board.link == "https://job-boards.greenhouse.io/canonical"
+
+
+@pytest.mark.parametrize("link, system", [("https://jobs.lever.co/", "jobs.lever.co"), ("job-boards.greenhouse.io", "job-boards.greenhouse.io"),
+                                          ("https://jobs.ashbyhq.com/?x=1", "jobs.ashbyhq.com")])
+def test_a_board_link_without_the_company_says_to_add_it(link, system):
+    opener = answering((200, b"[]"))
+
+    board = read_board(link, opener)
+
+    assert board == BoardFailure(f"The link has no company after {system}/: give the link of the company's own list of jobs, like "
+                                 f"https://{system}/acme.")
+    assert opener.asked == []
+
+
+def test_a_company_named_with_digits_is_scanned(tmp_path):
+    root = tracked(tmp_path, "- {name: 1234, board: https://jobs.lever.co/palantir}\n")
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [] and {e.company for e in report.added} == {"1234"}
+
+
+def test_a_misspelled_key_in_a_company_entry_is_named(tmp_path):
+    root = tracked(tmp_path, "- {name: Canonical, bord: https://job-boards.greenhouse.io/canonical}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [("Canonical", f"`bord` isn't part of a company: check its spelling. {ENTRY_FIX}")]
+
+
+@pytest.mark.parametrize("file, text, message", [
+    ("companies.yaml", "- name: Acme\n\tboard: https://jobs.lever.co/acme\n",
+     "data/companies.yaml has a tab at line 2. YAML indents with spaces only: replace the tab with spaces."),
+    ("pipeline.yaml", "- url: x\n  role: 'Engineer\n- url: y\n  role: Analyst\n",
+     "data/pipeline.yaml isn't valid YAML at line 5. A quote or bracket left open earlier in the file shows up here: look above that "
+     "line too. Fix it, or move the file away to start a new pipeline."),
+])
+def test_a_tab_or_an_open_quote_says_where_to_look(tmp_path, file, text, message):
+    root = tracked(tmp_path, CANONICAL)
+    (root / "data" / file).write_text(text, encoding="utf-8")
+
+    with pytest.raises(ScanError) as e:
+        scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert str(e.value) == message
+
+
+def test_a_scan_stopped_partway_keeps_the_boards_it_finished(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR)
+
+    with pytest.raises(KeyboardInterrupt):
+        scan(root, answering(saved("greenhouse-board.json"), KeyboardInterrupt()), wait=lambda s: None, today=TODAY)
+
+    assert [e["company"] for e in pipeline(root)] == ["Canonical", "Canonical"]
+
+
+def test_an_answer_nested_too_deep_fails_that_board_only():
+    board = read_board("https://jobs.lever.co/acme", answering((200, b"[" * 100_000)))
+
+    assert board == BoardFailure("Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, "
+                                 "the board's format has changed.")
+
+
+def test_board_text_drops_invisible_and_direction_characters():
+    board_json = json.loads((FIXTURES / "lever-board.json").read_text(encoding="utf-8"))
+    board_json[0]["text"] = "Engi​neer‮ reversed⁦"
+
+    assert read_board("https://jobs.lever.co/palantir", answering((200, json.dumps(board_json).encode()))).postings[0].role == "Engineer reversed"

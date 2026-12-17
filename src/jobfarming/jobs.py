@@ -89,6 +89,11 @@ def find_by_link(root: Path, url) -> Job | None:
     return None
 
 
+def saved_links(root: Path) -> list:
+    """The link of every saved job that has one, as saved."""
+    return [link for state in sorted(jobs_folder(root).glob("*/state.yaml")) if (link := _saved_url(state.parent))]
+
+
 def find_job(root: Path, job: str) -> Path:
     """A saved job's folder from its name (`globex-backend-engineer`) or its folder (`data/jobs/globex-backend-engineer`).
     Anything else, such as `.`, `data/jobs` or a folder outside it, raises JobError listing the saved jobs."""
@@ -239,13 +244,16 @@ def _iso_date(value) -> str | None:
 
 
 def _write_state(folder: Path, state: dict) -> None:
-    """Write the state file whole or not at all: a crash or a full disk mid-write leaves the old file as it was."""
+    write_yaml(Path(folder) / "state.yaml", state)
+
+
+def write_yaml(path: Path, data) -> None:
+    """Write a YAML file whole or not at all: a crash or a full disk mid-write leaves the old file as it was."""
     out = io.StringIO()
-    YAML().dump(state, out)
-    path = Path(folder) / "state.yaml"
+    YAML().dump(data, out)
     if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
         raise PermissionError(errno.EACCES, "the file is read-only", str(path))
-    temp = path.with_name(".state.yaml.tmp")
+    temp = path.with_name(f".{path.name}.tmp")
     try:
         temp.write_text(out.getvalue(), encoding="utf-8")
         os.replace(temp, path)

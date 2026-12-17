@@ -68,7 +68,7 @@ One opening the user is considering, identified by its job description.
 _Avoid_: offer, listing, role (a role is in the user's past); posting, except as below
 
 **Posting**:
-A job's page on a job system (Greenhouse, Ashby, Lever), as that system serves it. Used only when the job system itself is meant ("Greenhouse has no posting at this link"); otherwise say job.
+A job's page on a job system (Greenhouse, Ashby, Lever), as that system serves it. Used when the job system itself is meant ("Greenhouse has no posting at this link"), and for what a scan finds, which isn't a job until the user adds it; otherwise say job.
 
 **Job description**:
 The employer's text describing a job, saved exactly as received. It is untrusted.
@@ -89,8 +89,24 @@ A requirement the profile shows no evidence for. Gaps become the prep document's
 _Avoid_: unmet requirement, missing skill, weakness
 
 **Search filter**:
-A rule in the user's preferences checked before a job's fit is judged: blocked companies and a maximum of years required (either forces Skip), title keywords (a warning) and remote regions (weighed like locations).
+A rule in the user's preferences checked before a job's fit is judged: blocked companies and a maximum of years required (either forces Skip), title keywords (a warning; in a scan, a posting is skipped) and remote regions (weighed like locations).
 _Avoid_: blacklist, screen
+
+**Tracked company**:
+A company whose board the user follows, saved with its name and board link.
+_Avoid_: watchlist, target company
+
+**Board**:
+A company's list of open postings on one job system.
+_Avoid_: careers page (the company's own site, which may link to its board), job board site
+
+**Scan**:
+One read of every tracked company's board, run only when the user asks, that adds the postings not seen before to the pipeline.
+_Avoid_: crawl, search, discovery (the feature, not one run)
+
+**Pipeline**:
+The postings that scans have found, each marked passed or skipped by the search filters, from which the user picks the ones to add as jobs.
+_Avoid_: shortlist, queue, inbox
 
 **Verdict**:
 The fit report's conclusion, one of Go, Maybe or Skip, with one sentence explaining it.
