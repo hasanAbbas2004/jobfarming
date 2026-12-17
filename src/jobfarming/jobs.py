@@ -360,6 +360,13 @@ def _move_trailing_comment(old, new: CommentedMap) -> None:
     new.ca.items[key] = [None, None, CommentToken(gap + below, CommentMark(0)), None]
 
 
+def shown_status(state: dict) -> str | None:
+    """Where an application stands, as a job's state says: its status, or Evaluated for a job saved before statuses
+    that has a fit report."""
+    status = state.get("status")
+    return "Evaluated" if status is None and FIT_REPORT in (state.get("outputs") or []) else status
+
+
 def list_jobs(root: Path) -> list[JobSummary]:
     """Every saved job, by folder name. Reads only: a status worked out for an old job is shown, never written."""
     rows = []
@@ -373,9 +380,7 @@ def list_jobs(root: Path) -> list[JobSummary]:
         verdict = None
         if FIT_REPORT in state["outputs"]:  # as checked by `fit`; a job checked before verdicts were recorded: fit.json
             verdict = state["verdict"] if isinstance(state.get("verdict"), str) else _verdict(folder)
-        status = state.get("status")
-        if status is None and FIT_REPORT in state["outputs"]:
-            status = "Evaluated"
+        status = shown_status(state)
         set_on = [e["date"] for e in state.get("history") or [] if _status_name(e["status"]) == status]
         changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
         rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed))

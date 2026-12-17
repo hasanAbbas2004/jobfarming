@@ -505,3 +505,15 @@ def test_a_job_the_tracker_lists_twice_is_imported_once_and_the_second_row_says_
         "7", "the same job as row 1 (the same company and role), imported as acme-backend-engineer. It is Interview in "
              "this row: if that is where it stands now, run `jobfarming status acme-backend-engineer Interview`")]
     assert state(root, "acme-backend-engineer")["status"] == "Applied"
+
+
+def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_it(root, career_ops):
+    from jobfarming.jobs import FIT_REPORT, record_output
+
+    record_output(add_job(root, "Acme", "Backend Engineer", "Text.\n").folder, FIT_REPORT, verdict="Maybe")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [row.reason for row in report.skipped] == [
+        "already saved as acme-backend-engineer, which is Evaluated here but is Applied in career-ops: "
+        "run `jobfarming status acme-backend-engineer Applied` to match"]
