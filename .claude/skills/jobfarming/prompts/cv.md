@@ -7,7 +7,7 @@ Write a CV for one saved job from the user's profile, check every line against t
 ## 1. Pick the job
 
 - The user names a job (`/jobfarming cv globex`, "a CV for the Globex role"). Find its folder in `data/jobs/`. If several match or none is named, list the folders and ask.
-- If the job has no checked fit report yet (`fit-report` isn't in its `state.yaml` `outputs`), get one first, then come back here: if its folder has a `fit.json`, run `uv run jobfarming fit data/jobs/<folder>` and fix it as in `prompts/add-job.md` step 5; if not, write it from `prompts/add-job.md` step 3.
+- If the job has no checked fit report yet (`fit-report` isn't in its `state.yaml` `outputs`), get one first, then come back here: if its folder has a `fit.json`, run `uv run jobfarming fit data/jobs/<folder>` and fix it as in `prompts/add-job.md` step 6; if not, write it from `prompts/add-job.md` step 3.
 - If the fit report's verdict is Skip, tell the user why and ask whether to make the CV anyway.
 
 ## 2. Check the profile

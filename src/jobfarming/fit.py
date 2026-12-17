@@ -1,5 +1,7 @@
+import json
 import re
 
+from jobfarming.filters import company_key, passes_filters
 from jobfarming.profile import Profile
 from jobfarming.trace import Line, Result, check_lines, quoted_in, unbacked
 
@@ -7,8 +9,9 @@ VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
 
 
-def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[str, Result]]:
-    """Every problem in a fit report, as (place in the report, result), in the same form as `check_document`."""
+def check_fit(report: dict, profile: Profile, description: str, job: dict | None = None) -> list[tuple[str, Result]]:
+    """Every problem in a fit report, as (place in the report, result), in the same form as `check_document`. Given
+    the job's `company` and `role`, a search filter the job fails that forces Skip must be listed as a deal-breaker."""
     found: list[tuple[str, Result]] = []
 
     def fail(where: str, node, *why: str):
@@ -41,6 +44,9 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
 
     preferences = profile.preferences.model_dump() if profile.preferences else {}
     set_preferences = [name for name, value in preferences.items() if value not in (None, [], "")]
+    filtered = passes_filters({**job, "description": description}, profile.preferences)[1] if job is not None else []
+    # The filter's own words count as the job's: a description saved as markup is quoted as the filter read it.
+    filter_says = {(hit.preference, hit.job_says) for hit in filtered}
     deal_breakers = report.get("deal_breakers", [])
     if not isinstance(deal_breakers, list):
         fail("deal_breakers", deal_breakers, "deal-breakers are a list: `[]` when the job hits none.")
@@ -53,8 +59,16 @@ def check_fit(report: dict, profile: Profile, description: str) -> list[tuple[st
             fail(where, hit, f"`{hit['preference']}` is not a preference you set. Use one of: {', '.join(set_preferences) or 'none set yet'}.")
         elif not hit["job_says"].strip():
             fail(where, hit, "quote the words of the job that break the preference, such as `on-site in Berlin`.")
-        elif not quoted_in(hit["job_says"], description):
+        elif not quoted_in(hit["job_says"], description) and (hit["preference"], hit["job_says"]) not in filter_says and not (
+                hit["preference"] == "blocked_companies" and job and company_key(hit["job_says"]) == company_key(job["company"])):
             fail(where, hit, f"`{hit['job_says']}` isn't in the job description. Quote the job's own words.")
+    if job is not None:
+        listed = {hit.get("preference") for hit in deal_breakers if isinstance(hit, dict)}
+        for hit in filtered:
+            if hit.forces_skip and hit.preference not in listed:
+                entry = json.dumps({"preference": hit.preference, "job_says": hit.job_says}, ensure_ascii=False)
+                fail("deal_breakers", json.dumps(deal_breakers, ensure_ascii=False),
+                     f"{hit.reason} Add {entry} to deal_breakers and set the verdict to Skip.")
 
     verdict = report.get("verdict")
     if verdict not in VERDICTS:

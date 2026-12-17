@@ -120,12 +120,17 @@ PREFERENCE_NAMES = {
     "min_salary": "Minimum pay",
     "work_authorization": "Work authorization",
     "deal_breakers": "Your deal-breakers",
+    "blocked_companies": "Blocked company",
+    "max_years_required": "Years of experience",
+    "title_keywords": "Title keywords",
+    "remote_regions": "Remote regions",
 }
 
 
-def render_fit_report(report: dict, company: str, role: str, url: str | None = None) -> str:
+def render_fit_report(report: dict, company: str, role: str, url: str | None = None, reasons: dict | None = None) -> str:
     """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement. Links to the
-    posting when `url` is a web address (never a `javascript:` or other link from a hand-edited state file)."""
+    posting when `url` is a web address (never a `javascript:` or other link from a hand-edited state file). `reasons`
+    gives, by preference, why a search filter failed, shown with its deal-breaker."""
     from jobfarming.fetch import web_address
 
     link = web_address(url) if isinstance(url, str) else None
@@ -133,7 +138,8 @@ def render_fit_report(report: dict, company: str, role: str, url: str | None = N
     verdict = escape(str(report.get("verdict", "")))
     title = f"{escape(role)} at {escape(company)}"
     hits = "\n".join(
-        f'<li><strong>{escape(PREFERENCE_NAMES.get(h["preference"], h["preference"]))}</strong>: the job says “{escape(h["job_says"])}”</li>'
+        f'<li><strong>{escape(PREFERENCE_NAMES.get(h["preference"], h["preference"]))}</strong>: the job says “{escape(h["job_says"])}”'
+        + (f' — {escape((reasons or {})[h["preference"]])}' if h["preference"] in (reasons or {}) else "") + "</li>"
         for h in report.get("deal_breakers", [])
     )
     hit_list = f"<ul>\n{hits}\n</ul>" if hits else '<p class="none">The job breaks none of your preferences.</p>'

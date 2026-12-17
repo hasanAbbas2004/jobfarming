@@ -123,11 +123,12 @@ def test_a_fit_report_escapes_everything_it_shows_and_marks_its_verdict_and_evid
         "verdict": "Skip",
         "reason": {"text": "On-site only.", "cites": []},
     }
-    html = render_fit_report(report, company="A&B <Co>", role="Dev")
+    html = render_fit_report(report, company="A&B <Co>", role="Dev", reasons={"locations": "You said <i>remote</i>."})
 
-    for expected in ["A&amp;B &lt;Co&gt;", "Built &lt;b&gt;it&lt;/b&gt;", "(&lt;x&gt;)", "On-site &lt;script&gt;", "verdict-skip", "Evidence"]:
+    for expected in ["A&amp;B &lt;Co&gt;", "Built &lt;b&gt;it&lt;/b&gt;", "(&lt;x&gt;)", "On-site &lt;script&gt;", "verdict-skip", "Evidence",
+                     "You said &lt;i&gt;remote&lt;/i&gt;."]:
         assert expected in html
-    assert "<script>" not in html and "<Co>" not in html
+    assert "<script>" not in html and "<Co>" not in html and "<i>" not in html
 
     no_hits = render_fit_report({**report, "deal_breakers": [], "verdict": "Go"}, company="Acme", role="Dev")
     assert "breaks none of your preferences" in no_hits

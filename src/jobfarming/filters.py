@@ -1,0 +1,388 @@
+"""Search filters from the user's preferences, checked before Claude judges a job's fit.
+
+`years_required` reads the years of experience a job description asks for. It is a close translation of the English
+rules in career-ops' `jd-years.mjs` (MIT licence, see THIRD_PARTY_NOTICES.md): rules only, no model. A job counts as
+over the user's limit only when it states a clear, required, overall figure and even its lowest reading is over it.
+A preferred-only or skill-only figure, a ceiling, someone else's experience, years offered instead of a degree, a
+figure with "or an equivalent combination" and one under a heading the parser doesn't know never count: a wrong Skip
+costs the user a real job, a wrong pass costs a glance at the fit report."""
+
+import math
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+WORD_NUMBERS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+}
+_NUM = r"(?:\d{1,2}(?:\.\d)?|" + "|".join(WORD_NUMBERS) + ")"
+_RESTATED = r"(?:\s*\(\s*\d{1,2}\s*\+?\s*\))?"  # "five (5)": a spelled number restated in digits
+_PLUS = r"(?:\s*\+|[\s-]*plus\b)?"
+_OR_MORE = r"(?:\s+or\s+(?:more|greater|longer))?"
+_MENTION = re.compile(
+    rf"\b(between\s+)?({_NUM}){_RESTATED}{_PLUS}{_OR_MORE}"
+    rf"(?:\s*(?:-|–|—|to|and)\s*({_NUM}){_RESTATED}{_PLUS})?"
+    r"[\s-]*(years?|yrs?|months?)\b",
+    re.I,
+)
+# "a year of experience", "one full year": only with experience named right after ("$100K a year" is pay).
+_SINGLE_YEAR = re.compile(r"\b(?:a|an|one)\s+(?:full\s+)?year\b", re.I)
+_SINGLE_YEAR_TRAIL = re.compile(r"(?:'s|')?(?:\s+(?:of\s+)?(?:[\w/&-]+\s+){0,3}?(?:experience|exp)\b|\s+(?:in|as|working|managing|leading)\b)", re.I)
+
+# What may follow "years" for the mention to be about experience. A dash counts only when spaced.
+_EXPERIENCE_TRAIL = re.compile(
+    r"(?:\s+[-—–]|(?:'s|')?\s*(?:\+\s*)?(?:of\b|in\b|as\b|at\b|on\b|within\b|across\b|working|leading|managing|building|doing"
+    r"|designing|developing|running|owning|delivering|supporting|selling|practicing|practising|teaching|serving|consulting"
+    r"|operating|(?:[\w/&-]+\s+){1,3}(?:experience|exp)\b|experience|exp\b|professional|relevant|related|direct|hands|industry"
+    r"|work\b|progressive|combined|total|post|full[- ]time|practical|prior|previous|demonstrated|proven|minimum|min\b|or more"
+    r"|or greater|or longer|plus\b|\(|\)|,|;|:|\.|$|and\b|with\b|using\b|required|preferred))",
+    re.I,
+)
+_NON_EXPERIENCE_OF = re.compile(
+    r"(?:'s|')?\s*of\s+(?:age|college|university|school|schooling|education|study|studies|service|history|data|operations?"
+    r"|growth|existence|tenure|employment with us)\b", re.I)
+# Words right before the number that make it a time window, not a requirement.
+_WINDOW_LEAD = re.compile(r"\b(?:within|after|every|per|ago|the (?:first|next|last|past)|(?:first|next|last|past)|in the|for the"
+                          r"|over the|up to the|aged?|age of)\s*$", re.I)
+# A ceiling, never a floor: "up to 10 years", "6 years or less", "5 years maximum".
+_CEILING_LEAD = re.compile(r"\b(?:up to|less than|fewer than|no more than|not more than|under|at most|maximum of|max(?:imum)?\.?)\s*$", re.I)
+_CEILING_TRAIL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+)?(?:[\w/&-]+\s+){0,4}?(?:experience\s+)?(?:or (?:less|fewer|under)|maximum|max\b|at most|at the most)", re.I)
+# Sentences about something other than the candidate's experience.
+_NOT_A_REQUIREMENT = re.compile(
+    r"\b(?:year[- ]over[- ]year|years? old|years? of age|ago\b|founded|anniversary|in business|vest(?:s|ed|ing)?\b"
+    r"|contract (?:term|length|duration)|fixed[- ]term|warranty|retention bonus|sabbatical|parental leave|commitment of"
+    r"|\d+[- ]year (?:degree|program|programme|course|plan|contract|term|appointment)"
+    r"|(?:four|two|three)[- ]year (?:degree|college|university|program))", re.I)
+# Someone else's experience: engineers you'll work with, the people you'll manage, a team's average.
+_THIRD_PARTY_LEAD = re.compile(
+    r"\b(?:engineers|experts|colleagues|peers|leaders|mentors|teammates|team members|veterans|specialists|founders|partners"
+    r"|advisors|people)\s+(?:with|who have|who bring|having)\s+(?:over\s+|more than\s+|a combined\s+|decades and\s+)?$", re.I)
+# "Globex has 12 years", "The hiring manager has 15 years": someone named before "has" (a bare "Has 5+ years" item is
+# the candidate).
+_SOMEONE_HAS = re.compile(r"^\s*\S.*\b(?:has|have|had|brings?|boasts?)\s+(?:over\s+|more than\s+|nearly\s+|almost\s+|close to\s+)?$", re.I)
+_THIRD_PARTY_SENTENCE = re.compile(r"\b(?:alongside|learn from|mentored by|surrounded by|led by)\b", re.I)
+_THIRD_PARTY_AVERAGE = re.compile(r"\baverag(?:e|es|ing)\s+(?:of\s+)?(?:over\s+|more than\s+)?$", re.I)
+_THIRD_PARTY_OBJECT = re.compile(
+    r"\b(?:manag\w*|lead|leading|supervis\w*|support\w*|serv(?:e|es|ing)|coach\w*|mentor(?:s|ing)?|hir(?:e|es|ing)|recruit\w*"
+    r"|sourc(?:e|es|ing)|interview\w*|team of|group of)\b[^.;]{0,50}\b[a-z]+s\s+with\s+(?:over\s+|more than\s+)?$", re.I)
+# The company speaking ("our team has 50 years"), case-sensitive so "a US multinational" isn't "us".
+_COMPANY_VOICE = re.compile(r"\b(?:[Ww]e|[Ww]e've|[Ww]e're|[Oo]ur|us)\b")
+_CANDIDATE_HAS = re.compile(r"\byou(?:'ve| have| bring| possess|'ll (?:need|have|bring)| will (?:need|have|bring)| should have| must have)\b", re.I)
+_CANDIDATE_VOICE = re.compile(r"\b(?:you|your|candidate|applicant|required|requirements?|minimum|must|should|ideal(?:ly)?|qualif\w*"
+                              r"|looking for|seeking|need)\b", re.I)
+
+_PREFERRED_CUE = re.compile(
+    r"\b(?:prefer(?:red|ably|ence)?|nice[- ]to[- ]have|bonus|a (?:big |huge |strong )?plus|is a plus|are a plus|ideally|desired"
+    r"|desirable|advantageous|would be (?:great|nice|helpful|ideal)|is helpful|not required|extra credit|stand out)\b", re.I)
+_TRAILING_PREFERRED = re.compile(r"\b(?:preferred|desired|desirable|a (?:big |huge |strong )?plus|nice[- ]to[- ]have|helpful|advantageous)\W*$", re.I)
+_REQUIRED_CUE = re.compile(r"\b(?:require[ds]?|requirements?|minimum|must|at least|basic qualifications?|mandatory|essential|need(?:ed|s)?)\b", re.I)
+
+_DEGREE_WORD = re.compile(r"\b(?:degree|bachelor'?s?|master'?s?|mba|ph\.?\s?d|doctorate|b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|bsc|msc"
+                          r"|undergraduate|graduate|advanced degree|diploma)\b", re.I)
+_DEGREE_SUBSTITUTE_AFTER = re.compile(r"[^.;]{0,50}\b(?:in lieu of|instead of|in place of|as a substitute|equivalent to a degree|without a degree)", re.I)
+_DEGREE_SUBSTITUTE_OWN = re.compile(r"(?:'s|')?\s*(?:of\s+)?(?:\w+\s+){0,2}?equivalent\b", re.I)
+_DEGREE_OR_BEFORE = re.compile(r"\b(?:degree|bachelor'?s?|diploma|b\.?s\.?|b\.?a\.?|bsc)\b[^.;]{0,40}\bor\s+(?:an?\s+)?(?:equivalent\s+)?"
+                               r"(?:combination\s+of\s+)?(?:at least\s+|a minimum of\s+|minimum of\s+)?$", re.I)
+_SUB_LEAD = re.compile(r"\b(?:including|incl\.?|of which|of those|of this|within that|with at least|out of which)\s*(?:at least\s+|a minimum of\s+)?$", re.I)
+# "with a Bachelor's" names the degree the figure goes with, not a skill.
+_DEGREE_TRAIL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+(?:\w+\s+){0,2}?)?(?:experience\s+)?(?:with|and|plus|\+)\s+(?:an?\s+|the\s+)?"
+                           r"(?:relevant\s+|related\s+)?(?:degree|bachelor|master|mba|ph\.?\s?d|doctorate|b\.?s\b|b\.?a\b|m\.?s\b|m\.?a\b"
+                           r"|bsc|msc|advanced|graduate|undergraduate)", re.I)
+_SKILL_TRAIL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+)?(?:(?:hands[- ]on|direct|professional|practical|relevant|production|commercial)\s+)?"
+                          r"(?:experience\s+)?(?:with|using|programming|coding|writing|scripting)\b", re.I)
+# "5+ years of Python", "4+ years of C++ development", "3+ years of experience in SQL": a named skill, written as a
+# proper noun or with a symbol, with no other words before the sentence goes on. `_GENERIC_SKILL` are fields, not skills.
+_NAMED_SKILL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+(?:experience\s+in\s+)?|of\s+\w+\s+experience\s+in\s+)"
+                          r"(?:(?:hands[- ]on|direct|professional|practical|production|commercial)\s+)?"
+                          r"(\.?[A-Za-z][\w.]*[+#]*)(?:\s+(?:experience|development|programming|coding))?(?=\s*(?:[,;:.()]|$)|\s+(?:and|or)\b)", re.I)
+_GENERIC_SKILL = {
+    "experience", "professional", "relevant", "industry", "work", "software", "engineering", "product", "design", "sales",
+    "marketing", "management", "leadership", "related", "technical", "progressive", "prior", "total", "combined", "post",
+    "backend", "frontend", "data", "research", "consulting", "operations", "finance", "program", "project", "customer",
+    "business", "people", "team", "it", "security", "infrastructure", "analytics", "strategy", "startup", "enterprise",
+}
+# "or an equivalent combination of education and experience": another way to qualify.
+_EQUIVALENT_COMBINATION = re.compile(r"\bequivalent combination\b|\bor (?:an? )?equivalent (?:amount|level|mix) of\b"
+                                     r"|\bcombination of (?:education|training) and (?:work )?experience\b", re.I)
+_NO_EXPERIENCE = re.compile(r"\bno (?:prior |previous )?(?:work |professional |industry )?experience (?:is )?(?:required|necessary|needed)\b", re.I)
+
+_PREFERRED_HEADING = re.compile(r"\b(?:prefer|nice[- ]to[- ]have|good[- ]to[- ]have|great[- ]to[- ]have|bonus|desir|plus|ideal|extra credit"
+                                r"|stand out|even better|would be (?:great|nice)|great if|added advantage|differentiat|love to see|also have)", re.I)
+_REQUIRED_HEADING = re.compile(r"\b(?:require|minimum|basic|must|qualif|what you(?:'ll)? (?:need|bring)|you (?:have|bring)|looking for"
+                               r"|about you|who you are|experience|skills)", re.I)
+_LIST_MARKER = re.compile(r"^\s*(?:[-*•·]|\d+[.)])(?:\s+|$)")
+_SENTENCE_BREAK = re.compile(r"(?<=[a-z0-9)]{2}[.!?])\s+(?=[A-Z(\"])|;\s+|\s+[•·]\s+")
+
+
+@dataclass
+class Mention:
+    """One "N years" figure about the candidate's experience."""
+    floor: float
+    ceiling: float | None
+    kind: str  # required, preferred, or unclear (under a heading the parser doesn't know)
+    scope: str  # overall, skill ("3 years with SQL"), degree-substitute ("a degree or 4 years"), or sub ("including 2 managing")
+    quote: str  # the sentence it came from
+    degree_alt: bool = False  # one of several degree-conditional figures ("7 with a BS or 5 with an MS")
+    alternative: bool = False  # the job offers another way to qualify ("or an equivalent combination")
+
+
+@dataclass(frozen=True)
+class YearsRequired:
+    status: str  # stated (a required overall figure), preferred-only, skill-only, or none
+    min: float | None  # the lowest required overall floor
+    max: float | None  # its upper bound, when it is a range
+    confident: bool  # the lowest figure is a hard requirement: no other way to qualify, no unclear section
+    display: str  # short form, such as `5+`, `3-5`, `pref 4+`
+    quote: str | None = None  # the sentence the lowest required figure came from, to quote as the job's words
+    mentions: list[Mention] = field(default_factory=list)
+
+
+def over_limit(found: YearsRequired, limit: float) -> bool:
+    """Whether a job asks for more years than the user's limit: only for a clear required figure whose lowest reading
+    is over it."""
+    return found.status == "stated" and found.min is not None and found.confident and found.min > limit
+
+
+def years_required(description: str) -> YearsRequired:
+    """The years of experience a job description asks for."""
+    mentions: list[Mention] = []
+    section, no_experience, previous = "required", False, []  # text before any heading reads as required
+    for line, item in _lines(description):
+        if _NO_EXPERIENCE.search(line):
+            no_experience = True
+        heading = _heading_kind(line, item)
+        if heading:
+            section = "unclear" if heading == "other" else heading
+            continue
+        for sentence in (s.strip() for s in _SENTENCE_BREAK.split(line)):
+            if not sentence:
+                continue
+            found = _mentions_in(sentence, section)
+            if _EQUIVALENT_COMBINATION.search(sentence):
+                for m in found or previous:  # its own figures, or the ones just before it
+                    m.alternative = True
+            mentions += found
+            if found:
+                previous = found
+
+    gating = [m for m in mentions if m.kind in ("required", "unclear") and m.scope == "overall"]
+    if not gating and no_experience:
+        return YearsRequired("stated", 0, None, True, "0+", None, mentions)
+    if not gating:
+        for status, kind, scope, label in (("preferred-only", "preferred", "overall", "pref"), ("skill-only", "required", "skill", "skill")):
+            matching = [m for m in mentions if m.kind == kind and m.scope == scope]
+            if matching:
+                return YearsRequired(status, None, None, False, f"{label} {_range(min(matching, key=lambda m: m.floor))}", None, mentions)
+        return YearsRequired("none", None, None, False, "none stated", None, mentions)
+
+    lowest = min(gating, key=lambda m: m.floor)
+    floors = sorted({m.floor for m in gating})
+    display = _range(lowest)
+    if len(floors) > 1:
+        display = "/".join(_number(f) for f in floors) + ("+ by degree" if all(m.degree_alt for m in gating) else "+")
+    alternative = any(m.alternative for m in gating)
+    unclear = any(m.kind == "unclear" and m.floor == lowest.floor for m in gating)
+    if alternative:
+        display += " or equivalent"
+    return YearsRequired("stated", lowest.floor, lowest.ceiling, not alternative and not unclear, display, lowest.quote, mentions)
+
+
+_MARKUP = re.compile(r"</?(?:p|br|li|ul|ol|div|span|h[1-6]|strong|em|b|i|u|a|table|tr|td|th|section|article|header|footer)"
+                     r"(?:\s[^<>]*)?/?>|<!--", re.I)
+
+
+def _lines(text: str) -> list[tuple[str, bool]]:
+    """Each non-empty line, without its list marker, and whether it was a list item. A marker alone on its line (an
+    item whose text starts the next line) makes the next line the item."""
+    if _MARKUP.search(text or ""):  # not any `<word>`: `Map<String>` or `<jobs@acme.example>` is plain text
+        from jobfarming.fetch import _html_to_text
+        text = _html_to_text(text)
+    lines, marker = [], False
+    for raw in re.split(r"\r?\n", re.sub(r"[^\S\r\n]+", " ", (text or "").replace("’", "'").replace("‘", "'"))):
+        item = bool(_LIST_MARKER.match(raw))
+        rest = _LIST_MARKER.sub("", raw, count=1).strip()
+        if not rest:
+            marker = marker or item
+            continue
+        lines.append((rest, item or marker))
+        marker = False
+    return lines
+
+
+def _heading_kind(line: str, item: bool) -> str | None:
+    """preferred, required or other for a line that is a section heading; None for a line of text."""
+    bare = re.sub(r"\s*\([^)]*\)\s*", " ", line).strip()  # "Preferred Qualifications (any 2 of the following)"
+    digit = re.search(r"\d", bare) or _MENTION.search(bare) or _SINGLE_YEAR.search(bare)  # "Five years of sales experience"
+    # A lead-in that introduces a preferred list, however long ("It would be great if you also have the following").
+    if len(bare) <= 120 and not digit and _PREFERRED_HEADING.search(bare) and re.search(r"(?::|\bfollowing\b[\w\s]*)$", bare, re.I):
+        return "preferred"
+    if len(bare) > 60 or digit:
+        return None
+    if not bare.endswith(":") and (len(bare.split()) > 6 or re.search(r"[.!?]$", bare)):
+        return None
+    if _PREFERRED_HEADING.search(bare):
+        known = "preferred"
+    elif _REQUIRED_HEADING.search(bare) and not re.match(r"additional\b", bare, re.I):  # may be either: unclear
+        known = "required"
+    else:
+        known = None
+    if re.search(r"\d", line) and not known:  # "Ability to travel (50%+)" is an item, not a heading
+        return None
+    # "Excellent communication skills" or "Experience in fintech" under Preferred are items holding a heading word.
+    if known == "required" and ((item and not bare.endswith(":")) or re.match(r"experience (?:in|with|of)\b", bare, re.I)):
+        return None
+    return known or "other"
+
+
+def _mention_kind(sentence: str, at: int, fallback: str) -> str:
+    """Required or preferred, from the cue nearest the figure: the last before it, else the first after, else the
+    section's."""
+    if _TRAILING_PREFERRED.search(sentence):  # "Minimum of 2 years ... preferred"
+        return "preferred"
+    cues = [(m.start(), "preferred") for m in _PREFERRED_CUE.finditer(sentence)]
+    cues += [(m.start(), "required") for m in _REQUIRED_CUE.finditer(sentence)]
+    if not cues:
+        if fallback == "unclear":  # under an unknown heading, only a sentence to the candidate is a requirement
+            return "required" if _CANDIDATE_HAS.search(sentence) else "unclear"
+        return fallback
+    before = [c for c in cues if c[0] < at]
+    return max(before)[1] if before else min(cues)[1]
+
+
+def _mentions_in(sentence: str, section: str) -> list[Mention]:
+    if _NOT_A_REQUIREMENT.search(sentence):
+        return []
+    if _COMPANY_VOICE.search(sentence) and not _CANDIDATE_VOICE.search(sentence):
+        return []
+    if _THIRD_PARTY_SENTENCE.search(sentence):
+        return []
+    found: list[tuple[Mention, int, int]] = []
+
+    def consider(at: int, end: int, floor: float, ceiling: float | None, unit: str) -> None:
+        lead, trail = sentence[max(0, at - 40):at], sentence[end:]
+        if any(p.search(lead) for p in (_WINDOW_LEAD, _THIRD_PARTY_LEAD, _THIRD_PARTY_AVERAGE, _THIRD_PARTY_OBJECT, _CEILING_LEAD)):
+            return
+        if _SOMEONE_HAS.match(sentence[:at]) and not _CANDIDATE_VOICE.search(sentence):
+            return
+        if _CEILING_TRAIL.match(trail) or _NON_EXPERIENCE_OF.match(trail):
+            return
+        months = unit.lower().startswith("mo")
+        if months and not re.match(r"(?:'s|')?\s*(?:of\s+)?(?:\w+\s+){0,3}?experience\b", trail, re.I):
+            return
+        if not _EXPERIENCE_TRAIL.match(trail):
+            return
+        if re.match(r"(?:'s|')?\s*(?:[,;:.)]|$)", trail) and not re.search(r"\bexp(?:erience)?\b", sentence, re.I):
+            return  # a bare "N years." needs experience named nearby ("Experience: 5+ years")
+        scale = 1 / 12 if months else 1
+        lo = math.floor(floor * scale * 10 + 0.5) / 10
+        hi = None if ceiling is None else math.floor(ceiling * scale * 10 + 0.5) / 10
+        if lo > 20:  # company history, not a hiring bar
+            return
+        if (_DEGREE_OR_BEFORE.search(lead) and not found) or _DEGREE_SUBSTITUTE_AFTER.match(trail) or _DEGREE_SUBSTITUTE_OWN.match(trail):
+            scope = "degree-substitute"  # only when no earlier figure in the sentence owns that degree
+        elif (_SKILL_TRAIL.match(trail) and not _DEGREE_TRAIL.match(trail)) or _named_skill(trail):
+            scope = "skill"
+        elif _SUB_LEAD.search(lead) and any(m.scope == "overall" for m, _, _ in found):
+            scope = "sub"
+        else:
+            scope = "overall"
+        mention = Mention(_int(lo), _int(hi) if hi is not None and hi > lo else None, _mention_kind(sentence, at, section), scope, sentence)
+        found.append((mention, at, end))
+
+    for m in _MENTION.finditer(sentence):
+        whole, between, a, b, unit = m.group(0), m.group(1), m.group(2), m.group(3), m.group(4)
+        at = m.start()
+        if b:
+            joiner = re.match(r"(-|–|—|to|and)", whole[re.search(r"(?:-|–|—|to|and)\s*", whole, re.I).start():], re.I)
+            if joiner and joiner.group(1).lower() == "and" and not between:  # "3 and 5 years" is two figures
+                consider(at + len(whole) - len(unit), at + len(whole), _to_number(b), None, unit)
+                continue
+        consider(at, at + len(whole), _to_number(a), _to_number(b) if b else None, unit)
+    for m in _SINGLE_YEAR.finditer(sentence):
+        at = m.start()
+        if any(start <= at < stop for _, start, stop in found):
+            continue
+        if _SINGLE_YEAR_TRAIL.match(sentence[m.end():]):
+            consider(at, m.end(), 1, None, "year")
+
+    overall = [(f, at, end) for f, at, end in found if f.scope == "overall"]
+    if len(overall) >= 2:  # degree-conditional alternatives: two or more overall figures, each beside a degree
+        with_degree = [f for f, at, end in overall if _DEGREE_WORD.search(sentence[max(0, at - 45):end + 45])]
+        if len(with_degree) >= 2 and re.search(r"\bor\b|/", sentence, re.I):
+            for f in with_degree:
+                f.degree_alt = True
+    return [f for f, _, _ in found]
+
+
+def _named_skill(trail: str) -> bool:
+    named = _NAMED_SKILL.match(trail)
+    if not named:
+        return False
+    word = named.group(1)
+    return word.lower() not in _GENERIC_SKILL and (word[0].isupper() or word[0] == "." or bool(re.search(r"[+#]", word)))
+
+
+def _to_number(raw: str) -> float:
+    return WORD_NUMBERS.get(raw.lower(), None) if raw.lower() in WORD_NUMBERS else float(raw)
+
+
+def _int(n: float):
+    return int(n) if float(n).is_integer() else n
+
+
+def _number(n: float) -> str:
+    return str(_int(n))
+
+
+def _range(m: Mention) -> str:
+    return f"{_number(m.floor)}-{_number(m.ceiling)}" if m.ceiling is not None else f"{_number(m.floor)}+"
+
+
+@dataclass(frozen=True)
+class FilterHit:
+    """A job that fails one of the user's search filters."""
+    preference: str  # the preference it fails, as named in preferences.yaml
+    job_says: str  # the job's own words: the company, the title, or the sentence asking for the years
+    reason: str  # one sentence for the user
+    forces_skip: bool  # a blocked company or too many years is a deal-breaker; a title without keywords only a warning
+
+
+def passes_filters(job: dict, preferences) -> tuple[bool, list[FilterHit]]:
+    """Check a job (`company`, `role`, `description`) against the search filters in preferences. Returns whether it
+    passes, which it does unless a hit forces Skip, and every hit. Remote regions need judgment: Claude weighs them."""
+    if preferences is None:
+        return True, []
+    hits = []
+    company = company_key(job["company"])
+    for blocked in preferences.blocked_companies:
+        if company and company_key(blocked.name) == company:
+            hits.append(FilterHit("blocked_companies", job["company"], f"You blocked {job['company']}: {blocked.reason.rstrip('.')}.", True))
+            break
+    if preferences.max_years_required is not None:
+        found = years_required(job["description"])
+        if over_limit(found, preferences.max_years_required):
+            hits.append(FilterHit("max_years_required", found.quote, f"The job asks for {found.display} years of experience; "
+                                  f"your limit is {preferences.max_years_required}.", True))
+    keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
+    if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
+        hits.append(FilterHit("title_keywords", job["role"], f"The title has none of your title keywords: {', '.join(keywords)}.", False))
+    return not any(h.forces_skip for h in hits), hits
+
+
+LEGAL_SUFFIXES = {
+    "inc", "incorporated", "llc", "llp", "ltd", "limited", "corp", "corporation", "co", "company", "gmbh", "plc", "ag", "sa",
+    "bv", "nv", "pty", "pte", "srl", "technologies", "technology", "group", "holdings",
+}
+
+
+def company_key(name: str) -> str:
+    """A company name written one way: case, accents, punctuation, `&`, spacing and a legal suffix don't count
+    ("Palantir Technologies, Inc." is "palantir")."""
+    text = unicodedata.normalize("NFKD", name.replace("&", " and ")).lower()
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    words = re.sub(r"['’]", "", re.sub(r"[^\w\s'’]|_", " ", text)).split()
+    while len(words) > 1 and words[-1] in LEGAL_SUFFIXES:
+        words.pop()
+    return "".join(words)

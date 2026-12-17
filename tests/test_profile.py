@@ -361,3 +361,48 @@ def test_a_certification_needs_no_issuer(tmp_path):
 
     assert validate(tmp_path) == []
     assert load_profile(tmp_path).get("scrum").issuer is None
+
+
+def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="""\
+        target_roles: [Product Manager]
+        title_keywords: [product, program]
+        max_years_required: 3
+        blocked_companies:
+          - {name: Initech, reason: Interviewed in 2025; the process was a mess}
+        remote_regions: [Worldwide, EMEA]
+        """)
+
+    preferences = load_profile(tmp_path).preferences
+    assert (preferences.title_keywords, preferences.max_years_required, preferences.remote_regions) == (["product", "program"], 3, ["Worldwide", "EMEA"])
+    assert (preferences.blocked_companies[0].name, preferences.blocked_companies[0].reason) == ("Initech", "Interviewed in 2025; the process was a mess")
+
+    write_profile(tmp_path, preferences="max_years_required: -1\nblocked_companies: [Initech]\n")
+    problems = validate(tmp_path)
+    assert [p.file for p in problems] == ["preferences.yaml", "preferences.yaml"]
+    assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
+
+
+YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+
+
+@pytest.mark.parametrize("preferences, message", [
+    ("max_years_required: -1\n", YEARS),
+    ("max_years_required: 51\n", YEARS),
+    ("max_years_required: 2+\n", YEARS),
+    ("max_years_required: three\n", YEARS),
+    ("max_years_required: 2.5\n", YEARS),
+    ("title_keywords: manager\n", "write a list, like `title_keywords: [first, second]`."),
+    ("remote_regions: EMEA\n", "write a list, like `remote_regions: [first, second]`."),
+    ("blocked_companies:\n  - {name: Initech}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+    ("blocked_companies:\n  - {name: '', reason: x}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+])
+def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences=preferences)
+
+    problems = validate(tmp_path)
+
+    assert [p.file for p in problems] == ["preferences.yaml"]
+    assert problems[0].message.endswith(message)

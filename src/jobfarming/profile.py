@@ -115,12 +115,22 @@ class Salary(_Model):
     period: Literal["year", "month", "hour"]
 
 
+class BlockedCompany(_Model):
+    name: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
 class Preferences(_Model):
     target_roles: list[str] = []
     locations: list[str] = []
     min_salary: Salary | None = None
     work_authorization: str | None = None
     deal_breakers: list[str] = []
+    # Search filters, checked before a job's fit is judged (see filters.py).
+    title_keywords: list[str] = []
+    max_years_required: int | None = Field(default=None, ge=0, le=50)
+    blocked_companies: list[BlockedCompany] = []
+    remote_regions: list[str] = []
 
 
 # Sections that are lists of entries, and the model of one entry in each.
@@ -231,6 +241,12 @@ def _plain(err) -> str:
         return f"write the date as YYYY-MM (like 2024-03), or just YYYY if you don't know the month{present}."
     if last == "id" and err["type"] == "string_pattern_mismatch":
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
+    if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
+        return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
+    if err["loc"] and err["loc"][0] == "max_years_required":
+        return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+    if err["type"] == "list_type":
+        return f"write a list, like `{err['loc'][0]}: [first, second]`."
     if err["type"] == "missing":
         return "this field is required."
     if err["type"] == "extra_forbidden":

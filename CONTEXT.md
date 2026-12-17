@@ -88,6 +88,10 @@ The entries that show the user meets a requirement.
 A requirement the profile shows no evidence for. Gaps become the prep document's "what to learn".
 _Avoid_: unmet requirement, missing skill, weakness
 
+**Search filter**:
+A rule in the user's preferences checked before a job's fit is judged: blocked companies and a maximum of years required (either forces Skip), title keywords (a warning) and remote regions (weighed like locations).
+_Avoid_: blacklist, screen
+
 **Verdict**:
 The fit report's conclusion, one of Go, Maybe or Skip, with one sentence explaining it.
 _Avoid_: score, rating, decision
