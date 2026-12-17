@@ -523,6 +523,9 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     except ScanError as e:
         print(f"[FAIL] {e}")
         return 1
+    except UnicodeDecodeError:
+        print("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding.")
+        return 1
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or 'data/companies.yaml'} ({e.strerror}). Close it if it's open in another program, "
               "then run this again.")

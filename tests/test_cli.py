@@ -961,8 +961,8 @@ def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypat
 
     text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
     assert text.startswith("# Companies whose job boards `jobfarming scan` reads.")
-    assert text.endswith("- name: Canonical\n  board: https://job-boards.greenhouse.io/canonical\n"
-                         "- name: Palantir\n  board: https://jobs.lever.co/palantir\n")
+    assert text.endswith("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n"
+                         "- {name: Palantir, board: https://jobs.lever.co/palantir}\n")
 
 
 def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_second_time(tmp_path, monkeypatch, capsys):
@@ -999,3 +999,44 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
                                        "follow it to its list of jobs, and use that link. Nothing was saved.\n")
     assert not (root / "data" / "companies.yaml").exists()
+
+
+def test_add_company_after_the_last_one_was_removed_keeps_the_comments_and_adds_one_line(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    boards(monkeypatch, (200, "lever-board.json"), (200, "greenhouse-board.json"))
+    assert main(["add-company", "https://jobs.lever.co/palantir"]) == 0
+    path = root / "data" / "companies.yaml"
+    path.write_text("".join(line for line in path.read_text(encoding="utf-8").splitlines(keepends=True) if line.startswith("#")),
+                    encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["add-company", "https://boards.greenhouse.io/canonical"]) == 0
+    assert path.read_text(encoding="utf-8").endswith(
+        "delete its line.\n- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n")
+    assert path.read_text(encoding="utf-8").startswith("# Companies whose job boards")
+
+
+def test_add_company_says_how_to_fix_a_companies_file_it_cant_read_and_starts_an_empty_one(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_bytes("- {name: Nestlé, board: https://jobs.lever.co/nestle}\n".encode("cp1252"))
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 1
+    assert capsys.readouterr().out == ("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 "
+                                       "encoding.\n")
+
+    path.write_text("[]\n", encoding="utf-8")
+    assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
+    assert path.read_text(encoding="utf-8").endswith("\n- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n")
+
+
+def test_the_same_board_written_on_another_host_is_already_tracked(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch)
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
+    capsys.readouterr()
+
+    assert main(["add-company", "https://boards.greenhouse.io/Canonical/jobs/5861481"]) == 0
+    assert capsys.readouterr().out == "[OK] Canonical is already tracked (https://job-boards.greenhouse.io/canonical); nothing was changed.\n"

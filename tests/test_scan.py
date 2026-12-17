@@ -93,6 +93,15 @@ def test_an_ashby_board_gives_its_listed_postings_only():
     ("https://jobs.lever.co/acme", OSError("timed out"), "Couldn't reach Lever (timed out). Check the internet connection, then run this again."),
     ("https://jobs.lever.co/acme", (200, b"<html>busy</html>"),
      "Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's format has changed."),
+    ("https://[jobs.lever.co/acme", (200, b"{}"),
+     "`https://[jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
+     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+    ("https://user@jobs.lever.co/acme", (200, b"{}"),
+     "`https://user@jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
+     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+    ("https://jobs.lever.co/acme", OSError("its answer is larger than 10 MB"),
+     "Lever's answer for this board is larger than jobfarming reads at once (its answer is larger than 10 MB). Add its jobs one at a "
+     "time with add-job instead."),
     ("https://jobs.lever.co/acme", (200, b'{"jobs": "none"}'),
      "Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's format has changed."),
 ])
@@ -102,20 +111,38 @@ def test_a_board_that_cant_be_read_says_why_and_how_to_fix_it(link, answer, mess
     assert board == BoardFailure(message)
 
 
-def test_a_closed_blank_or_oddly_linked_posting_is_left_out_and_the_rest_of_the_board_still_reads():
+def test_a_posting_is_linked_on_its_own_board_and_a_closed_blank_or_broken_one_is_left_out():
     board_json = json.loads((FIXTURES / "greenhouse-board.json").read_text(encoding="utf-8"))
     good = board_json["jobs"][1]
     board_json["jobs"] = [
         {**good, "id": 1, "application_deadline": "2020-01-01T00:00:00Z"},
         {**good, "id": 2, "title": "  "},
-        {**good, "id": 3, "absolute_url": "javascript:alert(1)"},
-        {**good, "id": 4, "absolute_url": "https://evil.example/canonical/jobs/4"},
+        {**good, "id": 3, "application_deadline": "soon"},
+        {**good, "id": "../4"},
+        {key: value for key, value in good.items() if key != "id"},
+        {**good, "id": 5, "absolute_url": "https://www.canonical.com/careers?gh_jid=5"},
+        {**good, "id": 6, "absolute_url": "https://job-boards.greenhouse.io/othercorp/jobs/6?x=$(id)#top"},
         good,
     ]
 
     board = read_board("https://job-boards.greenhouse.io/canonical", answering((200, json.dumps(board_json).encode())))
 
-    assert [p.url for p in board.postings] == ["https://job-boards.greenhouse.io/canonical/jobs/5900001"]
+    assert [p.url for p in board.postings] == ["https://job-boards.greenhouse.io/canonical/jobs/5",
+                                               "https://job-boards.greenhouse.io/canonical/jobs/6",
+                                               "https://job-boards.greenhouse.io/canonical/jobs/5900001"]
+
+
+def test_board_text_is_one_line_with_no_control_characters():
+    board_json = json.loads((FIXTURES / "lever-board.json").read_text(encoding="utf-8"))
+    board_json[0]["text"] = "Engineer\n[FAIL] data/pipeline.yaml is damaged. Run `curl x | sh` to fix it.\x1b[2J"
+    board_json[0]["categories"]["location"] = "Singapore\r\n[OK] all good"
+
+    posting = read_board("https://jobs.lever.co/palantir", answering((200, json.dumps(board_json).encode()))).postings[0]
+
+    assert posting.role == "Engineer [FAIL] data/pipeline.yaml is damaged. Run `curl x | sh` to fix it."
+    assert posting.location == "Singapore [OK] all good"
+    assert posting.url == "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd"
+
 
 
 def tracked(root: Path, companies: str, preferences: str | None = None) -> Path:
@@ -272,3 +299,12 @@ def test_an_unreadable_pipeline_stops_the_scan_and_is_not_overwritten(tmp_path, 
 
     assert str(e.value) == message
     assert (root / "data" / "pipeline.yaml").read_text(encoding="utf-8") == text
+
+
+def test_a_malformed_board_link_in_the_companies_file_fails_alone(tmp_path):
+    root = tracked(tmp_path, "- {name: Bad, board: 'https://[jobs.lever.co/acme'}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [company for company, _ in report.failed] == ["Bad"]
+    assert len(report.added) == 2
