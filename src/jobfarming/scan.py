@@ -163,6 +163,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             report.failed.append((name, board.message))
             continue
         report.read += 1
+        before = len(report.added)
         for posting in board.postings:
             key = posting_key(posting.url)
             if key in seen:
@@ -175,8 +176,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                           "skipped" if hits else "passed", reason)
             report.added.append(entry)
             entries.append(CommentedMap((k, v) for k, v in vars(entry).items() if v is not None))
-    if report.added:  # nothing new: the file stays exactly as it was
-        write_yaml(path, entries)
+        if len(report.added) > before:  # after each board, so a scan stopped partway keeps what it found; nothing new: untouched
+            write_yaml(path, entries)
     return report
 
 

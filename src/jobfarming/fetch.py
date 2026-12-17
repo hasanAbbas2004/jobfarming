@@ -10,6 +10,7 @@ import html
 import http.client
 import json
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -411,7 +412,7 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
         return BoardFailure(f"{name} answered HTTP {status} instead of the board. Run this again later.")
     try:
         return Board(board_link, _postings(system, board_link, json.loads(body.decode("utf-8")), now or datetime.now(UTC)))
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError, RecursionError):  # RecursionError: nested too deep
         return BoardFailure(f"{name}'s answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, "
                             "the board's format has changed.")
 
@@ -449,8 +450,11 @@ _ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x1f\x7f-\x9f]")
 
 def one_line(text) -> str:
     """Board text as one plain line: no line breaks, terminal escapes or other control characters, so a title can't pass for
-    a line of jobfarming's own output."""
-    return " ".join(_ESCAPE.sub(" ", text).split()) if isinstance(text, str) else ""
+    a line of jobfarming's own output or be shown in another order."""
+    if not isinstance(text, str):
+        return ""
+    visible = "".join(c for c in text if unicodedata.category(c) != "Cf")  # zero-width and text-direction characters
+    return " ".join(_ESCAPE.sub(" ", visible).split())
 
 
 def resolve_board(link: str) -> tuple[str, str, str] | None:

@@ -24,7 +24,7 @@ def answering(*answers):
     def opener(url: str) -> tuple[int, bytes]:
         asked.append(url)
         answer = queue.pop(0) if len(queue) > 1 else queue[0]
-        if isinstance(answer, Exception):
+        if isinstance(answer, BaseException):
             raise answer
         return answer
 
@@ -432,3 +432,26 @@ def test_a_tab_or_an_open_quote_says_where_to_look(tmp_path, file, text, message
         scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
 
     assert str(e.value) == message
+
+
+def test_a_scan_stopped_partway_keeps_the_boards_it_finished(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR)
+
+    with pytest.raises(KeyboardInterrupt):
+        scan(root, answering(saved("greenhouse-board.json"), KeyboardInterrupt()), wait=lambda s: None, today=TODAY)
+
+    assert [e["company"] for e in pipeline(root)] == ["Canonical", "Canonical"]
+
+
+def test_an_answer_nested_too_deep_fails_that_board_only():
+    board = read_board("https://jobs.lever.co/acme", answering((200, b"[" * 100_000)))
+
+    assert board == BoardFailure("Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, "
+                                 "the board's format has changed.")
+
+
+def test_board_text_drops_invisible_and_direction_characters():
+    board_json = json.loads((FIXTURES / "lever-board.json").read_text(encoding="utf-8"))
+    board_json[0]["text"] = "Engi​neer‮ reversed⁦"
+
+    assert read_board("https://jobs.lever.co/palantir", answering((200, json.dumps(board_json).encode()))).postings[0].role == "Engineer reversed"
