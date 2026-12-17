@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
+from jobfarming.fetch import Board, BoardFailure, read_board
 from jobfarming.jobs import add_job
-from jobfarming.scan import Board, BoardFailure, ScanError, read_board, scan
+from jobfarming.scan import ScanError, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scan"
 

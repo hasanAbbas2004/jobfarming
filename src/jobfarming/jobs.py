@@ -89,6 +89,11 @@ def find_by_link(root: Path, url) -> Job | None:
     return None
 
 
+def saved_links(root: Path) -> list:
+    """The link of every saved job that has one, as saved."""
+    return [link for state in sorted(jobs_folder(root).glob("*/state.yaml")) if (link := _saved_url(state.parent))]
+
+
 def find_job(root: Path, job: str) -> Path:
     """A saved job's folder from its name (`globex-backend-engineer`) or its folder (`data/jobs/globex-backend-engineer`).
     Anything else, such as `.`, `data/jobs` or a folder outside it, raises JobError listing the saved jobs."""
