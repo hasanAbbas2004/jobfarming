@@ -72,19 +72,30 @@ def pipeline_file(root: Path) -> Path:
 
 def load_companies(root: Path) -> list:
     """The tracked companies, as written in data/companies.yaml. Raises ScanError when there are none or the file can't be read."""
-    path = companies_file(root)
-    none_yet = "No company is tracked yet. Add one with `jobfarming add-company <board link>`."
-    if not path.exists():
-        raise ScanError(none_yet)
+    companies, _ = _read_companies(companies_file(root))
+    if not companies:
+        raise ScanError("No company is tracked yet. Add one with `jobfarming add-company <board link>`.")
+    return companies
+
+
+def _read_companies(path: Path) -> tuple[list | None, str]:
+    """The companies file's list (None when it is missing or holds none) and its text. Raises ScanError when it can't be read."""
+    text = _read_text(path)
     try:
-        companies = YAML().load(path.read_text(encoding="utf-8"))
+        companies = YAML().load(text) if text.strip() else None
     except YAMLError as e:
         raise ScanError(_yaml_problem("data/companies.yaml", e, ENTRY_FIX)) from e
-    if not companies:
-        raise ScanError(none_yet)
-    if not isinstance(companies, list):
+    if companies is not None and not isinstance(companies, list):
         raise ScanError(f"data/companies.yaml should be a list of companies. {ENTRY_FIX}")
-    return companies
+    return companies, text
+
+
+def _read_text(path: Path) -> str:
+    """A data file's text, '' when it doesn't exist."""
+    try:
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+    except UnicodeDecodeError as e:
+        raise ScanError(f"data/{path.name} isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding.") from e
 
 
 def _company(entry) -> tuple[str, str, str | None]:
@@ -114,7 +125,8 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
 def _load_pipeline(path: Path) -> CommentedSeq:
     start_over = "or move the file away to start a new pipeline."
     try:
-        entries = YAML().load(path.read_text(encoding="utf-8")) if path.exists() else None
+        text = _read_text(path)
+        entries = YAML().load(text) if text.strip() else None
     except YAMLError as e:
         raise ScanError(_yaml_problem("data/pipeline.yaml", e, f"Fix it, {start_over}")) from e
     if entries is None:
@@ -178,27 +190,21 @@ class Tracked:
     name: str
     link: str
     postings: int | None  # how many the board lists now; None when it was already tracked (not read again)
-    added: bool
 
 
 def add_company(root: Path, link: str, name: str | None = None, opener: Opener | None = None) -> Tracked | BoardFailure:
     """Track a company's board: read it first, and save it to data/companies.yaml only if its jobs can be read."""
     path = companies_file(root)
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    try:
-        companies = YAML().load(text) if text.strip() else None
-    except YAMLError:
-        companies = load_companies(root)  # raises with the line and the fix
-    if companies is not None and not isinstance(companies, list):
-        load_companies(root)  # raises: not a list
+    companies, text = _read_companies(path)
     resolved = resolve_board(link)
     for company in companies or []:
-        if resolved is not None and isinstance(company, dict) and _same_board(company.get("board"), resolved):
-            return Tracked(str(company.get("name")), str(company.get("board")), None, added=False)
+        if resolved is not None and isinstance(company, dict) and _same_board(company.get("board"), resolved[1]):
+            return Tracked(str(company.get("name")), str(company.get("board")), None)
     board = read_board(link, opener)
     if isinstance(board, BoardFailure):
         return board
-    if not name or not name.strip():
+    name = one_line(name)
+    if not name:
         named = next((p.company for p in board.postings if p.company), None)
         slug = board.link.rsplit("/", 1)[1]
         name = named or (slug[:1].upper() + slug[1:] if slug.islower() else slug)
@@ -206,14 +212,14 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
         companies = CommentedSeq()
         kept = [line.strip()[1:].strip() for line in text.splitlines() if line.strip().startswith("#")]
         companies.yaml_set_start_comment("\n".join(kept) if kept else COMPANIES_HEADER.replace("# ", ""))
-    entry = CommentedMap([("name", one_line(name)), ("board", board.link)])
+    entry = CommentedMap([("name", name), ("board", board.link)])
     entry.fa.set_flow_style()  # one line per company, so deleting a line stops tracking it
     companies.append(entry)
     write_yaml(path, companies)
-    return Tracked(one_line(name), board.link, len(board.postings), added=True)
+    return Tracked(name, board.link, len(board.postings))
 
 
-def _same_board(saved, resolved: tuple[str, str, str]) -> bool:
-    """Whether a saved board link names the same board, however its host or case is written."""
+def _same_board(saved, board_link: str) -> bool:
+    """Whether a saved board link names the same board: resolve_board writes a board's link one way, so only case can differ."""
     other = resolve_board(saved) if isinstance(saved, str) else None
-    return other is not None and (other[0], other[1].rsplit("/", 1)[1].lower()) == (resolved[0], resolved[1].rsplit("/", 1)[1].lower())
+    return other is not None and other[1].lower() == board_link.lower()

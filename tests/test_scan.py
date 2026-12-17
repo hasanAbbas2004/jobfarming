@@ -4,14 +4,13 @@ Board answers are saved responses (tests/fixtures/scan/) passed in through `open
 
 import http.client
 import json
-import urllib.error
 from datetime import date
 from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.fetch import Board, BoardFailure, read_board
+from jobfarming.fetch import Board, BoardFailure, TooLarge, read_board
 from jobfarming.jobs import add_job
 from jobfarming.scan import ScanError, scan
 
@@ -102,7 +101,7 @@ def test_an_ashby_board_gives_its_listed_postings_only():
     ("https://user@jobs.lever.co/acme", (200, b"{}"),
      "`https://user@jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
      "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
-    ("https://jobs.lever.co/acme", OSError("its answer is larger than 10 MB"),
+    ("https://jobs.lever.co/acme", TooLarge("its answer is larger than 10 MB"),
      "Lever's answer for this board is larger than jobfarming reads at once (its answer is larger than 10 MB). Add its jobs one at a "
      "time with add-job instead."),
     ("https://jobs.lever.co/acme", (200, b'{"jobs": "none"}'),
@@ -361,7 +360,7 @@ def test_a_company_entry_with_a_blank_name_or_board_is_reported(tmp_path):
     assert report.failed == [("https://jobs.lever.co/a", ENTRY_FIX), ("Acme", ENTRY_FIX)]
 
 
-@pytest.mark.parametrize("error", [TimeoutError("The read operation timed out"), urllib.error.URLError(TimeoutError("timed out"))])
+@pytest.mark.parametrize("error", [TimeoutError("The read operation timed out"), TimeoutError()])
 def test_a_board_that_answers_too_slowly_says_so_not_that_the_connection_is_down(error):
     board = read_board("https://jobs.lever.co/palantir", answering(error))
 

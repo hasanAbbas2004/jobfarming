@@ -1090,7 +1090,7 @@ def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_pa
     (root / "data" / "profile" / "preferences.yaml").write_text("", encoding="utf-8")
     companies.write_bytes("- {name: Café, board: https://jobs.lever.co/a}\n".encode("cp1252"))
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out == ("[FAIL] data/companies.yaml or data/pipeline.yaml isn't saved as UTF-8. Open it in your editor "
+    assert capsys.readouterr().out == ("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor "
                                        "and save it with UTF-8 encoding.\n")
 
     companies.write_text("- {name: Acme\n", encoding="utf-8")

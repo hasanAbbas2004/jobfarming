@@ -523,9 +523,6 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     except ScanError as e:
         print(f"[FAIL] {e}")
         return 1
-    except UnicodeDecodeError:
-        print("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding.")
-        return 1
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or 'data/companies.yaml'} ({e.strerror}). Close it if it's open in another program, "
               "then run this again.")
@@ -533,7 +530,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     if isinstance(tracked, BoardFailure):
         print(f"[FAIL] {tracked.message} Nothing was saved.")
         return 1
-    if not tracked.added:
+    if tracked.postings is None:
         print(f"[OK] {tracked.name} is already tracked ({tracked.link}); nothing was changed.")
         return 0
     count = f"{tracked.postings} open posting{'s' if tracked.postings != 1 else ''}"
@@ -554,9 +551,6 @@ def _scan(root: Path) -> int:
         return 1
     except ProfileInvalid as e:
         print(_profile_invalid(e))
-        return 1
-    except UnicodeDecodeError:
-        print("[FAIL] data/companies.yaml or data/pipeline.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding.")
         return 1
     except OSError as e:
         print(f"[FAIL] Can't read or write {e.filename or 'the data folder'} ({e.strerror}). It may be read-only, or open in another "

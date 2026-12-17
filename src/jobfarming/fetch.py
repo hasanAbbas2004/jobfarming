@@ -27,6 +27,10 @@ BOARD_TIMEOUT_SECONDS = 180  # a whole board with its descriptions: Palantir's L
 BOARD_MAX_BYTES = 100_000_000  # OpenAI's Ashby board is over 10 MB
 
 
+class TooLarge(OSError):
+    """The job system's answer is larger than jobfarming reads at once."""
+
+
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None  # a redirect comes back as its own 3xx status, never followed
@@ -38,10 +42,14 @@ def _urlopen(url: str, max_bytes: int = MAX_BYTES, timeout: float = TIMEOUT_SECO
         with urllib.request.build_opener(_NoRedirects).open(request, timeout=timeout) as answer:
             body = answer.read(max_bytes + 1)
             if len(body) > max_bytes:
-                raise OSError(f"its answer is larger than {max_bytes // 1_000_000} MB")
+                raise TooLarge(f"its answer is larger than {max_bytes // 1_000_000} MB")
             return answer.status, body
     except urllib.error.HTTPError as e:
         return e.code, b""
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, TimeoutError):  # urllib wraps a timeout while connecting: raise it as one, like a read timeout
+            raise e.reason from e
+        raise
 
 
 @dataclass(frozen=True)
@@ -375,9 +383,9 @@ def open_board(url: str) -> tuple[int, bytes]:
 
 def read_board(link: str, opener: Opener | None = None, now: datetime | None = None) -> Board | BoardFailure:
     """Every posting on a company's job board, read in one request, or why it can't be read."""
-    resolved = resolve_board(link)
     parts = _board_parts(link)
-    if resolved is None and parts is not None and not parts[1]:
+    resolved = _resolved(*parts) if parts else None
+    if parts and not parts[1]:
         return BoardFailure(f"The link has no company after {parts[0]}/: give the link of the company's own list of jobs, like "
                             f"https://{parts[0]}/acme.")
     if resolved is None:
@@ -388,10 +396,10 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
     try:
         status, body = (opener or open_board)(api_url)
     except (OSError, http.client.HTTPException) as e:
-        if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+        if isinstance(e, TimeoutError):
             return BoardFailure(f"{name} took too long to answer ({e}). Its board may be very large, or {name} is slow right now: "
                                 "run this again later.")
-        if "larger than" in str(e):
+        if isinstance(e, TooLarge):
             return BoardFailure(f"{name}'s answer for this board is larger than jobfarming reads at once ({e}). Add its jobs one at a "
                                 "time with add-job instead.")
         return BoardFailure(f"Couldn't reach {name} ({e or type(e).__name__}). Check the internet connection, then run this again.")
@@ -409,17 +417,15 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
 
 
 def _postings(system: str, board_link: str, data, now: datetime) -> list[Posting]:
-    items, reader = {"greenhouse": (lambda d: d["jobs"], _greenhouse),
-                     "lever": (lambda d: d, _lever),
-                     "ashby": (lambda d: d["jobs"], lambda item, i, n: _ashby({"jobs": [item]}, i, n))}[system]
-    listed_items = items(data)
+    listed_items = data if system == "lever" else data["jobs"]  # Lever answers with the list itself
     if not isinstance(listed_items, list):
         raise TypeError("not a list of postings")
     postings = []
     for item in listed_items:
         try:
             job_id = str(item["id"])
-            found = reader(item, job_id, now)
+            # The single-posting readers: Ashby's finds its posting on a board, so it gets a board of one.
+            found = _ashby({"jobs": [item]}, job_id, now) if system == "ashby" else READERS[system](item, job_id, now)
         except (ValueError, KeyError, TypeError, AttributeError):  # one broken posting doesn't hide the rest of the board
             continue
         if isinstance(found, (Closed, Unreadable)):  # past its deadline
@@ -449,10 +455,11 @@ def one_line(text) -> str:
 
 def resolve_board(link: str) -> tuple[str, str, str] | None:
     """The job system of a board link, the board's link written one way, and the fixed-host API URL that lists it."""
-    found = _board_parts(link)
-    if found is None:
-        return None
-    host, name = found
+    parts = _board_parts(link)
+    return _resolved(*parts) if parts else None
+
+
+def _resolved(host: str, name: str) -> tuple[str, str, str] | None:
     if not name or not _safe(name):
         return None
     if host in GREENHOUSE_HOSTS:
@@ -479,8 +486,6 @@ def _board_parts(link: str) -> tuple[str, str] | None:
     if host in GREENHOUSE_HOSTS and parts.path.startswith("/embed/"):  # a careers page's embed: `/embed/job_board?for=acme`
         return host, next((value for key, value in query if key == "for"), "")
     return host, parts.path.strip("/").split("/")[0]
-    if parts.scheme not in ("http", "https") or parts.username is not None or port is not None:
-        return None
     host = (parts.hostname or "").lower()
     name = re.match(r"/([^/]+)", parts.path)
     if host in GREENHOUSE_HOSTS and parts.path.startswith("/embed/"):  # a careers page's embed: `/embed/job_board?for=acme`
