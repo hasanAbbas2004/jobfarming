@@ -1040,3 +1040,95 @@ def test_the_same_board_written_on_another_host_is_already_tracked(tmp_path, mon
 
     assert main(["add-company", "https://boards.greenhouse.io/Canonical/jobs/5861481"]) == 0
     assert capsys.readouterr().out == "[OK] Canonical is already tracked (https://job-boards.greenhouse.io/canonical); nothing was changed.\n"
+
+
+def test_scan_waits_a_second_between_two_boards_on_the_same_job_system(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text(
+        "- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n- {name: Acme, board: https://job-boards.greenhouse.io/acme}\n",
+        encoding="utf-8")
+    boards(monkeypatch, (200, "greenhouse-board.json"), (200, "greenhouse-board.json"))
+    slept = []
+    monkeypatch.setattr("jobfarming.scan.time.sleep", slept.append)
+
+    assert main(["scan"]) == 0
+    assert slept == [1.0]
+
+
+def test_add_company_keeps_your_comments_and_names_the_company_from_its_board(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# my list\n- name: A  # note\n  board: https://jobs.lever.co/a\n", encoding="utf-8")
+    board = json.loads((SCAN_FIXTURES / "greenhouse-board.json").read_text(encoding="utf-8"))
+    for job in board["jobs"]:
+        job["company_name"] = "Canonical Ltd"
+    (tmp_path / "renamed.json").write_text(json.dumps(board), encoding="utf-8")
+    boards(monkeypatch, (200, "lever-board.json"), (200, str(tmp_path / "renamed.json")))
+    capsys.readouterr()
+
+    assert main(["add-company", "https://jobs.lever.co/palantir", "--name", "  "]) == 0
+    assert capsys.readouterr().out.startswith("[OK] Tracking Palantir (https://jobs.lever.co/palantir): 2 open postings")
+    assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
+    assert capsys.readouterr().out.startswith("[OK] Tracking Canonical Ltd (")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# my list\n- name: A  # note\n  board: https://jobs.lever.co/a\n")
+    assert "# Companies whose" not in text
+
+
+def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="max_years_required: lots\n")
+    companies = root / "data" / "companies.yaml"
+    companies.write_text("- {name: Palantir, board: https://jobs.lever.co/palantir}\n", encoding="utf-8")
+    boards(monkeypatch, (200, "lever-board.json"), (200, "lever-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] The profile has 1 problem(s). Run `uv run jobfarming validate`")
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("", encoding="utf-8")
+    companies.write_bytes("- {name: Café, board: https://jobs.lever.co/a}\n".encode("cp1252"))
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out == ("[FAIL] data/companies.yaml or data/pipeline.yaml isn't saved as UTF-8. Open it in your editor "
+                                       "and save it with UTF-8 encoding.\n")
+
+    companies.write_text("- {name: Acme\n", encoding="utf-8")
+    assert main(["add-company", "https://jobs.lever.co/palantir"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] data/companies.yaml isn't valid YAML at line 2.")
+    assert companies.read_text(encoding="utf-8") == "- {name: Acme\n"
+
+    companies.write_text("- {name: Palantir, board: https://jobs.lever.co/palantir}\n", encoding="utf-8")
+    pipeline = root / "data" / "pipeline.yaml"
+    pipeline.write_text("[]\n", encoding="utf-8")
+    pipeline.chmod(stat.S_IREAD)
+    try:
+        assert main(["scan"]) == 1
+        assert capsys.readouterr().out.startswith("[FAIL] Can't read or write ")
+        assert pipeline.read_text(encoding="utf-8") == "[]\n"
+    finally:
+        pipeline.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_scan_counts_one_posting_and_shows_no_location_when_the_board_gives_none(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch)
+    board = json.loads((SCAN_FIXTURES / "lever-board.json").read_text(encoding="utf-8"))[:1]
+    board[0]["categories"] = {}
+    (tmp_path / "one.json").write_text(json.dumps(board), encoding="utf-8")
+    boards(monkeypatch, (200, str(tmp_path / "one.json")), (200, str(tmp_path / "one.json")))
+    capsys.readouterr()
+
+    assert main(["add-company", "https://jobs.lever.co/palantir"]) == 0
+    assert "1 open posting right now." in capsys.readouterr().out
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out == (
+        "[NEW] Palantir: Administrative Business Partner https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd\n"
+        "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
+
+
+def test_add_company_to_an_emptied_list_keeps_your_own_comments(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# companies I like\n", encoding="utf-8")
+    boards(monkeypatch, (200, "lever-board.json"))
+
+    assert main(["add-company", "https://jobs.lever.co/palantir"]) == 0
+    assert path.read_text(encoding="utf-8") == "# companies I like\n- {name: Palantir, board: https://jobs.lever.co/palantir}\n"

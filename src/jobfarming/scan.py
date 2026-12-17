@@ -246,8 +246,9 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     seen |= {posting_key(_saved_url(state.parent)) for state in jobs_folder(root).glob("*/state.yaml")}
     for company in companies:
         if not (isinstance(company, dict) and all(isinstance(company.get(k), str) and company[k].strip() for k in ("name", "board"))):
-            label = company if isinstance(company, str) else company.get("name") or company.get("board") if isinstance(company, dict) else None
-            report.failed.append((str(label or company), ENTRY_FIX))
+            given = [company] if not isinstance(company, dict) else [company.get("name"), company.get("board")]
+            label = next((one_line(str(g)) for g in given if g is not None and one_line(str(g))), "an entry")
+            report.failed.append((label, ENTRY_FIX))
             continue
         board = read_board(company["board"], opener)
         if isinstance(board, BoardFailure):

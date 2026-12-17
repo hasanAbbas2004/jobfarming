@@ -2,6 +2,7 @@
 
 Board answers are saved responses (tests/fixtures/scan/) passed in through `opener`, the network seam."""
 
+import http.client
 import json
 from datetime import date
 from pathlib import Path
@@ -308,3 +309,49 @@ def test_a_malformed_board_link_in_the_companies_file_fails_alone(tmp_path):
 
     assert [company for company, _ in report.failed] == ["Bad"]
     assert len(report.added) == 2
+
+
+def test_a_posting_listed_by_two_tracked_boards_is_added_once(tmp_path):
+    root = tracked(tmp_path, CANONICAL + "- name: Canonical again\n  board: https://boards.greenhouse.io/canonical\n")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == len(pipeline(root)) == 2
+
+
+@pytest.mark.parametrize("link", ["https://jobs.lever.co/..", "https://job-boards.greenhouse.io/..", "https://jobs.ashbyhq.com/..",
+                                  "https://jobs.lever.co/a%2Fb", "ftp://jobs.lever.co/acme", "https://jobs.lever.co:8443/acme"])
+def test_a_board_link_with_an_unsafe_name_or_address_is_never_asked_for(link):
+    opener = answering((200, b"[]"))
+
+    board = read_board(link, opener)
+
+    assert isinstance(board, BoardFailure) and "isn't a Greenhouse, Ashby or Lever job board" in board.message
+    assert opener.asked == []
+
+
+def test_an_eu_lever_board_is_read_from_the_eu_api():
+    opener = answering(saved("lever-board.json"))
+
+    board = read_board("https://jobs.eu.lever.co/acme", opener)
+
+    assert opener.asked == ["https://api.eu.lever.co/v0/postings/acme?mode=json"]
+    assert board.link == "https://jobs.eu.lever.co/acme"
+    assert board.postings[0].url.startswith("https://jobs.eu.lever.co/acme/")
+
+
+@pytest.mark.parametrize("answer, message", [
+    (http.client.IncompleteRead(b""), "Couldn't reach Greenhouse (IncompleteRead(0 bytes read)). Check the internet connection, then run this again."),
+    ((200, b"{}"), "Greenhouse's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's "
+                   "format has changed."),
+])
+def test_a_broken_greenhouse_answer_says_so(answer, message):
+    assert read_board("https://job-boards.greenhouse.io/canonical", answering(answer)) == BoardFailure(message)
+
+
+def test_a_company_entry_with_a_blank_name_or_board_is_reported(tmp_path):
+    root = tracked(tmp_path, "- {name: ' ', board: https://jobs.lever.co/a}\n- {name: Acme, board: '  '}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [("https://jobs.lever.co/a", ENTRY_FIX), ("Acme", ENTRY_FIX)]
