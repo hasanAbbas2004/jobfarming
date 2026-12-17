@@ -15,7 +15,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 Opener = Callable[[str], tuple[int, bytes]]
 """Sends one GET request and returns (HTTP status, body). Raises OSError when the job system can't be reached."""
@@ -23,6 +23,8 @@ Opener = Callable[[str], tuple[int, bytes]]
 USER_AGENT = "jobfarming (job description fetcher)"
 TIMEOUT_SECONDS = 20  # Ashby's board API is slow; the others answer well within this
 MAX_BYTES = 10_000_000  # a large Ashby board is a few MB
+BOARD_TIMEOUT_SECONDS = 180  # a whole board with its descriptions: Palantir's Lever board is 6 MB and takes about a minute
+BOARD_MAX_BYTES = 100_000_000  # OpenAI's Ashby board is over 10 MB
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -30,13 +32,13 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None  # a redirect comes back as its own 3xx status, never followed
 
 
-def _urlopen(url: str) -> tuple[int, bytes]:
+def _urlopen(url: str, max_bytes: int = MAX_BYTES, timeout: float = TIMEOUT_SECONDS) -> tuple[int, bytes]:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with urllib.request.build_opener(_NoRedirects).open(request, timeout=TIMEOUT_SECONDS) as answer:
-            body = answer.read(MAX_BYTES + 1)
-            if len(body) > MAX_BYTES:
-                raise OSError(f"its answer is larger than {MAX_BYTES // 1_000_000} MB")
+        with urllib.request.build_opener(_NoRedirects).open(request, timeout=timeout) as answer:
+            body = answer.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise OSError(f"its answer is larger than {max_bytes // 1_000_000} MB")
             return answer.status, body
     except urllib.error.HTTPError as e:
         return e.code, b""
@@ -366,17 +368,29 @@ class BoardFailure:
     message: str
 
 
+def open_board(url: str) -> tuple[int, bytes]:
+    """Send one board request: a whole board may be larger and slower than one posting."""
+    return _urlopen(url, max_bytes=BOARD_MAX_BYTES, timeout=BOARD_TIMEOUT_SECONDS)
+
+
 def read_board(link: str, opener: Opener | None = None, now: datetime | None = None) -> Board | BoardFailure:
     """Every posting on a company's job board, read in one request, or why it can't be read."""
     resolved = resolve_board(link)
+    parts = _board_parts(link)
+    if resolved is None and parts is not None and not parts[1]:
+        return BoardFailure(f"The link has no company after {parts[0]}/: give the link of the company's own list of jobs, like "
+                            f"https://{parts[0]}/acme.")
     if resolved is None:
         return BoardFailure(f"`{link}` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
                             "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme.")
     system, board_link, api_url = resolved
     name, board_name = system.capitalize(), board_link.rsplit("/", 1)[1]
     try:
-        status, body = (opener or _urlopen)(api_url)
+        status, body = (opener or open_board)(api_url)
     except (OSError, http.client.HTTPException) as e:
+        if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+            return BoardFailure(f"{name} took too long to answer ({e}). Its board may be very large, or {name} is slow right now: "
+                                "run this again later.")
         if "larger than" in str(e):
             return BoardFailure(f"{name}'s answer for this board is larger than jobfarming reads at once ({e}). Add its jobs one at a "
                                 "time with add-job instead.")
@@ -435,15 +449,45 @@ def one_line(text) -> str:
 
 def resolve_board(link: str) -> tuple[str, str, str] | None:
     """The job system of a board link, the board's link written one way, and the fixed-host API URL that lists it."""
+    found = _board_parts(link)
+    if found is None:
+        return None
+    host, name = found
+    if not name or not _safe(name):
+        return None
+    if host in GREENHOUSE_HOSTS:
+        board_host = "job-boards.eu.greenhouse.io" if ".eu." in host else "job-boards.greenhouse.io"
+        return "greenhouse", f"https://{board_host}/{name}", f"https://boards-api.greenhouse.io/v1/boards/{name}/jobs?content=true"
+    if host in LEVER_HOSTS:
+        return "lever", f"https://{host}/{name}", f"https://{LEVER_HOSTS[host]}/v0/postings/{name}?mode=json"
+    return "ashby", f"https://{host}/{name}", f"https://api.ashbyhq.com/posting-api/job-board/{name}"
+
+
+def _board_parts(link: str) -> tuple[str, str] | None:
+    """A job system's host and the board's name in a link ('' when the link stops at the host); None for any other link."""
     try:
         parts = urlsplit(posting_link(link))
         port = parts.port
+        query = parse_qsl(parts.query)
     except ValueError:
         return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or parts.username is not None or port is not None:
+        return None
+    if host not in GREENHOUSE_HOSTS and host not in LEVER_HOSTS and host != "jobs.ashbyhq.com":
+        return None
+    if host in GREENHOUSE_HOSTS and parts.path.startswith("/embed/"):  # a careers page's embed: `/embed/job_board?for=acme`
+        return host, next((value for key, value in query if key == "for"), "")
+    return host, parts.path.strip("/").split("/")[0]
     if parts.scheme not in ("http", "https") or parts.username is not None or port is not None:
         return None
     host = (parts.hostname or "").lower()
     name = re.match(r"/([^/]+)", parts.path)
+    if host in GREENHOUSE_HOSTS and parts.path.startswith("/embed/"):  # a careers page's embed: `/embed/job_board?for=acme`
+        named = [value for key, value in parse_qsl(parts.query) if key == "for"]
+        name = re.match(r"(.+)", named[0]) if named else None
+        name = name and re.match(r"([^/]+)$", name[1])
+        name = name and type("Name", (), {"__getitem__": lambda self, i, n=name[1]: n})()
     if host in GREENHOUSE_HOSTS and name and _safe(name[1]):
         board_host = "job-boards.eu.greenhouse.io" if ".eu." in host else "job-boards.greenhouse.io"
         return ("greenhouse", f"https://{board_host}/{name[1]}",

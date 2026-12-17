@@ -4,6 +4,7 @@ Board answers are saved responses (tests/fixtures/scan/) passed in through `open
 
 import http.client
 import json
+import urllib.error
 from datetime import date
 from pathlib import Path
 
@@ -257,7 +258,8 @@ def test_a_wrong_company_entry_is_reported_with_its_fix_and_the_others_are_scann
     (None, "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
     ("", "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
     ("name: Acme\n", "data/companies.yaml should be a list of companies. " + ENTRY_FIX),
-    ("- {name: Acme\n", "data/companies.yaml isn't valid YAML at line 2. Check that every opened bracket or quote is closed. " + ENTRY_FIX),
+    ("- {name: Acme\n", "data/companies.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
+     "that line too. " + ENTRY_FIX),
 ])
 def test_a_missing_empty_or_unreadable_companies_file_stops_the_scan_with_its_fix(tmp_path, text, message):
     root = tracked(tmp_path, text or "")
@@ -289,7 +291,8 @@ def test_the_pipeline_keeps_its_comments_and_is_left_untouched_when_nothing_is_n
 
 
 @pytest.mark.parametrize("text, message", [
-    ("- url: [x\n", "data/pipeline.yaml isn't valid YAML at line 2. Fix that line, or move the file away to start a new pipeline."),
+    ("- url: [x\n", "data/pipeline.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
+     "that line too. Fix it, or move the file away to start a new pipeline."),
     ("url: x\n", "data/pipeline.yaml should be a list of postings. Fix it, or move the file away to start a new pipeline."),
 ])
 def test_an_unreadable_pipeline_stops_the_scan_and_is_not_overwritten(tmp_path, text, message):
@@ -356,3 +359,77 @@ def test_a_company_entry_with_a_blank_name_or_board_is_reported(tmp_path):
     report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
 
     assert report.failed == [("https://jobs.lever.co/a", ENTRY_FIX), ("Acme", ENTRY_FIX)]
+
+
+@pytest.mark.parametrize("error", [TimeoutError("The read operation timed out"), urllib.error.URLError(TimeoutError("timed out"))])
+def test_a_board_that_answers_too_slowly_says_so_not_that_the_connection_is_down(error):
+    board = read_board("https://jobs.lever.co/palantir", answering(error))
+
+    assert isinstance(board, BoardFailure)
+    assert board.message.startswith("Lever took too long to answer (")
+    assert board.message.endswith("Its board may be very large, or Lever is slow right now: run this again later.")
+
+
+def test_a_whole_board_may_be_larger_and_slower_than_one_posting(monkeypatch):
+    asked = []
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, **limits: asked.append(limits) or saved("lever-board.json"))
+
+    read_board("https://jobs.lever.co/palantir")
+
+    assert asked == [{"max_bytes": 100_000_000, "timeout": 180}]
+
+
+@pytest.mark.parametrize("link", ["https://job-boards.greenhouse.io/embed/job_board?for=canonical",
+                                  "boards.greenhouse.io/embed/job_board?for=canonical&b=https%3A%2F%2Fcanonical.com%2Fcareers"])
+def test_a_greenhouse_embed_link_reads_the_board_it_names(link):
+    opener = answering(saved("greenhouse-board.json"))
+
+    board = read_board(link, opener)
+
+    assert opener.asked == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true"]
+    assert board.link == "https://job-boards.greenhouse.io/canonical"
+
+
+@pytest.mark.parametrize("link, system", [("https://jobs.lever.co/", "jobs.lever.co"), ("job-boards.greenhouse.io", "job-boards.greenhouse.io"),
+                                          ("https://jobs.ashbyhq.com/?x=1", "jobs.ashbyhq.com")])
+def test_a_board_link_without_the_company_says_to_add_it(link, system):
+    opener = answering((200, b"[]"))
+
+    board = read_board(link, opener)
+
+    assert board == BoardFailure(f"The link has no company after {system}/: give the link of the company's own list of jobs, like "
+                                 f"https://{system}/acme.")
+    assert opener.asked == []
+
+
+def test_a_company_named_with_digits_is_scanned(tmp_path):
+    root = tracked(tmp_path, "- {name: 1234, board: https://jobs.lever.co/palantir}\n")
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [] and {e.company for e in report.added} == {"1234"}
+
+
+def test_a_misspelled_key_in_a_company_entry_is_named(tmp_path):
+    root = tracked(tmp_path, "- {name: Canonical, bord: https://job-boards.greenhouse.io/canonical}\n" + PALANTIR)
+
+    report = scan(root, answering(saved("lever-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.failed == [("Canonical", f"`bord` isn't part of a company: check its spelling. {ENTRY_FIX}")]
+
+
+@pytest.mark.parametrize("file, text, message", [
+    ("companies.yaml", "- name: Acme\n\tboard: https://jobs.lever.co/acme\n",
+     "data/companies.yaml has a tab at line 2. YAML indents with spaces only: replace the tab with spaces."),
+    ("pipeline.yaml", "- url: x\n  role: 'Engineer\n- url: y\n  role: Analyst\n",
+     "data/pipeline.yaml isn't valid YAML at line 5. A quote or bracket left open earlier in the file shows up here: look above that "
+     "line too. Fix it, or move the file away to start a new pipeline."),
+])
+def test_a_tab_or_an_open_quote_says_where_to_look(tmp_path, file, text, message):
+    root = tracked(tmp_path, CANONICAL)
+    (root / "data" / file).write_text(text, encoding="utf-8")
+
+    with pytest.raises(ScanError) as e:
+        scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert str(e.value) == message

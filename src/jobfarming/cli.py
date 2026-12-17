@@ -537,7 +537,9 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
         print(f"[OK] {tracked.name} is already tracked ({tracked.link}); nothing was changed.")
         return 0
     count = f"{tracked.postings} open posting{'s' if tracked.postings != 1 else ''}"
-    print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. Run `jobfarming scan` to add the new ones to your pipeline.")
+    then = ("If the company is hiring, its jobs may have moved to another job system: check its careers page, and track that "
+            "board instead." if tracked.postings == 0 else "Run `jobfarming scan` to add the new ones to your pipeline.")
+    print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. {then}")
     return 0
 
 
@@ -546,7 +548,7 @@ def _scan(root: Path) -> int:
     from jobfarming.scan import ScanError, scan
 
     try:
-        report = scan(root)
+        report = scan(root, reading=lambda company: print(f"Reading {company}'s board...", flush=True))
     except ScanError as e:
         print(f"[FAIL] {e}")
         return 1
@@ -557,8 +559,8 @@ def _scan(root: Path) -> int:
         print("[FAIL] data/companies.yaml or data/pipeline.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding.")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't read or write {e.filename or 'the data folder'} ({e.strerror}). Close it if it's open in another program, "
-              "then run this again.")
+        print(f"[FAIL] Can't read or write {e.filename or 'the data folder'} ({e.strerror}). It may be read-only, or open in another "
+              "program: make it writable or close it, then run this again.")
         return 1
     for found in report.added:  # the skipped ones only as a count: their reasons are in the pipeline
         if found.filter == "passed":
@@ -571,6 +573,8 @@ def _scan(root: Path) -> int:
         skipped = len(report.added) - passed
         print(f"{len(report.added)} new posting{'s' if len(report.added) != 1 else ''}: {passed} passed your search filters, and "
               f"{skipped} {'was' if skipped == 1 else 'were'} skipped by them (each with its reason in data/pipeline.yaml).")
+    elif report.failed and not report.read:
+        print("No board could be read, so nothing was added.")
     else:
         print("No new postings since your last scan.")
     return 1 if report.failed else 0

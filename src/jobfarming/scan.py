@@ -43,6 +43,7 @@ class Found:
 class ScanReport:
     added: list[Found] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)  # (company, what went wrong and how to fix it)
+    read: int = 0  # boards read
 
 
 SECONDS_BETWEEN_REQUESTS = 1.0  # to the same job system, so a scan of many boards never hammers one
@@ -78,9 +79,7 @@ def load_companies(root: Path) -> list:
     try:
         companies = YAML().load(path.read_text(encoding="utf-8"))
     except YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise ScanError(f"data/companies.yaml isn't valid YAML{where}. Check that every opened bracket or quote is closed. {ENTRY_FIX}") from e
+        raise ScanError(_yaml_problem("data/companies.yaml", e, ENTRY_FIX)) from e
     if not companies:
         raise ScanError(none_yet)
     if not isinstance(companies, list):
@@ -88,14 +87,36 @@ def load_companies(root: Path) -> list:
     return companies
 
 
+def _company(entry) -> tuple[str, str, str | None]:
+    """A tracked company's name and board link, and what is wrong with the entry, if anything."""
+    if not isinstance(entry, dict):
+        return one_line(str(entry)) if entry is not None else "", "", ENTRY_FIX
+    name, link = (one_line(str(entry[k])) if isinstance(entry.get(k), (str, int, float)) else "" for k in ("name", "board"))
+    unknown = [str(key) for key in entry if key not in ("name", "board")]
+    if unknown:
+        return name, link, f"`{unknown[0]}` isn't part of a company: check its spelling. {ENTRY_FIX}"
+    if not name or not link:
+        return name, link, ENTRY_FIX
+    return name, link, None
+
+
+def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
+    """What is wrong in a YAML file the user edits by hand, and where to look."""
+    mark = getattr(error, "problem_mark", None)
+    where = f" at line {mark.line + 1}" if mark else ""
+    problem = str(getattr(error, "problem", ""))
+    if "\t" in problem or "\\t" in problem:  # the parser writes the tab as `\t`
+        return f"{file} has a tab{where}. YAML indents with spaces only: replace the tab with spaces."
+    return (f"{file} isn't valid YAML{where}. A quote or bracket left open earlier in the file shows up here: look above that line "
+            f"too. {fix}")
+
+
 def _load_pipeline(path: Path) -> CommentedSeq:
     start_over = "or move the file away to start a new pipeline."
     try:
         entries = YAML().load(path.read_text(encoding="utf-8")) if path.exists() else None
     except YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise ScanError(f"data/pipeline.yaml isn't valid YAML{where}. Fix that line, {start_over}") from e
+        raise ScanError(_yaml_problem("data/pipeline.yaml", e, f"Fix it, {start_over}")) from e
     if entries is None:
         return CommentedSeq()
     if not isinstance(entries, list):
@@ -104,13 +125,14 @@ def _load_pipeline(path: Path) -> CommentedSeq:
 
 
 def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None] | None = None,
-         today: date | None = None) -> ScanReport:
-    """Read every tracked company's board and add the postings not seen before to the pipeline."""
+         today: date | None = None, reading: Callable[[str], None] | None = None) -> ScanReport:
+    """Read every tracked company's board and add the postings not seen before to the pipeline. `reading` is told each
+    company's name as its board is read, since a scan of large boards can take minutes."""
     from jobfarming.profile import load_profile
 
     report = ScanReport()
     preferences = load_profile(root).preferences
-    opener = _throttled(opener or fetch._urlopen, wait or time.sleep)
+    opener = _throttled(opener or fetch.open_board, wait or time.sleep)
     companies = load_companies(root)
     path = pipeline_file(root)
     entries = _load_pipeline(path)
@@ -118,24 +140,26 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)}
     seen |= {posting_key(link) for link in saved_links(root)}
     for company in companies:
-        if not (isinstance(company, dict) and all(isinstance(company.get(k), str) and company[k].strip() for k in ("name", "board"))):
-            given = [company] if not isinstance(company, dict) else [company.get("name"), company.get("board")]
-            label = next((one_line(str(g)) for g in given if g is not None and one_line(str(g))), "an entry")
-            report.failed.append((label, ENTRY_FIX))
+        name, link, problem = _company(company)
+        if problem:
+            report.failed.append((name or link or "an entry", problem))
             continue
-        board = read_board(company["board"], opener)
+        if reading:
+            reading(name)
+        board = read_board(link, opener)
         if isinstance(board, BoardFailure):
-            report.failed.append((company["name"], board.message))
+            report.failed.append((name, board.message))
             continue
+        report.read += 1
         for posting in board.postings:
             key = posting_key(posting.url)
             if key in seen:
                 continue
             seen.add(key)
-            job = {"company": company["name"], "role": posting.role, "description": posting.description}
+            job = {"company": name, "role": posting.role, "description": posting.description}
             hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
             reason = " ".join(h.reason for h in hits) or None
-            entry = Found(posting.url, company["name"], posting.role, posting.location, found_on,
+            entry = Found(posting.url, name, posting.role, posting.location, found_on,
                           "skipped" if hits else "passed", reason)
             report.added.append(entry)
             entries.append(CommentedMap((k, v) for k, v in vars(entry).items() if v is not None))
