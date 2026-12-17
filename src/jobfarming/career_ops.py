@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path, PureWindowsPath
 
 from jobfarming.fetch import one_line
-from jobfarming.jobs import JobError, add_job, jobs_folder, load_job, set_status
+from jobfarming.jobs import JobError, add_job, jobs_folder, load_job, set_status, shown_status
 
 
 class CareerOpsError(Exception):
@@ -249,7 +249,7 @@ def _already_saved(job, status: str) -> str:
     """Why a row was skipped: its job is already saved. If the saved job's status isn't career-ops', how to match it."""
     reason = f"already saved as {job.slug}"
     try:
-        here = load_job(job.folder).get("status")
+        here = shown_status(load_job(job.folder))
     except JobError:
         return reason
     if here == status:
