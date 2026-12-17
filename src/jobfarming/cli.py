@@ -574,6 +574,40 @@ def _scan(root: Path) -> int:
     return 1 if report.failed else 0
 
 
+def _import_career_ops(root: Path, path: str) -> int:
+    from jobfarming.career_ops import CareerOpsError, import_career_ops
+    from jobfarming.fetch import one_line
+
+    try:
+        report = import_career_ops(root, Path(path))
+    except CareerOpsError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't read or write {e.filename or 'a file'} ({e.strerror}). It may be read-only, or open in another "
+              "program: make it writable or close it, then run this again. The jobs imported so far are kept, and a second "
+              "import skips them.")
+        return 1
+    for job in report.imported:
+        name = f"{one_line(job.company)}: {one_line(job.role)}"
+        print(f"[NEW] {name} ({job.status}) as {job.slug}")
+    for job in report.imported:
+        name = f"{one_line(job.company)}: {one_line(job.role)}"
+        if job.no_text:
+            print(f"[NOTE] {name} has no posting text: paste it into data/jobs/{job.slug}/description.txt before its fit report.")
+        if job.unknown_status:
+            print(f"[NOTE] {name} was `{one_line(job.unknown_status)}` in career-ops, which jobfarming has no status for, so it "
+                  f"is Evaluated: set it with `jobfarming status {job.slug} <status>`.")
+    for row in report.skipped:
+        print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {row.reason}")
+    summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
+    if report.skipped:
+        rows = len(report.skipped)
+        summary += f"; {rows} row{'s were' if rows != 1 else ' was'} skipped (above, each with why)"
+    print(summary + ".")
+    return 0
+
+
 def _profile_invalid(e) -> str:
     return f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them."
 
@@ -619,6 +653,9 @@ def main(argv: list[str] | None = None) -> int:
     company.add_argument("link", help="The board's link, like https://jobs.lever.co/acme (a posting's link works too).")
     company.add_argument("--name", help="The company's name, if the board doesn't give it.")
     sub.add_parser("scan", help="Read every tracked company's board and add the postings not seen before to data/pipeline.yaml.")
+    importer = sub.add_parser("import-career-ops", help="Import a job search kept in career-ops: one job for each application "
+                              "in its tracker, with its status and history. Jobs already saved are left as they are.")
+    importer.add_argument("path", help="The folder career-ops is installed in.")
     args = parser.parse_args(argv)
     if args.command == "add-job" and args.link is not None and args.url is not None:
         add_job.error("--link goes with --description-file. With --url, the link is already saved.")
@@ -658,6 +695,8 @@ def main(argv: list[str] | None = None) -> int:
         return _scan(root)
     if args.command == "add-company":
         return _add_company(root, args.link, args.name)
+    if args.command == "import-career-ops":
+        return _import_career_ops(root, args.path)
     return _report(root)
 
 

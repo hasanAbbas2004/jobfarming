@@ -1,4 +1,5 @@
 import json
+import shutil
 import stat
 from pathlib import Path
 
@@ -1152,3 +1153,48 @@ def test_scan_where_every_board_failed_says_none_was_read_and_an_empty_board_get
     assert main(["scan"]) == 1
     assert capsys.readouterr().out.endswith("\nNo board could be read, so nothing was added.\n")
     assert not (root / "data" / "pipeline.yaml").exists()
+
+
+CAREER_OPS = Path(__file__).parent / "fixtures" / "career-ops"
+
+
+def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matches_the_tracker(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:5] == [
+        "[NEW] Acme: Backend Engineer (Applied) as acme-backend-engineer",
+        "[NEW] Globex: Data Engineer (Discarded) as globex-data-engineer",
+        "[NEW] Initech: Platform Engineer (Interview) as initech-platform-engineer",
+        "[NEW] Umbrella: ML Engineer (Rejected) as umbrella-ml-engineer",
+        "[NEW] Hooli: Product Manager (Evaluated) as hooli-product-manager",
+    ]
+    assert ("[NOTE] Umbrella: ML Engineer has no posting text: paste it into data/jobs/umbrella-ml-engineer/description.txt "
+            "before its fit report.") in out
+    assert ("[NOTE] Hooli: Product Manager was `Thinking about it` in career-ops, which jobfarming has no status for, so it "
+            "is Evaluated: set it with `jobfarming status hooli-product-manager <status>`.") in out
+    assert out[-1] == "Imported 5 applications from career-ops."
+
+    assert main(["jobs"]) == 0
+    listed = {line.split()[0]: line.split()[-2] for line in capsys.readouterr().out.splitlines()[1:]}
+    assert listed == {"acme-backend-engineer": "Applied", "globex-data-engineer": "Discarded",
+                      "hooli-product-manager": "Evaluated", "initech-platform-engineer": "Interview",
+                      "umbrella-ml-engineer": "Rejected"}
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer"
+    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above, each with why)."
+
+
+def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(tmp_path / "nowhere")]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] There's no career-ops tracker in ")
