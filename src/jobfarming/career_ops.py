@@ -2,13 +2,13 @@
 tracker becomes a job, with its status. Profile facts are never taken from career-ops' files."""
 
 import re
-import shutil
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PureWindowsPath
 
 from jobfarming.fetch import one_line
-from jobfarming.jobs import JobError, add_job, load_job, set_status
+from jobfarming.jobs import JobError, add_job, jobs_folder, load_job, set_status
 
 
 class CareerOpsError(Exception):
@@ -174,7 +174,7 @@ def _number(text: str) -> int | None:
 
 def _ledger(tracker: Path) -> dict[int, list[tuple[date, str | None, str | None, str]]]:
     """career-ops' status changes (status-log.tsv, next to the tracker), by row number, oldest first: each
-    (day, from, to, note), with the statuses as jobfarming's or None. Replayed as career-ops does, in the file's order:
+    (day, from, to, note), with the statuses as jobfarming's (from is None for `-`, no status before). Replayed as career-ops does, in the file's order:
     a change to `-` takes back the row's last one, and a `correction` replaces the last change to the same status.
     A line that can't be read is left out."""
     path = tracker.parent / "status-log.tsv"
@@ -183,22 +183,22 @@ def _ledger(tracker: Path) -> dict[int, list[tuple[date, str | None, str | None,
         return changes
     for line in _must_read(path).splitlines():
         cells = line.split("\t") + [""] * 6
-        num, day, to = _number(cells[0]), _day(cells[1]), cells[3].strip()
-        if num is None or day is None:
-            continue
+        num, day, left, to = _number(cells[0]), _day(cells[1]), cells[2].strip(), cells[3].strip()
+        if num is None or day is None or any(cell != "-" and not _status(cell) for cell in (left, to)):
+            continue  # career-ops leaves out a line it can't read, before its undo and corrections
         timeline = changes.setdefault(num, [])
         if to == "-":
             if timeline:
                 timeline.pop()
             continue
-        change = [day, _status(cells[2]), _status(to), one_line(cells[5]), to.lower()]
-        same = [c for c in timeline if c[4] == change[4]]
+        change = [day, _status(left), _status(to), one_line(cells[5])]
+        same = [c for c in timeline if c[2] == change[2]]
         if cells[4].strip() == "correction" and same:
             same[-1][0] = day
             same[-1][3] = change[3] or same[-1][3]
             continue
         timeline.append(change)
-    return {num: [tuple(c[:4]) for c in sorted(timeline, key=lambda c: c[0])] for num, timeline in changes.items()}
+    return {num: [tuple(c) for c in sorted(timeline, key=lambda c: c[0])] for num, timeline in changes.items()}
 
 
 _UNDATED = "As in career-ops' tracker, whose log doesn't say when: this is the last day it records."
@@ -234,6 +234,15 @@ def _import_note(row: dict, no_text: bool, unknown_status: str | None, status: s
     if no_text:
         parts.append("No posting text was found there: paste it into description.txt before a fit report.")
     return " ".join(parts)
+
+
+def _remove_new(folder: Path, had: set) -> None:
+    """Remove what the import wrote in a job's folder, and the folder if the import made it. Nothing else is touched."""
+    for path in folder.iterdir():
+        if f"{folder.name}/{path.name}" not in had:
+            path.unlink(missing_ok=True)
+    with suppress(OSError):
+        folder.rmdir()  # only if it is now empty
 
 
 def _already_saved(job, status: str) -> str:
@@ -283,7 +292,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         folder = folder.parent  # its data/ folder, given for the install: its reports are beside it, not in it
     tracker = _tracker(folder)
     ledger = _ledger(tracker)
-    report = ImportReport()
+    report, imported_rows = ImportReport(), {}  # each job imported now, with its row
     for row in _rows(_must_read(tracker)):
         num = row.get("num", "").strip()
         blank = next((what for what in ("company", "role") if not row[what].strip()), None)
@@ -297,10 +306,17 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         unknown = None if status else row["status"]
         steps = _history(row, ledger.get(_number(row.get("num", "")), []), status, today)
         status = steps[-1][1]
+        had = {f"{path.parent.name}/{path.name}" for path in jobs_folder(root).glob("*/*")}  # what is there already is never removed
         try:  # a job already saved is never changed, not even to add its link
             job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, fill_link=False)
         except JobError as e:
             report.skipped.append(Skipped(num, row["company"], row["role"], str(e)))
+            continue
+        if job.slug in imported_rows:
+            same = f"the same job as row {imported_rows[job.slug]} (the same company and role), imported as {job.slug}"
+            report.skipped.append(Skipped(num, row["company"], row["role"], same if load_job(job.folder).get("status") == status
+                                          else f"{same}. It is {status} in this row: if that is where it stands now, run "
+                                               f"`jobfarming status {job.slug} {status}`"))
             continue
         if not job.created:
             report.skipped.append(Skipped(num, row["company"], row["role"], _already_saved(job, status)))
@@ -311,8 +327,9 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                     note = " ".join(part for part in (_import_note(row, not text, unknown, status), note) if part)
                 set_status(job.folder, name, note or None, today=day)
         except BaseException:  # a job saved without its history would be skipped by the next import, never completed
-            shutil.rmtree(job.folder, ignore_errors=True)
+            _remove_new(job.folder, had)
             raise
+        imported_rows[job.slug] = num
         report.imported.append(Imported(num, job.slug, row["company"], row["role"], status,
                                         not text, unknown))
     return report

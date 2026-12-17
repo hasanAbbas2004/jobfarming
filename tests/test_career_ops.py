@@ -458,3 +458,50 @@ def test_a_job_saved_with_another_status_says_how_to_match_career_ops(root, care
     assert [row.reason for row in report.skipped] == [
         "already saved as globex-data-engineer, which is Applied here but is Discarded in career-ops: "
         "run `jobfarming status globex-data-engineer Discarded` to match"]
+
+
+def test_log_lines_with_a_status_career_ops_doesnt_have_are_left_out_before_its_undo_and_corrections(root, career_ops):
+    (career_ops / "data" / "status-log.tsv").write_text("".join(f"{line}\n" for line in [
+        "3\t2026-11-04\tEvaluated\tApplied\tset-status\t",
+        "3\t2026-11-05\tApplied\tFoo\tset-status\t",  # career-ops drops it, so the undo below takes back Applied
+        "3\t2026-11-06\tApplied\t-\tset-status\t",
+        "1\t2026-11-03\tEvaluated\tApplied\tset-status\t",
+        "1\t2026-11-04\tEvaluated\taplicado\tcorrection\t",  # Applied, written as career-ops' Spanish alias
+    ]), encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert [(e["date"], e["status"]) for e in history(root, "initech-platform-engineer")] == [("2026-11-03", "Interview")]
+    assert [(e["date"], e["status"]) for e in history(root, "acme-backend-engineer")] == [
+        ("2026-11-01", "Evaluated"), ("2026-11-04", "Applied")]
+
+
+def test_a_failed_import_into_a_folder_the_user_already_had_keeps_their_files(root, career_ops, monkeypatch):
+    import jobfarming.jobs
+
+    folder = jobs_folder(root) / "acme-backend-engineer"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("My notes.\n", encoding="utf-8")
+    real_replace = jobfarming.jobs.os.replace
+
+    def locked(src, dst):  # the file system: Acme's first status write fails, as a locked file would
+        if "acme" in str(dst) and (Path(dst).parent / "state.yaml").exists():
+            raise PermissionError(13, "the file is locked", str(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(jobfarming.jobs.os, "replace", locked)
+    with pytest.raises(PermissionError):
+        import_career_ops(root, career_ops, today=TODAY)
+
+    assert sorted(path.name for path in folder.iterdir()) == ["notes.md"]
+
+
+def test_a_job_the_tracker_lists_twice_is_imported_once_and_the_second_row_says_so(root, career_ops):
+    add_row(career_ops, "| 7 | 2026-11-20 | Acme | Backend Engineer | 4.0/5 | Interview | ❌ | — | Re-applied |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [(row.row, row.reason) for row in report.skipped] == [(
+        "7", "the same job as row 1 (the same company and role), imported as acme-backend-engineer. It is Interview in "
+             "this row: if that is where it stands now, run `jobfarming status acme-backend-engineer Interview`")]
+    assert state(root, "acme-backend-engineer")["status"] == "Applied"
