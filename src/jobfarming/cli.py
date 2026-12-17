@@ -435,6 +435,9 @@ def _filters(root: Path, job: str) -> int:
     except ProfileInvalid as e:
         print(_profile_invalid(e))
         return 1
+    except FileNotFoundError as e:
+        print(f"[FAIL] {e.filename} doesn't exist. Add the job again with add-job, pasting its description.")
+        return 1
     except (OSError, UnicodeDecodeError) as e:
         print(f"[FAIL] Can't read the job's description in {folder} ({e}). Keep description.txt as UTF-8 text.")
         return 1
@@ -487,13 +490,15 @@ def _fit(root: Path, job: str) -> int:
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
         unreadable = e
     out = folder / "fit.html"
+    had_report = out.exists()
     try:
         if unreadable:
             print(f"[FAIL] {folder / 'fit.json'} can't be read as JSON ({unreadable}). Write it again as JSON.")
         elif not isinstance(report, dict):
             print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
         elif _print_failures(check_fit(report, profile, description, state)):
-            print("[FAIL] Not rendered: fix the problems above in fit.json, then run this again.")
+            removed = ", and the old fit.html was removed because it no longer matches" if had_report else ""
+            print(f"[FAIL] Not rendered{removed}: fix the problems above in fit.json, then run this again.")
         else:
             reasons = {h.preference: h.reason for h in hits}
             out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url"), reasons), encoding="utf-8")

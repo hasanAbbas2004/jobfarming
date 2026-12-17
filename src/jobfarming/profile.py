@@ -243,6 +243,10 @@ def _plain(err) -> str:
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
     if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
+    if err["loc"] and err["loc"][0] == "max_years_required":
+        return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+    if err["type"] == "list_type":
+        return f"write a list, like `{err['loc'][0]}: [first, second]`."
     if err["type"] == "missing":
         return "this field is required."
     if err["type"] == "extra_forbidden":

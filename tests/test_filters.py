@@ -23,7 +23,7 @@ PHRASINGS = [
     ("3 years of experience required.", "stated", 3, True, "3+"),
     ("At least 1 year of experience in a fast-paced environment", "stated", 1, True, "1+"),
     ("18 months of experience in a customer-facing role", "stated", 1.5, True, "1.5+"),
-    ("5+ years of Python experience", "stated", 5, True, "5+"),
+    ("5+ years of Software Engineering experience", "stated", 5, True, "5+"),
     # Ranges count by their floor
     ("3-5 years experience in finance", "stated", 3, True, "3-5"),
     ("Typically requires 2–4 years of related experience", "stated", 2, True, "2-4"),
@@ -63,6 +63,13 @@ PHRASINGS = [
     # Skill-specific figures don't count
     ("2+ years of experience with SQL", "skill-only", None, False, "skill 2+"),
     ("3+ years of hands-on experience with Kubernetes", "skill-only", None, False, "skill 3+"),
+    # ... and so are "N years of <a named skill>" and "experience in <a named skill>"
+    ("5+ years of Python experience", "skill-only", None, False, "skill 5+"),
+    ("- 5+ years of Java", "skill-only", None, False, "skill 5+"),
+    ("5+ years of hands-on Kubernetes experience", "skill-only", None, False, "skill 5+"),
+    ("3+ years of experience in SQL", "skill-only", None, False, "skill 3+"),
+    ("4+ years of C++ development", "skill-only", None, False, "skill 4+"),
+    ("Must have 2+ years of Python and 6+ years of overall experience", "stated", 6, True, "6+"),
     # A part of the experience doesn't lower the overall figure
     ("7+ years of experience, including 2 years managing people", "stated", 7, True, "7+"),
     # Several required figures: all shown, the lowest counts
@@ -101,6 +108,19 @@ PHRASINGS = [
     ("5+ years of experience, or an equivalent combination of education and experience", "stated", 5, False, "5+ or equivalent"),
     ("- 5+ years of relevant experience\n- Or an equivalent combination of education and experience", "stated", 5, False, "5+ or equivalent"),
     ("A year of experience in customer support", "stated", 1, True, "1+"),
+    # A short line with a spelled number is a requirement, not a heading
+    ("Five years of sales experience", "stated", 5, True, "5+"),
+    ("One year of experience in retail", "stated", 1, True, "1+"),
+    # A figure over 20 is company history; up to 20 is a hiring bar
+    ("Requirements:\n- 25+ years of experience in banking", "none", None, False, "none stated"),
+    ("15+ years of experience in sales", "stated", 15, True, "15+"),
+    # The candidate's voice wins over the company's
+    ("We are looking for someone with 5+ years of experience", "stated", 5, True, "5+"),
+    # "3 and 5 years" is two figures, "5-5" one
+    ("Requirements:\n- 3 and 5 years of experience in sales and marketing respectively", "stated", 5, True, "5+"),
+    ("5-5 years of experience", "stated", 5, True, "5+"),
+    # A bare "N years." needs experience named nearby
+    ("Must have 5 years.", "none", None, False, "none stated"),
 ]
 
 
@@ -142,7 +162,28 @@ NEVER_OVER = [
     "No years mentioned anywhere.",
     "Ideally 10+ years in a strategy role",
     "8+ years of experience with Kubernetes",
+    "Requirements:\n- 8+ years of Java\n- 6+ years of Python experience",
+    # The company or a member of staff, before any heading
+    "Globex has 12 years of experience building fintech products.\nWhat you'll do:\n- Build APIs",
+    "The hiring manager has 15 years of experience in the field.",
+    # A long preferred lead-in, and a preferred item that is long for a heading
+    "Requirements:\n- 2+ years of experience with SQL\nIt would be really great if you also happen to have some of the following things\n"
+    "- 7+ years of experience in fintech",
+    "Requirements:\n- 2+ years of experience with SQL\nPreferred qualifications:\nHands-on knowledge of the following modern data and "
+    "analytics skills:\n- 8+ years of experience in payments",
 ]
+
+
+@pytest.mark.parametrize("description", [
+    "Requirements:\n- 5+ years of experience (C++ <templates>, Go)",
+    "Requirements:\n- 5+ years of experience building Map<String, List<Integer>> services",
+    "Requirements:\n- 5+ years of experience in R&amp;D. Apply to Jane <jobs@acme.example>",
+])
+def test_text_that_only_looks_like_markup_is_quoted_as_written(description):
+    found = years_required(description)
+
+    assert found.min == 5
+    assert found.quote in description
 
 
 @pytest.mark.parametrize("description", NEVER_OVER)
@@ -153,10 +194,12 @@ def test_a_ceiling_someone_elses_experience_or_an_unclear_figure_is_never_over_t
 @pytest.mark.parametrize("description, limit, over", [
     ("About the role\n- You have 8+ years of experience in fintech.", 4, True),
     ("What We Require\n- Ability to travel (50%+) per business needs\n- 10+ years of outbound sales experience", 4, True),
-    ("Experience\n- 8+ years of Python", 4, True),
-    ("Skills & Experience\n- 8+ years of Python", 4, True),
-    ("- Requirements:\n- 8+ years of Python", 4, True),
-    ("Nice to have\n- Kubernetes\nRequirements\n- 8+ years of experience in Python", 4, True),
+    ("Experience\n- 8+ years of software engineering", 4, True),
+    ("Skills & Experience\n- 8+ years of software engineering", 4, True),
+    ("- Requirements:\n- 8+ years of software engineering", 4, True),
+    ("Nice to have\n- Kubernetes\nRequirements\n- 8+ years of experience in payments", 4, True),
+    ("Requirements:\n- Has 6+ years of experience in payments", 4, True),
+    ("The candidate has 6+ years of experience in payments.", 4, True),
     ("Minimum qualifications\n- Experience in fintech\n- 8+ years of experience in payments", 4, True),
     ("3+ years of experience", 3, False),
     ("3-5 years of experience", 3, False),
@@ -212,17 +255,17 @@ DESCRIPTION = "Requirements:\n- 5+ years of experience in program management.\n-
 
 def test_a_blocked_company_or_too_many_years_fails_and_forces_skip_with_the_reason_and_the_jobs_words():
     from jobfarming.filters import passes_filters
-    job = {"company": "INITECH, inc", "role": "Program Manager", "description": DESCRIPTION}
-    prefs = preferences(max_years_required=3, blocked_companies=[{"name": "Initech Inc.", "reason": "The process was a mess"}])
+    job = {"company": "Initech", "role": "Program Manager", "description": DESCRIPTION}
+    prefs = preferences(max_years_required=3, blocked_companies=[{"name": "initech, inc.", "reason": "The process was a mess"}])
 
     ok, hits = passes_filters(job, prefs)
 
     assert not ok
     assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == [
-        ("blocked_companies", "INITECH, inc", True),
+        ("blocked_companies", "Initech", True),
         ("max_years_required", "5+ years of experience in program management.", True),
     ]
-    assert hits[0].reason == "You blocked Initech Inc.: The process was a mess."
+    assert hits[0].reason == "You blocked Initech: The process was a mess."
     assert hits[1].reason == "The job asks for 5+ years of experience; your limit is 3."
 
 
@@ -238,3 +281,84 @@ def test_a_title_without_your_keywords_is_only_a_warning_and_no_filters_set_pass
     assert passes_filters({**job, "role": "Program Manager"}, preferences(title_keywords=["PROGRAM"])) == (True, [])
     assert passes_filters(job, preferences()) == (True, [])
     assert passes_filters(job, None) == (True, [])
+
+
+@pytest.mark.parametrize("blocked, company", [
+    ("Palantir Technologies, Inc.", "Palantir"),
+    ("INITECH, inc", "Initech Corp"),
+    ("Nestlé", "Nestle"),
+    ("O'Reilly", "OReilly"),
+    ("SmartRecruiters", "Smart Recruiters"),
+    ("AT&T", "AT and T"),
+])
+def test_a_blocked_company_matches_whatever_its_case_accents_spacing_punctuation_or_legal_suffix(blocked, company):
+    from jobfarming.filters import company_key
+    assert company_key(blocked) == company_key(company)
+
+
+@pytest.mark.parametrize("blocked, company", [("Acme", "Acme Bank"), ("Meta", "Metabase"), ("Co", "Coinbase")])
+def test_a_different_company_is_not_blocked(blocked, company):
+    from jobfarming.filters import company_key
+    assert company_key(blocked) != company_key(company)
+
+
+@pytest.mark.parametrize("keywords, role, warned", [
+    (["AI"], "Retail Sales Associate", True),
+    (["AI"], "Maintenance Technician", True),
+    (["Go"], "Cargo Handler", True),
+    (["PM"], "Development Lead", True),
+    (["AI"], "AI Engineer", False),
+    (["ai"], "Applied AI Researcher", False),
+    (["engineer"], "Engineering Manager", False),
+    (["C++"], "Senior C++ Developer", False),
+    ([".NET"], "Lead .NET Developer", False),
+    (["program manager"], "Senior Program Manager", False),
+])
+def test_a_title_keyword_counts_only_at_the_start_of_a_word(keywords, role, warned):
+    from jobfarming.filters import passes_filters
+    _, hits = passes_filters({"company": "Globex", "role": role, "description": ""}, preferences(title_keywords=keywords))
+    assert bool(hits) is warned
+
+
+def test_a_single_year_is_counted_once():
+    assert len(years_required("One year of experience in customer support").mentions) == 1
+
+
+def test_the_blocked_company_counts_once_and_its_reason_ends_with_one_full_stop():
+    from jobfarming.filters import passes_filters
+    job = {"company": "Initech", "role": "Engineer", "description": ""}
+    blocked = [{"name": "Initech", "reason": "No."}, {"name": "initech", "reason": "b"}]
+
+    _, hits = passes_filters(job, preferences(blocked_companies=blocked))
+
+    assert [h.reason for h in hits] == ["You blocked Initech: No."]
+
+
+@pytest.mark.parametrize("company, blocked, hit", [
+    ("...", "!!", False),  # a name with no letters never matches
+    ("AT&T", "AT and T", True),
+    ("Ｉｎｉｔｅｃｈ", "Initech", True),  # full-width letters
+])
+def test_a_blocked_company_is_matched_on_its_letters(company, blocked, hit):
+    from jobfarming.filters import passes_filters
+    job = {"company": company, "role": "Engineer", "description": ""}
+    _, hits = passes_filters(job, preferences(blocked_companies=[{"name": blocked, "reason": "x"}]))
+    assert bool(hits) is hit
+
+
+def test_blank_title_keywords_are_ignored():
+    from jobfarming.filters import passes_filters
+    job = {"company": "Globex", "role": "Data Engineer", "description": ""}
+    _, hits = passes_filters(job, preferences(title_keywords=["", "  ", "product"]))
+    assert [h.reason for h in hits] == ["The title has none of your title keywords: product."]
+
+
+def test_a_years_limit_of_zero_counts_and_the_quote_is_the_lowest_figures_sentence():
+    from jobfarming.filters import passes_filters
+    job = {"company": "Globex", "role": "Engineer", "description": "- 2+ years of experience in finance\n- 6+ years of experience in strategy"}
+
+    _, zero = passes_filters({**job, "description": "Requirements:\n- 2+ years of experience."}, preferences(max_years_required=0))
+    assert [h.reason for h in zero] == ["The job asks for 2+ years of experience; your limit is 0."]
+
+    _, one = passes_filters(job, preferences(max_years_required=1))
+    assert [h.job_says for h in one] == ["2+ years of experience in finance"]

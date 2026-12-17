@@ -59,6 +59,9 @@ _NOT_A_REQUIREMENT = re.compile(
 _THIRD_PARTY_LEAD = re.compile(
     r"\b(?:engineers|experts|colleagues|peers|leaders|mentors|teammates|team members|veterans|specialists|founders|partners"
     r"|advisors|people)\s+(?:with|who have|who bring|having)\s+(?:over\s+|more than\s+|a combined\s+|decades and\s+)?$", re.I)
+# "Globex has 12 years", "The hiring manager has 15 years": someone named before "has" (a bare "Has 5+ years" item is
+# the candidate).
+_SOMEONE_HAS = re.compile(r"^\s*\S.*\b(?:has|have|had|brings?|boasts?)\s+(?:over\s+|more than\s+|nearly\s+|almost\s+|close to\s+)?$", re.I)
 _THIRD_PARTY_SENTENCE = re.compile(r"\b(?:alongside|learn from|mentored by|surrounded by|led by)\b", re.I)
 _THIRD_PARTY_AVERAGE = re.compile(r"\baverag(?:e|es|ing)\s+(?:of\s+)?(?:over\s+|more than\s+)?$", re.I)
 _THIRD_PARTY_OBJECT = re.compile(
@@ -89,6 +92,17 @@ _DEGREE_TRAIL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+(?:\w+\s+){0,2}?)?(?:
                            r"|bsc|msc|advanced|graduate|undergraduate)", re.I)
 _SKILL_TRAIL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+)?(?:(?:hands[- ]on|direct|professional|practical|relevant|production|commercial)\s+)?"
                           r"(?:experience\s+)?(?:with|using|programming|coding|writing|scripting)\b", re.I)
+# "5+ years of Python", "4+ years of C++ development", "3+ years of experience in SQL": a named skill, written as a
+# proper noun or with a symbol, with no other words before the sentence goes on. `_GENERIC_SKILL` are fields, not skills.
+_NAMED_SKILL = re.compile(r"(?:'s|')?\s*(?:\+\s*)?(?:of\s+(?:experience\s+in\s+)?|of\s+\w+\s+experience\s+in\s+)"
+                          r"(?:(?:hands[- ]on|direct|professional|practical|production|commercial)\s+)?"
+                          r"(\.?[A-Za-z][\w.]*[+#]*)(?:\s+(?:experience|development|programming|coding))?(?=\s*(?:[,;:.()]|$)|\s+(?:and|or)\b)", re.I)
+_GENERIC_SKILL = {
+    "experience", "professional", "relevant", "industry", "work", "software", "engineering", "product", "design", "sales",
+    "marketing", "management", "leadership", "related", "technical", "progressive", "prior", "total", "combined", "post",
+    "backend", "frontend", "data", "research", "consulting", "operations", "finance", "program", "project", "customer",
+    "business", "people", "team", "it", "security", "infrastructure", "analytics", "strategy", "startup", "enterprise",
+}
 # "or an equivalent combination of education and experience": another way to qualify.
 _EQUIVALENT_COMBINATION = re.compile(r"\bequivalent combination\b|\bor (?:an? )?equivalent (?:amount|level|mix) of\b"
                                      r"|\bcombination of (?:education|training) and (?:work )?experience\b", re.I)
@@ -175,10 +189,14 @@ def years_required(description: str) -> YearsRequired:
     return YearsRequired("stated", lowest.floor, lowest.ceiling, not alternative and not unclear, display, lowest.quote, mentions)
 
 
+_MARKUP = re.compile(r"</?(?:p|br|li|ul|ol|div|span|h[1-6]|strong|em|b|i|u|a|table|tr|td|th|section|article|header|footer)"
+                     r"(?:\s[^<>]*)?/?>|<!--", re.I)
+
+
 def _lines(text: str) -> list[tuple[str, bool]]:
     """Each non-empty line, without its list marker, and whether it was a list item. A marker alone on its line (an
     item whose text starts the next line) makes the next line the item."""
-    if re.search(r"<[a-z!/][^<>]*>", text or "", re.I):
+    if _MARKUP.search(text or ""):  # not any `<word>`: `Map<String>` or `<jobs@acme.example>` is plain text
         from jobfarming.fetch import _html_to_text
         text = _html_to_text(text)
     lines, marker = [], False
@@ -196,7 +214,7 @@ def _lines(text: str) -> list[tuple[str, bool]]:
 def _heading_kind(line: str, item: bool) -> str | None:
     """preferred, required or other for a line that is a section heading; None for a line of text."""
     bare = re.sub(r"\s*\([^)]*\)\s*", " ", line).strip()  # "Preferred Qualifications (any 2 of the following)"
-    digit = re.search(r"\d", bare)
+    digit = re.search(r"\d", bare) or _MENTION.search(bare) or _SINGLE_YEAR.search(bare)  # "Five years of sales experience"
     # A lead-in that introduces a preferred list, however long ("It would be great if you also have the following").
     if len(bare) <= 120 and not digit and _PREFERRED_HEADING.search(bare) and re.search(r"(?::|\bfollowing\b[\w\s]*)$", bare, re.I):
         return "preferred"
@@ -246,6 +264,8 @@ def _mentions_in(sentence: str, section: str) -> list[Mention]:
         lead, trail = sentence[max(0, at - 40):at], sentence[end:]
         if any(p.search(lead) for p in (_WINDOW_LEAD, _THIRD_PARTY_LEAD, _THIRD_PARTY_AVERAGE, _THIRD_PARTY_OBJECT, _CEILING_LEAD)):
             return
+        if _SOMEONE_HAS.match(sentence[:at]) and not _CANDIDATE_VOICE.search(sentence):
+            return
         if _CEILING_TRAIL.match(trail) or _NON_EXPERIENCE_OF.match(trail):
             return
         months = unit.lower().startswith("mo")
@@ -262,7 +282,7 @@ def _mentions_in(sentence: str, section: str) -> list[Mention]:
             return
         if (_DEGREE_OR_BEFORE.search(lead) and not found) or _DEGREE_SUBSTITUTE_AFTER.match(trail) or _DEGREE_SUBSTITUTE_OWN.match(trail):
             scope = "degree-substitute"  # only when no earlier figure in the sentence owns that degree
-        elif _SKILL_TRAIL.match(trail) and not _DEGREE_TRAIL.match(trail):
+        elif (_SKILL_TRAIL.match(trail) and not _DEGREE_TRAIL.match(trail)) or _named_skill(trail):
             scope = "skill"
         elif _SUB_LEAD.search(lead) and any(m.scope == "overall" for m, _, _ in found):
             scope = "sub"
@@ -294,6 +314,14 @@ def _mentions_in(sentence: str, section: str) -> list[Mention]:
             for f in with_degree:
                 f.degree_alt = True
     return [f for f, _, _ in found]
+
+
+def _named_skill(trail: str) -> bool:
+    named = _NAMED_SKILL.match(trail)
+    if not named:
+        return False
+    word = named.group(1)
+    return word.lower() not in _GENERIC_SKILL and (word[0].isupper() or word[0] == "." or bool(re.search(r"[+#]", word)))
 
 
 def _to_number(raw: str) -> float:
@@ -330,20 +358,31 @@ def passes_filters(job: dict, preferences) -> tuple[bool, list[FilterHit]]:
     company = company_key(job["company"])
     for blocked in preferences.blocked_companies:
         if company and company_key(blocked.name) == company:
-            hits.append(FilterHit("blocked_companies", job["company"], f"You blocked {blocked.name}: {blocked.reason.rstrip('.')}.", True))
+            hits.append(FilterHit("blocked_companies", job["company"], f"You blocked {job['company']}: {blocked.reason.rstrip('.')}.", True))
             break
     if preferences.max_years_required is not None:
         found = years_required(job["description"])
         if over_limit(found, preferences.max_years_required):
             hits.append(FilterHit("max_years_required", found.quote, f"The job asks for {found.display} years of experience; "
                                   f"your limit is {preferences.max_years_required}.", True))
-    keywords = [k for k in preferences.title_keywords if k.strip()]
-    if keywords and not any(k.strip().lower() in job["role"].lower() for k in keywords):
+    keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
+    if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(FilterHit("title_keywords", job["role"], f"The title has none of your title keywords: {', '.join(keywords)}.", False))
     return not any(h.forces_skip for h in hits), hits
 
 
+LEGAL_SUFFIXES = {
+    "inc", "incorporated", "llc", "llp", "ltd", "limited", "corp", "corporation", "co", "company", "gmbh", "plc", "ag", "sa",
+    "bv", "nv", "pty", "pte", "srl", "technologies", "technology", "group", "holdings",
+}
+
+
 def company_key(name: str) -> str:
-    """A company name written one way: case, punctuation, `&` and spacing don't count ("Acme Corp." is "acme corp")."""
-    text = unicodedata.normalize("NFKC", name).lower().replace("&", " and ")
-    return " ".join(re.sub(r"[^\w\s]|_", " ", text).split())
+    """A company name written one way: case, accents, punctuation, `&`, spacing and a legal suffix don't count
+    ("Palantir Technologies, Inc." is "palantir")."""
+    text = unicodedata.normalize("NFKD", name.replace("&", " and ")).lower()
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    words = re.sub(r"['’]", "", re.sub(r"[^\w\s'’]|_", " ", text)).split()
+    while len(words) > 1 and words[-1] in LEGAL_SUFFIXES:
+        words.pop()
+    return "".join(words)

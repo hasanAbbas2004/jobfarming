@@ -382,3 +382,27 @@ def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path
     problems = validate(tmp_path)
     assert [p.file for p in problems] == ["preferences.yaml", "preferences.yaml"]
     assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
+
+
+YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+
+
+@pytest.mark.parametrize("preferences, message", [
+    ("max_years_required: -1\n", YEARS),
+    ("max_years_required: 51\n", YEARS),
+    ("max_years_required: 2+\n", YEARS),
+    ("max_years_required: three\n", YEARS),
+    ("max_years_required: 2.5\n", YEARS),
+    ("title_keywords: manager\n", "write a list, like `title_keywords: [first, second]`."),
+    ("remote_regions: EMEA\n", "write a list, like `remote_regions: [first, second]`."),
+    ("blocked_companies:\n  - {name: Initech}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+    ("blocked_companies:\n  - {name: '', reason: x}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+])
+def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences=preferences)
+
+    problems = validate(tmp_path)
+
+    assert [p.file for p in problems] == ["preferences.yaml"]
+    assert problems[0].message.endswith(message)

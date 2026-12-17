@@ -126,10 +126,10 @@ deal_breakers:
   - Roles limited to a country I can't work in
   - Pay below my minimum
 # Search filters (all optional), checked by `jobfarming filters` before a job's fit is judged:
-title_keywords: [product, program]   # a title with none of these gets a warning (and, later, the discovery scan skips it)
+title_keywords: [product, program]   # a title with none of these gets a warning (and, later, the discovery scan skips it); each matches at the start of a word, so `AI` isn't in "Retail"
 max_years_required: 3                # a job that clearly requires more years of experience gets a Skip
-blocked_companies:                   # a job from one of these gets a Skip (case and punctuation don't matter)
+blocked_companies:                   # a job from one of these gets a Skip (case, accents, spaces, punctuation and a suffix like Inc or Technologies don't matter)
   - {name: Initech, reason: Interviewed in 2025; the process was a mess}
 remote_regions: [Worldwide, EMEA]    # a remote job limited to a region not listed here is a deal-breaker
 ```
-A years figure counts only when the job clearly requires it of everyone: "5+ years of experience". A preferred figure ("ideally 5 years"), one for a single skill ("3 years with SQL"), years offered instead of a degree, a figure with "or an equivalent combination" and a ceiling ("up to 10 years") never do.
+A years figure counts only when the job clearly requires it of everyone: "5+ years of experience". A preferred figure ("ideally 5 years"), one for a single skill ("3 years with SQL", "5+ years of Python", "experience in Java"), years offered instead of a degree, a figure with "or an equivalent combination" a ceiling ("up to 10 years") and the company's or a colleague's experience ("Globex has 12 years of experience") never do.

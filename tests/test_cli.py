@@ -855,33 +855,33 @@ BLOCKS_GLOBEX = "title_keywords: [product]\nmax_years_required: 3\nblocked_compa
 
 def test_filters_lists_what_the_job_fails_and_fit_insists_on_it_then_shows_the_reason(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences=BLOCKS_GLOBEX)
-    (root / "pasted.txt").write_text("Backend Engineer at Globex.\nRequirements:\n- 5+ years of experience in Python.\n", encoding="utf-8")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex.\nRequirements:\n- 5+ years of experience in payments.\n- Python.\n", encoding="utf-8")
     assert main(["add-job", "--company", "globex corp", "--role", "Backend Engineer", "--description-file", "pasted.txt"]) == 0
     folder = root / "data" / "jobs" / "globex-corp-backend-engineer"
     capsys.readouterr()
 
     assert main(["filters", "globex-corp-backend-engineer"]) == 0
     assert capsys.readouterr().out == (
-        "[SKIP] You blocked Globex Corp.: Rejected me twice. Deal-breaker: "
+        "[SKIP] You blocked globex corp: Rejected me twice. Deal-breaker: "
         '{"preference": "blocked_companies", "job_says": "globex corp"}\n'
         "[SKIP] The job asks for 5+ years of experience; your limit is 3. Deal-breaker: "
-        '{"preference": "max_years_required", "job_says": "5+ years of experience in Python."}\n'
+        '{"preference": "max_years_required", "job_says": "5+ years of experience in payments."}\n'
         "[WARN] The title has none of your title keywords: product.\n"
     )
 
     (folder / "fit.json").write_text(json.dumps(GOOD_REPORT), encoding="utf-8")
     assert main(["fit", "globex-corp-backend-engineer"]) == 1
     out = capsys.readouterr().out
-    assert "You blocked Globex Corp.: Rejected me twice. Add" in out and "your limit is 3. Add" in out
+    assert "You blocked globex corp: Rejected me twice. Add" in out and "your limit is 3. Add" in out
 
     hits = [{"preference": "blocked_companies", "job_says": "globex corp"},
-            {"preference": "max_years_required", "job_says": "5+ years of experience in Python."}]
+            {"preference": "max_years_required", "job_says": "5+ years of experience in payments."}]
     (folder / "fit.json").write_text(json.dumps({**GOOD_REPORT, "deal_breakers": hits, "verdict": "Skip"}), encoding="utf-8")
     assert main(["fit", "globex-corp-backend-engineer"]) == 0
     assert capsys.readouterr().out.startswith("[WARN] The title has none of your title keywords: product.\nVerdict: Skip.")
     html = (folder / "fit.html").read_text(encoding="utf-8")
-    assert "Blocked company</strong>: the job says “globex corp” — You blocked Globex Corp.: Rejected me twice." in html
-    assert "Years of experience</strong>: the job says “5+ years of experience in Python.” — The job asks for 5+ years" in html
+    assert "Blocked company</strong>: the job says “globex corp” — You blocked globex corp: Rejected me twice." in html
+    assert "Years of experience</strong>: the job says “5+ years of experience in payments.” — The job asks for 5+ years" in html
 
 
 def test_filters_with_none_set_or_none_failed_says_the_job_passes(tmp_path, monkeypatch, capsys):
@@ -891,3 +891,38 @@ def test_filters_with_none_set_or_none_failed_says_the_job_passes(tmp_path, monk
 
     assert main(["filters", "globex-backend-engineer"]) == 0
     assert capsys.readouterr().out == "[OK] The job passes your search filters.\n"
+
+
+def test_filters_says_what_it_cant_read_and_how_to_fix_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    add_globex(root)
+    capsys.readouterr()
+
+    assert main(["filters", "no-such-job"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] There's no saved job in `no-such-job`.")
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("max_years_required: 2+\n", encoding="utf-8")
+    assert main(["filters", "globex-backend-engineer"]) == 1
+    assert "jobfarming validate" in capsys.readouterr().out
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("max_years_required: 3\n", encoding="utf-8")
+    (root / "data" / "jobs" / "globex-backend-engineer" / "description.txt").unlink()
+    assert main(["filters", "globex-backend-engineer"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL] ") and "description.txt doesn't exist. Add the job again with add-job" in out
+
+
+def test_fit_failing_after_a_filter_changed_says_the_old_report_was_removed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    assert main(["fit", "globex-backend-engineer"]) == 0
+    assert (folder / "fit.html").exists()
+    (root / "data" / "profile" / "preferences.yaml").write_text(
+        "blocked_companies:\n  - {name: Globex, reason: Rejected me twice}\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["fit", "globex-backend-engineer"]) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] deal_breakers: []\n" in out
+    assert "[FAIL] Not rendered, and the old fit.html was removed because it no longer matches: fix the problems above" in out
+    assert not (folder / "fit.html").exists()
