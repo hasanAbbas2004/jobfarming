@@ -1,5 +1,6 @@
 import json
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -926,3 +927,75 @@ def test_fit_failing_after_a_filter_changed_says_the_old_report_was_removed(tmp_
     assert "[FAIL] deal_breakers: []\n" in out
     assert "[FAIL] Not rendered, and the old fit.html was removed because it no longer matches: fix the problems above" in out
     assert not (folder / "fit.html").exists()
+
+
+SCAN_FIXTURES = Path(__file__).parent / "fixtures" / "scan"
+
+
+def boards(monkeypatch, *answers):
+    """Answer the network with saved board responses, in order; returns the URLs asked for."""
+    queue, asked = list(answers), []
+
+    def opener(url):
+        asked.append(url)
+        status, name = queue.pop(0)
+        return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
+
+    monkeypatch.setattr("jobfarming.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    return asked
+
+
+def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    boards(monkeypatch, (200, "greenhouse-board.json"), (200, "lever-board.json"), (200, "lever-board.json"))
+    capsys.readouterr()
+
+    assert main(["add-company", "job-boards.greenhouse.io/canonical/jobs/5861481"]) == 0
+    assert capsys.readouterr().out == ("[OK] Tracking Canonical (https://job-boards.greenhouse.io/canonical): 2 open postings right now. "
+                                       "Run `jobfarming scan` to add the new ones to your pipeline.\n")
+    assert main(["add-company", "https://jobs.lever.co/palantir", "--name", "Palantir"]) == 0
+    capsys.readouterr()
+    assert main(["add-company", "https://jobs.lever.co/palantir/"]) == 0
+    assert capsys.readouterr().out == "[OK] Palantir is already tracked (https://jobs.lever.co/palantir); nothing was changed.\n"
+
+    text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
+    assert text.startswith("# Companies whose job boards `jobfarming scan` reads.")
+    assert text.endswith("- name: Canonical\n  board: https://job-boards.greenhouse.io/canonical\n"
+                         "- name: Palantir\n  board: https://jobs.lever.co/palantir\n")
+
+
+def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_second_time(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [manager]\n")
+    (root / "data" / "companies.yaml").write_text(
+        "- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n- {name: Nobody, board: https://jobs.lever.co/nobody}\n",
+        encoding="utf-8")
+    boards(monkeypatch, (200, "greenhouse-board.json"), (404, None), (200, "greenhouse-board.json"), (200, "lever-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out == (
+        "[NEW] Canonical: Junior Project Manager (Home Based - Americas; Home Based - APAC) "
+        "https://job-boards.greenhouse.io/canonical/jobs/5861481\n"
+        "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
+        "and use that link.\n"
+        "2 new postings: 1 passed your search filters, and 1 was skipped by them (each with its reason in data/pipeline.yaml).\n"
+    )
+
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out == "No new postings since your last scan.\n"
+
+
+def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothing(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    boards(monkeypatch, (404, None))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `jobfarming add-company <board link>`.\n"
+
+    assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
+    assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
+                                       "follow it to its list of jobs, and use that link. Nothing was saved.\n")
+    assert not (root / "data" / "companies.yaml").exists()
