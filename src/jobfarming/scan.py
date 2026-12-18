@@ -15,8 +15,9 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming import fetch
-from jobfarming.fetch import BoardFailure, Opener, one_line, read_board, resolve_board
+from jobfarming.fetch import BoardFailure, Opener, one_line, read_board
 from jobfarming.filters import passes_filters
+from jobfarming.job_systems import find_board
 from jobfarming.jobs import posting_key, saved_links, write_yaml
 
 
@@ -197,9 +198,9 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
     """Track a company's board: read it first, and save it to data/companies.yaml only if its jobs can be read."""
     path = companies_file(root)
     companies, text = _read_companies(path)
-    resolved = resolve_board(link)
+    found = find_board(link)
     for company in companies or []:
-        if resolved is not None and isinstance(company, dict) and _same_board(company.get("board"), resolved[1]):
+        if found is not None and isinstance(company, dict) and _same_board(company.get("board"), found[1].link):
             return Tracked(str(company.get("name")), str(company.get("board")), None)
     board = read_board(link, opener)
     if isinstance(board, BoardFailure):
@@ -207,7 +208,7 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
     name = one_line(name)
     if not name:
         named = next((p.company for p in board.postings if p.company), None)
-        slug = board.link.rsplit("/", 1)[1]
+        slug = board.name
         name = named or (slug[:1].upper() + slug[1:] if slug.islower() else slug)
     if not companies:  # no file, an empty one, or one whose last company was deleted: start the list again
         companies = CommentedSeq()
@@ -221,6 +222,6 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
 
 
 def _same_board(saved, board_link: str) -> bool:
-    """Whether a saved board link names the same board: resolve_board writes a board's link one way, so only case can differ."""
-    other = resolve_board(saved) if isinstance(saved, str) else None
-    return other is not None and other[1].lower() == board_link.lower()
+    """Whether a saved board link names the same board: find_board writes a board's link one way, so only case can differ."""
+    other = find_board(saved) if isinstance(saved, str) else None
+    return other is not None and other[1].link.lower() == board_link.lower()

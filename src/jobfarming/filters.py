@@ -197,8 +197,8 @@ def _lines(text: str) -> list[tuple[str, bool]]:
     """Each non-empty line, without its list marker, and whether it was a list item. A marker alone on its line (an
     item whose text starts the next line) makes the next line the item."""
     if _MARKUP.search(text or ""):  # not any `<word>`: `Map<String>` or `<jobs@acme.example>` is plain text
-        from jobfarming.fetch import _html_to_text
-        text = _html_to_text(text)
+        from jobfarming.job_systems import html_to_text
+        text = html_to_text(text)
     lines, marker = [], False
     for raw in re.split(r"\r?\n", re.sub(r"[^\S\r\n]+", " ", (text or "").replace("’", "'").replace("‘", "'"))):
         item = bool(_LIST_MARKER.match(raw))
