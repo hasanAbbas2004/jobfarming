@@ -662,10 +662,11 @@ def _scan(root: Path) -> int:
         print(f"[FAIL] Can't read or write {e.filename or 'the data folder'} ({e.strerror}). It may be read-only, or open in another "
               "program: make it writable or close it, then run this again.")
         return 1
-    for found in report.added:  # the skipped ones only as a count: their reasons are in the pipeline
-        if found.filter == "passed":
-            where = f" ({found.location})" if found.location else ""
-            print(f"[NEW] {found.company}: {found.role}{where} {found.url}")
+    for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):
+        for found in postings:  # the skipped ones only as a count: their reasons are in the pipeline
+            if found.filter == "passed":
+                where = f" ({found.location})" if found.location else ""
+                print(f"[{label}] {found.company}: {found.role}{where} {found.url}")
     for company, message in report.partial:
         print(f"[NOTE] {company}: {message}")
     for company, message in report.failed:
@@ -679,6 +680,11 @@ def _scan(root: Path) -> int:
         print("No board could be read, so nothing was added.")
     else:
         print("No new postings since your last scan.")
+    if report.rechecked:
+        passed = sum(f.filter == "passed" for f in report.rechecked)
+        skipped = len(report.rechecked) - passed
+        print(f"Postings found earlier, checked again with your search filters: {passed} {'passes' if passed == 1 else 'pass'} now, and "
+              f"{skipped} {'is' if skipped == 1 else 'are'} skipped now (each with its reason in data/pipeline.yaml).")
     return 1 if report.failed else 0
 
 

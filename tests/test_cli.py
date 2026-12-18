@@ -990,6 +990,23 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
     assert capsys.readouterr().out == "Reading Canonical's board...\nNo new postings since your last scan.\n"
 
 
+def test_scan_says_which_postings_found_earlier_pass_or_fail_the_filters_now(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [project manager]\n")
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    boards(monkeypatch, *[(200, "greenhouse-board.json")] * 2)
+    assert main(["scan"]) == 0
+    (root / "data" / "profile" / "preferences.yaml").write_text("title_keywords: [engineer]\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out == (
+        "Reading Canonical's board...\n"
+        "[PASSES NOW] Canonical: Senior Data Engineer (Remote - EMEA) https://job-boards.greenhouse.io/canonical/jobs/5900001\n"
+        "No new postings since your last scan.\n"
+        "Postings found earlier, checked again with your search filters: 1 passes now, and 1 is skipped now (each with its reason in "
+        "data/pipeline.yaml).\n")
+
+
 def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://globex.wd5.myworkdayjobs.com/Careers}\n", encoding="utf-8")

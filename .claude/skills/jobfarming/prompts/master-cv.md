@@ -46,7 +46,7 @@ Write `data/master-cv/cv.json` (create the folder if needed; replace the file if
 - **Contact details are not in the document.** The renderer takes them from `contact.yaml` itself.
 - **Item fields** are all optional: `title`, `dates`, `meta` (place, organization, short context), `text` (a paragraph) and `bullets`.
 - **Section order:** Summary, Experience, Projects, Skills, Education, Certifications, Languages. Leave out a section the profile has nothing for. Use these standard headings; they are what applicant tracking systems look for.
-- **Experience:** newest first. Use each role's main title (the first in `titles`). Dates as `Mar 2024 – Present`; if the profile has only a year, write only the year.
+- **Experience:** newest first, by end date: roles that end `present` come first, then the one that ended last. Of two that ended together, the one that started later comes first. Use each role's main title (the first in `titles`). Dates as `Mar 2024 – Present`; if the profile has only a year, write only the year.
 
 ## 4. Facts are locked; wording is free
 
