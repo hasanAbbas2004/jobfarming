@@ -1,7 +1,7 @@
 import re
 
 from jobfarming.profile import Contact, Link
-from jobfarming.render import render_cover_letter, render_cv, render_fit_report
+from jobfarming.render import render_answers, render_cover_letter, render_cv, render_fit_report
 
 CONTACT = Contact(
     name="Maya Lin",
@@ -185,3 +185,27 @@ def test_a_fit_report_links_to_its_posting_but_only_to_a_web_address():
     assert "<a " not in unsafe and "javascript" not in unsafe and "<a " not in none
     assert '<a href="HTTP://jobs.example.com/1">' in render_fit_report(report, company="Acme", role="Dev", url="HTTP://jobs.example.com/1")
     assert '<a href="https://jobs.lever.co/acme/1">' in render_fit_report(report, company="Acme", role="Dev", url="jobs.lever.co/acme/1")
+
+
+def test_application_answers_are_plain_text_each_under_its_question_word_for_word():
+    document = {"answers": [
+        {"question": "Why this company?", "answer": [
+            {"text": "Globex builds payments & billing <tools>.", "cites": ["job-description"]},
+            {"text": "I cut billing errors by 40%.", "cites": ["acme-billing"]},
+        ]},
+        {"question": "Describe a time you led a team.\n(Max 200 words)", "answer": [{"text": "I led six engineers.", "cites": ["acme-team"]}]},
+    ]}
+
+    assert render_answers(document) == (
+        "Why this company?\n"
+        "\n"
+        "Globex builds payments & billing <tools>.\n"
+        "\n"
+        "I cut billing errors by 40%.\n"
+        "\n"
+        "----------------------------------------\n"
+        "\n"
+        "Describe a time you led a team.\n"
+        "(Max 200 words)\n"
+        "\n"
+        "I led six engineers.\n")

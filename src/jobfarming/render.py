@@ -1,4 +1,4 @@
-"""Renderer: turn a checked CV document into one self-contained, ATS-safe HTML page."""
+"""Renderer: turn a checked document into what the user delivers: a self-contained, ATS-safe HTML page, or plain text."""
 
 import re
 from html import escape
@@ -112,6 +112,12 @@ def render_cover_letter(letter: dict, contact: Contact | None, company: str, rol
 </body>
 </html>
 """
+
+
+def render_answers(document: dict) -> str:
+    """Application answers as plain text to copy into a form: each question word for word, its answer under it."""
+    blocks = ["\n\n".join([item["question"].strip(), *(line["text"] for line in item["answer"])]) for item in document["answers"]]
+    return f"\n\n{'-' * 40}\n\n".join(blocks) + "\n"
 
 
 PREFERENCE_NAMES = {

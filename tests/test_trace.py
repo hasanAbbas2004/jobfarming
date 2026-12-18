@@ -505,3 +505,60 @@ def test_a_lowercase_name_with_a_digit_is_checked(tmp_path):
     assert check(tmp_path, "Automated workflows in n8n", ["acme-billing"]).reasons == [
         "`n8n` is not in the cited entries (acme-billing)."
     ]
+
+
+def test_every_line_of_an_application_answer_is_checked_but_the_forms_question_is_not(tmp_path):
+    document = {"answers": [
+        {"question": "Have you used Snowflake, or led 50 people?", "answer": [
+            {"text": "I led a team of six engineers.", "cites": ["acme-team"]},
+            {"text": "I also rebuilt it in Snowflake.", "cites": ["acme-billing"]},
+            {"text": "I'd be glad to say more.", "cites": []},
+        ]},
+    ]}
+
+    results = check_document(document, profile(tmp_path), letter=True)
+
+    assert [(where, r.status) for where, r in results] == [
+        ("answers[0].answer[0]", "pass"), ("answers[0].answer[1]", "fail"), ("answers[0].answer[2]", "unchecked")]
+
+
+@pytest.mark.parametrize("answers, place", [
+    ({"question": "Why?"}, "answers"),
+    (["Why?"], "answers[0]"),
+    ([{"question": " ", "answer": [{"text": "Led a team.", "cites": ["acme-team"]}]}], "answers[0].question"),
+    ([{"answer": [{"text": "Led a team.", "cites": ["acme-team"]}]}], "answers[0].question"),
+    ([{"question": "Why?", "answer": []}], "answers[0].answer"),
+    ([{"question": "Why?"}], "answers[0].answer"),
+    ([{"question": "Why?", "answer": ["I led 50 people."]}], "answers[0].answer[0]"),
+    ([{"question": "Why?", "answer": [{"text": "Led a team.", "cites": ["acme-team"]}], "note": "Led 50"}], "answers[0].note"),
+])
+def test_answers_laid_out_so_that_something_would_be_lost_or_unchecked_fail_at_that_place(tmp_path, answers, place):
+    results = check_document({"answers": answers}, profile(tmp_path), letter=True)
+
+    assert place in [where for where, r in results if r.status == "fail"]
+
+
+POSTING = "Globex runs the Atlas payments platform on Kubernetes for 300 banks."
+
+
+@pytest.mark.parametrize("text, cites, reason", [
+    ("The Atlas platform, serving 300 banks, is the kind of product I want to work on.", ["job-description"], None),
+    ("Globex runs Atlas for 300 banks.", ["job", "job-description"], None),
+    ("Globex runs Atlas for 900 banks.", ["job-description"], "`900` is not in the cited entries (job-description)."),
+    ("I led a team of six engineers on Kubernetes.", ["acme-team", "job-description"],
+     "cites `job-description` together with the profile (`acme-team`), so a fact about the job could read as yours. "
+     "Split it: one line about the job, one about you."),
+    ("I led a team on Kubernetes.", ["acme-team"], "`Kubernetes` is not in the cited entries (acme-team)."),
+])
+def test_a_line_about_the_job_may_cite_its_description_but_never_together_with_the_profile(tmp_path, text, cites, reason):
+    sources = {"job": "Globex\nBackend Engineer", "job-description": POSTING}
+
+    [result] = check_lines([Line(text, cites)], profile(tmp_path), sources)
+
+    assert result.reasons == ([reason] if reason else [])
+
+
+def test_a_document_that_may_not_cite_the_job_description_says_where_it_can_be_cited(tmp_path):
+    [result] = check_lines([Line("Globex runs Atlas.", ["job-description"])], profile(tmp_path))
+
+    assert result.reasons[0] == "cites `job-description`, but only an application answer may cite `job-description`."

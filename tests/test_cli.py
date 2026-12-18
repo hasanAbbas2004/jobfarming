@@ -248,7 +248,7 @@ def test_a_cv_in_a_jobs_folder_may_not_cite_the_job(tmp_path, monkeypatch, capsy
     capsys.readouterr()
 
     assert main(["trace", str(folder / "cv.json")]) == 1
-    assert "only a cover letter may cite `job`" in capsys.readouterr().out
+    assert "only a cover letter or an application answer may cite `job`" in capsys.readouterr().out
 
 
 def test_a_letter_line_citing_the_job_says_what_the_job_backs(tmp_path, monkeypatch, capsys):
@@ -1227,3 +1227,63 @@ def test_import_career_ops_prints_no_control_characters_from_the_tracker_and_say
     out = capsys.readouterr().out
     assert out.startswith("[FAIL] Can't read or write ")
     assert "a second import skips them" in out
+
+
+def answers(*lines, question="Why this company?"):
+    return json.dumps({"answers": [{"question": question, "answer": list(lines)}]})
+
+
+def test_application_answers_may_cite_the_job_its_description_and_preferences_and_come_out_as_plain_text(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences="work_authorization: Authorized to work in Germany\n")
+    folder = add_globex(root)
+    (folder / "description.txt").write_text("Globex runs the Atlas payments platform.\n", encoding="utf-8")
+    (folder / "answers.json").write_text(answers(
+        {"text": "Atlas is the kind of product I want to work on at Globex.", "cites": ["job", "job-description"]},
+        {"text": "I write Python.", "cites": ["python"]},
+        {"text": "I'm authorized to work in Germany.", "cites": ["preferences"]},
+        {"text": "I'd be glad to say more.", "cites": []},
+    ), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "answers.json")]) == 0
+    assert capsys.readouterr().out == "3 of 3 line(s) passed. 1 more line(s) state no fact, so there was nothing to check.\n"
+    assert main(["render", str(folder / "answers.json")]) == 0
+    assert capsys.readouterr().out == (
+        f"Written to {folder / 'answers.txt'}\n"
+        "  Why this company? (28 words, 136 characters)\n")
+    assert (folder / "answers.txt").read_text(encoding="utf-8").startswith("Why this company?\n\nAtlas is the kind")
+    assert load_job(folder)["outputs"] == ["answers"]
+
+
+def test_application_answers_that_stop_passing_lose_their_text_and_done_mark(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "answers.json").write_text(answers({"text": "I write Python.", "cites": ["python"]}), encoding="utf-8")
+    assert main(["render", str(folder / "answers.json")]) == 0
+
+    (folder / "answers.json").write_text(answers({"text": "I write Rust.", "cites": ["python"]}), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["render", str(folder / "answers.json")]) == 1
+
+    assert "`Rust` is not in the cited entries" in capsys.readouterr().out
+    assert not (folder / "answers.txt").exists()
+    assert load_job(folder)["outputs"] == []
+
+
+def test_application_answers_outside_a_jobs_folder_empty_or_mixed_up_with_another_document_say_what_to_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
+    (root / "data" / "master-cv").mkdir()
+    good = answers({"text": "I write Python.", "cites": ["python"]})
+    for path, text, says in [
+        (root / "data" / "master-cv" / "answers.json", good, "belong in a job's folder"),
+        (folder / "answers.json", '{"answers": []}', "has no answers"),
+        (folder / "answers.json", '{"paragraphs": []}', "has no answers"),
+        (folder / "cv.json", good, "`answers.json`"),
+        (folder / "cover.json", good, "only `paragraphs`"),
+    ]:
+        path.write_text(text, encoding="utf-8")
+        capsys.readouterr()
+        assert main(["render", str(path)]) == 1, says
+        out = capsys.readouterr().out
+        assert out.startswith("[FAIL]") and says in out, out

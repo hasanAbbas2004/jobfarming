@@ -113,7 +113,7 @@ def test_evidence_can_not_cite_the_job_description(tmp_path):
     changed["requirements"][1] = {"requirement": "Kubernetes in production", "evidence": {"text": "Kubernetes in production", "cites": ["job"]}}
 
     assert failures(check_fit(changed, profile(tmp_path), DESCRIPTION)) == [
-        ("requirements[1].evidence", ["cites `job`, but only a cover letter may cite `job`. Here every fact must come from the profile."])
+        ("requirements[1].evidence", ["cites `job`, but only a cover letter or an application answer may cite `job`. Here every fact must come from the profile."])
     ]
 
 
