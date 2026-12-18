@@ -349,6 +349,10 @@ class FilterHit:
     forces_skip: bool  # a blocked company or too many years is a deal-breaker; a title without keywords only a warning
 
 
+# How each reason a FilterHit gives starts, so a scan can tell its own from one the user wrote. Keep in step with passes_filters.
+OWN_REASON = re.compile(r"You blocked |The job asks for |The title has none of your title keywords: ")
+
+
 def passes_filters(job: dict, preferences) -> tuple[bool, list[FilterHit]]:
     """Check a job (`company`, `role`, `description`) against the search filters in preferences. Returns whether it
     passes, which it does unless a hit forces Skip, and every hit. Remote regions need judgment: Claude weighs them."""

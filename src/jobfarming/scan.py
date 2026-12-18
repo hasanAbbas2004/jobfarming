@@ -16,7 +16,7 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming import fetch
 from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
-from jobfarming.filters import passes_filters
+from jobfarming.filters import OWN_REASON, passes_filters
 from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.jobs import posting_key, saved_links, write_yaml
 
@@ -30,7 +30,7 @@ ENTRY_FIX = "Write each company with its name and board link, like `- {name: Acm
 
 @dataclass(frozen=True)
 class Found:
-    """A posting the scan added to the pipeline, and whether it passed the search filters."""
+    """A posting in the pipeline, and whether it passed the search filters."""
     url: str
     company: str
     role: str
@@ -43,11 +43,10 @@ class Found:
 @dataclass
 class ScanReport:
     added: list[Found] = field(default_factory=list)
+    rechecked: list[Found] = field(default_factory=list)  # found earlier, and passes or fails the search filters only now
     failed: list[tuple[str, str]] = field(default_factory=list)  # (company, what went wrong and how to fix it)
     read: int = 0  # boards read
     partial: list[tuple[str, str]] = field(default_factory=list)  # (company, how much of its board was read, and why not all)
-
-
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
@@ -139,10 +138,43 @@ def _load_pipeline(path: Path) -> CommentedSeq:
     return entries
 
 
+def _recheck(entry: CommentedMap, now: Found) -> bool:
+    """Bring a pipeline entry's filter result up to date; whether that changed the entry. Nothing else in it changes."""
+    if (entry["filter"], entry.get("reason")) == (now.filter, now.reason):
+        return False
+    last = "reason" if "reason" in entry else "filter"
+    entry["filter"] = now.filter
+    if now.reason:
+        if "reason" in entry:
+            entry["reason"] = now.reason
+        else:
+            entry.insert(list(entry).index("filter") + 1, "reason", now.reason)
+    else:
+        entry.pop("reason", None)
+    new_last = "reason" if now.reason else "filter"
+    if new_last != last and last in entry.ca.items:  # the comment lines before the next entry hang on this one's last key
+        moved = entry.ca.items.pop(last)
+        kept = entry.ca.items.setdefault(new_last, moved)
+        if kept is not moved and kept[2] and moved[2]:  # both keys had a comment
+            kept[2].value = kept[2].value.rstrip("\n") + "\n" + moved[2].value.lstrip("\n")
+    return True
+
+
+def _filtered_by_scan(entry) -> bool:
+    """Whether a pipeline entry's filter result is the scan's own. One the user changed by hand stays: a skip with no
+    reason or with their own, and a pass that still has the reason it was skipped for."""
+    if not isinstance(entry, dict):
+        return False
+    reason = entry.get("reason")
+    return (entry.get("filter") == "passed" and reason is None
+            or entry.get("filter") == "skipped" and isinstance(reason, str) and bool(OWN_REASON.match(reason)))
+
+
 def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None] | None = None,
          today: date | None = None, reading: Callable[[str], None] | None = None) -> ScanReport:
-    """Read every tracked company's board and add the postings not seen before to the pipeline. `reading` is told each
-    company's name as its board is read, since a scan of large boards can take minutes."""
+    """Read every tracked company's board and add the postings not seen before to the pipeline. A posting found
+    earlier and still listed is checked again with the search filters as they are now. `reading` is told
+    each company's name as its board is read, since a scan of large boards can take minutes."""
     from jobfarming.profile import load_profile
 
     report = ScanReport()
@@ -153,7 +185,9 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     entries = _load_pipeline(path)
     found_on = (today or date.today()).isoformat()
     seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)}
-    seen |= {posting_key(link) for link in saved_links(root)}
+    saved = {posting_key(link) for link in saved_links(root)}
+    earlier = {posting_key(e.get("url")): e for e in entries if _filtered_by_scan(e)}
+    seen |= saved
     for company in companies:
         name, link, problem = _company(company)
         if problem:
@@ -168,20 +202,29 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         report.read += 1
         if board.partial:
             report.partial.append((name, board.partial))
-        before = len(report.added)
+        changed = False
         for posting in board.postings:
             key = posting_key(posting.url)
-            if key in seen:
+            known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
+            if key in saved or (key in seen and known is None):
                 continue
             seen.add(key)
-            job = {"company": name, "role": posting.role, "description": posting.description}
+            company_name = str(known.get("company") or name) if known else name  # another board may list it too
+            job = {"company": company_name, "role": posting.role, "description": posting.description}
             hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
             reason = " ".join(h.reason for h in hits) or None
-            entry = Found(posting.url, name, posting.role, posting.location, found_on,
+            entry = Found(posting.url, company_name, posting.role, posting.location, str(known.get("found")) if known else found_on,
                           "skipped" if hits else "passed", reason)
+            if known:
+                was = known["filter"]
+                changed |= _recheck(known, entry)
+                if entry.filter != was:
+                    report.rechecked.append(entry)
+                continue
+            changed = True
             report.added.append(entry)
             entries.append(CommentedMap((k, v) for k, v in vars(entry).items() if v is not None))
-        if len(report.added) > before:  # after each board, so a scan stopped partway keeps what it found; nothing new: untouched
+        if changed:  # after each board, so a scan stopped partway keeps what it found; nothing new: untouched
             write_yaml(path, entries)
     return report
 

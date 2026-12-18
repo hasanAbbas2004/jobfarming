@@ -213,6 +213,119 @@ def test_a_posting_the_search_filters_reject_is_kept_as_skipped_with_the_reason(
     assert [e.filter for e in report.added] == ["passed", "skipped", "skipped", "skipped"]
 
 
+def rescan(root: Path, preferences: str):
+    """Scan Canonical's board again after the user changed their preferences."""
+    (root / "data" / "profile" / "preferences.yaml").write_text(preferences, encoding="utf-8")
+    return scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=date(2026, 12, 18))
+
+
+def test_a_posting_found_earlier_is_checked_again_when_the_filters_change(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    stricter = rescan(root, "title_keywords: [project manager]\n")
+
+    assert stricter.added == []
+    assert [(e.role, e.filter) for e in stricter.rechecked] == [("Senior Data Engineer", "skipped")]
+    assert [(e["role"], e["found"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
+        ("Junior Project Manager", "2026-12-17", "passed", None),
+        ("Senior Data Engineer", "2026-12-17", "skipped", "The title has none of your title keywords: project manager."),
+    ]
+
+    looser = rescan(root, "title_keywords: [project manager, engineer]\n")
+
+    assert [(e.role, e.filter, e.reason) for e in looser.rechecked] == [("Senior Data Engineer", "passed", None)]
+    assert [(e["filter"], "reason" in e) for e in pipeline(root)] == [("passed", False), ("passed", False)]
+
+
+def test_a_reason_that_changed_is_updated_without_reporting_the_posting(tmp_path):
+    root = tracked(tmp_path, CANONICAL, "title_keywords: [project manager]\n")
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert rescan(root, "title_keywords: [product manager, project manager]\n").rechecked == []
+    assert pipeline(root)[1]["reason"] == "The title has none of your title keywords: product manager, project manager."
+
+
+def test_a_posting_the_user_skipped_by_hand_or_saved_as_a_job_is_not_checked_again(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: skipped  # not for me\n"
+                    "- url: https://job-boards.greenhouse.io/canonical/jobs/5900001\n  role: Senior Data Engineer\n  filter: passed\n",
+                    encoding="utf-8")
+    add_job(root, "Canonical", "Senior Data Engineer", "Saved.", url="https://job-boards.greenhouse.io/canonical/jobs/5900001")
+    before = path.read_bytes()
+
+    assert rescan(root, "title_keywords: [project manager]\n").rechecked == []
+    assert path.read_bytes() == before
+
+
+def test_checking_a_posting_again_keeps_the_comments_around_it(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://job-boards.greenhouse.io/canonical/jobs/5900001\n  role: Senior Data Engineer\n  filter: passed\n"
+                    "# ask Sam about this one\n"
+                    "- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: passed\n",
+                    encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    rescan(root, "title_keywords: [project manager]\n")
+    assert path.read_text(encoding="utf-8") == before.replace(
+        "passed\n#", "skipped\n  reason: 'The title has none of your title keywords: project manager.'\n#")
+
+    rescan(root, "title_keywords: [manager, engineer]\n")
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_a_posting_listed_by_two_tracked_boards_is_checked_again_for_the_first_one_only(tmp_path):
+    root = tracked(tmp_path, CANONICAL + CANONICAL.replace("name: Canonical", "name: Ubuntu"),
+                   "blocked_companies:\n  - {name: Ubuntu, reason: Same company}\n")
+    for _ in range(2):
+        report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+    assert report.rechecked == []
+    assert [e["filter"] for e in pipeline(root)] == ["passed", "passed"]
+
+
+@pytest.mark.parametrize("result", [
+    "filter: skipped\n  reason: pays too little",  # the user's own reason
+    "filter: passed\n  reason: 'The title has none of your title keywords: director.'",  # the user let a skipped one through
+])
+def test_a_result_the_user_changed_by_hand_is_kept(tmp_path, result):
+    root = tracked(tmp_path, CANONICAL)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: passed\n"
+                    f"- url: https://job-boards.greenhouse.io/canonical/jobs/5900001\n  role: Senior Data Engineer\n  {result}\n",
+                    encoding="utf-8")
+    before = path.read_bytes()
+
+    keyword = "manager" if "passed" in result else "manager, engineer"
+    assert rescan(root, f"title_keywords: [{keyword}]\n").rechecked == []
+    assert path.read_bytes() == before
+
+
+def test_a_posting_that_passes_again_keeps_the_comments_on_both_its_filter_and_its_reason(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://job-boards.greenhouse.io/canonical/jobs/5900001\n  role: Senior Data Engineer\n  filter: skipped  # why\n"
+                    "  reason: 'The title has none of your title keywords: director.'\n# ask Sam\n"
+                    "- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: passed\n",
+                    encoding="utf-8")
+
+    rescan(root, "title_keywords: [manager, engineer]\n")
+
+    assert "  filter: passed   # why\n# ask Sam\n- url:" in path.read_text(encoding="utf-8")  # the comment keeps its column
+
+
+def test_a_posting_is_checked_again_as_the_company_it_was_found_for(tmp_path):
+    blocked = "blocked_companies:\n  - {name: Ubuntu, reason: Same company}\n"
+    root = tracked(tmp_path, CANONICAL + CANONICAL.replace("name: Canonical", "name: Ubuntu"), blocked)
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering((404, b""), saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert report.rechecked == []
+    assert [e["filter"] for e in pipeline(root)] == ["passed", "passed"]
+
+
 def test_a_board_that_fails_is_reported_with_its_fix_and_the_rest_of_the_scan_goes_on(tmp_path):
     root = tracked(tmp_path, "- name: Nobody\n  board: https://job-boards.greenhouse.io/nobody\n" + PALANTIR)
     opener = answering((404, b""), saved("lever-board.json"))
