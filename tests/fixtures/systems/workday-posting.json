@@ -1,0 +1,22 @@
+{
+  "jobPostingInfo": {
+    "id": "f0d2",
+    "title": "Backend Engineer",
+    "jobDescription": "<p>Globex moves parcels.</p><ul><li>5+ years of experience with Python</li></ul>",
+    "location": "Portugal, Lisbon",
+    "additionalLocations": [
+      "Portugal, Porto"
+    ],
+    "postedOn": "Posted Today",
+    "startDate": "2026-12-18",
+    "timeType": "Full time",
+    "remoteType": "Hybrid",
+    "jobReqId": "JR100",
+    "canApply": true,
+    "posted": true
+  },
+  "hiringOrganization": {
+    "name": "2100 Globex Holding",
+    "url": ""
+  }
+}

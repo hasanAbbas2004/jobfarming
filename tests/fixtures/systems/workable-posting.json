@@ -1,0 +1,34 @@
+{
+  "id": 1,
+  "shortcode": "81B46579FE",
+  "title": "Backend Engineer",
+  "remote": false,
+  "location": {
+    "city": "Paris",
+    "country": "France",
+    "region": "Île-de-France"
+  },
+  "locations": [
+    {
+      "city": "Paris",
+      "country": "France",
+      "region": "Île-de-France",
+      "hidden": false
+    },
+    {
+      "city": "Lyon",
+      "country": "France",
+      "region": "",
+      "hidden": false
+    }
+  ],
+  "state": "published",
+  "type": "full",
+  "department": [
+    "Platform"
+  ],
+  "workplace": "on_site",
+  "description": "<p>Globex moves parcels.</p>",
+  "requirements": "<ul><li>5+ years of experience with Python</li></ul>",
+  "benefits": "<p>Free parcels.</p>"
+}

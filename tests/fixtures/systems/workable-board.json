@@ -1,0 +1,45 @@
+{
+  "name": "Globex",
+  "description": "",
+  "jobs": [
+    {
+      "title": "Backend Engineer",
+      "shortcode": "81B46579FE",
+      "employment_type": "Full-time",
+      "telecommuting": false,
+      "department": "Platform",
+      "url": "https://apply.workable.com/j/81B46579FE",
+      "published_on": "2026-12-01",
+      "country": "France",
+      "city": "Paris",
+      "state": "Île-de-France",
+      "description": "<p>5+ years of experience with Python</p>"
+    },
+    {
+      "title": "Backend Engineer",
+      "shortcode": "81B46579FE",
+      "employment_type": "Full-time",
+      "telecommuting": false,
+      "department": "Platform",
+      "url": "https://apply.workable.com/j/81B46579FE",
+      "published_on": "2026-12-01",
+      "country": "France",
+      "city": "Lyon",
+      "state": "",
+      "description": "<p>5+ years of experience with Python</p>"
+    },
+    {
+      "title": "Designer",
+      "shortcode": "19A136F8E2",
+      "employment_type": "Full-time",
+      "telecommuting": true,
+      "department": "Platform",
+      "url": "https://apply.workable.com/j/81B46579FE",
+      "published_on": "2026-12-01",
+      "country": "Portugal",
+      "city": "",
+      "state": "",
+      "description": "<p>5+ years of experience with Python</p>"
+    }
+  ]
+}

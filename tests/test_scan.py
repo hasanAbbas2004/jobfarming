@@ -15,6 +15,7 @@ from jobfarming.jobs import add_job
 from jobfarming.scan import ScanError, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scan"
+SYSTEMS = "Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters or Workday"
 
 
 def answering(*answers):
@@ -83,8 +84,8 @@ def test_an_ashby_board_gives_its_listed_postings_only():
 
 @pytest.mark.parametrize("link, answer, message", [
     ("https://acme.example/careers", (200, b"{}"),
-     "`https://acme.example/careers` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
-     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+     f"`https://acme.example/careers` isn't a {SYSTEMS} job board. Give the link of the company's list of jobs, like "
+     "https://jobs.lever.co/acme or https://acme.recruitee.com."),
     ("https://job-boards.greenhouse.io/nobody", (404, b""),
      "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
     ("https://jobs.lever.co/nobody", (404, b""),
@@ -96,11 +97,11 @@ def test_an_ashby_board_gives_its_listed_postings_only():
     ("https://jobs.lever.co/acme", (200, b"<html>busy</html>"),
      "Lever's answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, the board's format has changed."),
     ("https://[jobs.lever.co/acme", (200, b"{}"),
-     "`https://[jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
-     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+     f"`https://[jobs.lever.co/acme` isn't a {SYSTEMS} job board. Give the link of the company's list of jobs, like "
+     "https://jobs.lever.co/acme or https://acme.recruitee.com."),
     ("https://user@jobs.lever.co/acme", (200, b"{}"),
-     "`https://user@jobs.lever.co/acme` isn't a Greenhouse, Ashby or Lever job board. Give the link of the company's list of jobs, like "
-     "https://job-boards.greenhouse.io/acme, https://jobs.ashbyhq.com/acme or https://jobs.lever.co/acme."),
+     f"`https://user@jobs.lever.co/acme` isn't a {SYSTEMS} job board. Give the link of the company's list of jobs, like "
+     "https://jobs.lever.co/acme or https://acme.recruitee.com."),
     ("https://jobs.lever.co/acme", TooLarge("its answer is larger than 10 MB"),
      "Lever's answer for this board is larger than jobfarming reads at once (its answer is larger than 10 MB). Add its jobs one at a "
      "time with add-job instead."),
@@ -329,7 +330,7 @@ def test_a_board_link_with_an_unsafe_name_or_address_is_never_asked_for(link):
 
     board = read_board(link, opener)
 
-    assert isinstance(board, BoardFailure) and "isn't a Greenhouse, Ashby or Lever job board" in board.message
+    assert isinstance(board, BoardFailure) and f"isn't a {SYSTEMS} job board" in board.message
     assert opener.asked == []
 
 

@@ -1,0 +1,53 @@
+{
+  "offset": 0,
+  "limit": 100,
+  "totalFound": 2,
+  "content": [
+    {
+      "id": "744000167943319",
+      "name": "Backend Engineer",
+      "company": {
+        "name": "Globex",
+        "identifier": "Globex1"
+      },
+      "visibility": "PUBLIC",
+      "location": {
+        "city": "Lisbon",
+        "country": "pt",
+        "remote": false,
+        "hybrid": true,
+        "fullLocation": "Lisbon, , Portugal"
+      },
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "department": {
+        "label": "Platform"
+      }
+    },
+    {
+      "id": "744000167943320",
+      "name": "Designer",
+      "company": {
+        "name": "Globex",
+        "identifier": "Globex1"
+      },
+      "visibility": "PUBLIC",
+      "location": {
+        "city": "Lisbon",
+        "country": "pt",
+        "remote": false,
+        "hybrid": true,
+        "fullLocation": "Lisbon, , Portugal"
+      },
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "department": {
+        "label": "Platform"
+      }
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "744000167943319",
+  "name": "Backend Engineer",
+  "active": true,
+  "company": {
+    "name": "Globex",
+    "identifier": "Globex1"
+  },
+  "visibility": "PUBLIC",
+  "location": {
+    "city": "Lisbon",
+    "country": "pt",
+    "remote": false,
+    "hybrid": true,
+    "fullLocation": "Lisbon, , Portugal"
+  },
+  "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+  },
+  "department": {
+    "label": "Platform"
+  },
+  "jobAd": {
+    "sections": {
+      "companyDescription": {
+        "title": "Company Description",
+        "text": "<p>Globex moves parcels.</p>"
+      },
+      "jobDescription": {
+        "title": "Job Description",
+        "text": "<p>Build the parcel API.</p>"
+      },
+      "qualifications": {
+        "title": "Qualifications",
+        "text": "<ul><li>5+ years of experience with Python</li></ul>"
+      },
+      "additionalInformation": {
+        "title": "Additional Information",
+        "text": ""
+      }
+    }
+  }
+}

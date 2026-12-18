@@ -666,6 +666,8 @@ def _scan(root: Path) -> int:
         if found.filter == "passed":
             where = f" ({found.location})" if found.location else ""
             print(f"[NEW] {found.company}: {found.role}{where} {found.url}")
+    for company, message in report.partial:
+        print(f"[NOTE] {company}: {message}")
     for company, message in report.failed:
         print(f"[FAIL] {company}: {message}")
     if report.added:
@@ -738,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     add_job.add_argument("--role", help="Needed with --description-file (or in --names-file). With --url, overrides the posting's title.")
     given = add_job.add_mutually_exclusive_group(required=True)
     given.add_argument("--description-file", help="A text file holding the job description exactly as given.")
-    given.add_argument("--url", help="A Greenhouse, Ashby or Lever posting link: the description is read from the job system's API.")
+    given.add_argument("--url", help="A posting link on a job system jobfarming reads, such as Greenhouse, Lever or Workday: the description is read from the job system's API.")
     add_job.add_argument("--link", help="With --description-file: the posting's link, saved with the job (not fetched).")
     add_job.add_argument("--names-file", help=f"A JSON file such as {NAMES_EXAMPLE.replace('%', '%%')}: the company and role, "
                          "kept off the command line. --company and --role win over it.")
@@ -755,7 +757,7 @@ def main(argv: list[str] | None = None) -> int:
     filters = sub.add_parser("filters", help="Check a saved job against the search filters in preferences.yaml, before judging its fit.")
     filters.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
-    company = sub.add_parser("add-company", help="Track a company's Greenhouse, Ashby or Lever job board, after checking its jobs can be read.")
+    company = sub.add_parser("add-company", help="Track a company's job board on a job system jobfarming reads, such as Greenhouse, Lever or Workday, after checking its jobs can be read.")
     company.add_argument("link", help="The board's link, like https://jobs.lever.co/acme (a posting's link works too).")
     company.add_argument("--name", help="The company's name, if the board doesn't give it.")
     sub.add_parser("scan", help="Read every tracked company's board and add the postings not seen before to data/pipeline.yaml.")

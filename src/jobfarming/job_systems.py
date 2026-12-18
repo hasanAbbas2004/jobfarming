@@ -9,6 +9,7 @@ import html
 import json
 import re
 import unicodedata
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlsplit
@@ -30,11 +31,8 @@ class Gone(Closed):
     """A posting its job system no longer has: when adding a job, the user may have mistyped the link."""
 
 
-@dataclass(frozen=True)
 class NotOnBoard(Unreadable):
     """A company board that doesn't list the posting: unknown when adding a job, closed when checking one seen listed."""
-
-    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,6 +42,8 @@ class PostingAt:
     api_url: str
     job_id: str
     key: str  # names the posting one way, however its link is written
+    page_url: str | None = None  # asked when a board doesn't list the posting: the system answers 404 here once it is gone
+    problem: str | None = None  # why this link, though it names a posting, can't be read; nothing is requested
 
 
 @dataclass(frozen=True)
@@ -82,8 +82,9 @@ class JobSystem:
     link can't steer a request anywhere else."""
 
     name = ""
-    example = ""  # a board link, shown when a link can't be used
     board_word = "board"
+    paged = False  # whether a board comes in several answers
+    empty_is_unknown = False  # whether a company the system doesn't have looks like one with no jobs
 
     def owns(self, host: str) -> bool:
         raise NotImplementedError
@@ -106,9 +107,17 @@ class JobSystem:
     def read(self, data, job_id: str, now: datetime) -> Read | Closed | Unreadable:
         raise NotImplementedError
 
+    def page(self, at: BoardAt, offset: int) -> tuple[str, bytes | None]:
+        """The request for a board's postings from `offset` on: an address, and the body to POST to it, if any."""
+        return at.api_url, None
+
     def items(self, data) -> list:
         """The postings in a board's answer."""
         return data["jobs"]
+
+    def total(self, data) -> int | None:
+        """How many postings the board has, if its first answer says."""
+        return None
 
     def listed(self, at: BoardAt, item: dict, now: datetime) -> Posting | None:
         """One posting of a board, or None for one that is closed, unlisted or blank."""
@@ -149,7 +158,6 @@ def _first(path: str) -> str:
 
 class Greenhouse(JobSystem):
     name = "Greenhouse"
-    example = "https://job-boards.greenhouse.io/acme"
     hosts = {"boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"}
     api = "https://boards-api.greenhouse.io/v1/boards"
 
@@ -193,7 +201,6 @@ def greenhouse_key(job_id: str) -> str:
 
 class Ashby(JobSystem):
     name = "Ashby"
-    example = "https://jobs.ashbyhq.com/acme"
     board_word = "public board"
 
     def owns(self, host):
@@ -215,7 +222,7 @@ class Ashby(JobSystem):
     def read(self, board, job_id, now):
         posting = next((j for j in board["jobs"] if str(j.get("id", "")).lower() == job_id.lower()), None)
         if posting is None:  # taken down, or unlisted but still open by direct link: only the page can tell
-            return NotOnBoard("The company's public Ashby board doesn't list this posting.", self.name)
+            return NotOnBoard("The company's public Ashby board doesn't list this posting.")
         model = posting.get("workplaceType") or ("Remote" if posting.get("isRemote") is True else None)
         others = [place.get("location") for place in posting.get("secondaryLocations") or [] if isinstance(place, dict)]
         meta = {"Location": posting.get("location"), "Additional locations": _others(others, posting.get("location")),
@@ -231,7 +238,6 @@ class Ashby(JobSystem):
 
 class Lever(JobSystem):
     name = "Lever"
-    example = "https://jobs.lever.co/acme"
     hosts = {"jobs.lever.co": "api.lever.co", "jobs.eu.lever.co": "api.eu.lever.co"}
 
     def owns(self, host):
@@ -267,9 +273,321 @@ class Lever(JobSystem):
         return data  # Lever answers with the list itself
 
 
+class Subdomain(JobSystem):
+    """A job system that gives each company its own subdomain. Many companies also show the same jobs on a domain of their
+    own (`careers.acme.com`), which names neither the system nor the company there, so only the subdomain is known."""
+
+    domain = ""
+
+    def owns(self, host):
+        name, _, domain = host.partition(".")
+        return domain == self.domain and name not in ("www", "app", "api") and safe(name)
+
+    def company(self, host: str) -> str:
+        return host.partition(".")[0]
+
+
+class Recruitee(Subdomain):
+    name = "Recruitee"
+    domain = "recruitee.com"
+
+    def posting(self, host, path):
+        m = re.fullmatch(r"/o/([^/]+)(?:/c/new)?/?", path)
+        if m and safe(m[1]):
+            return PostingAt(f"https://{host}/api/offers/{m[1]}", m[1], f"recruitee:{host}/{m[1]}".lower())
+        return None
+
+    def board(self, host, path, query):
+        return BoardAt(f"https://{host}", f"https://{host}/api/offers/", self.company(host))
+
+    def refused(self, status, body):
+        return self.gone(status) if status in (404, 410) else None
+
+    def read(self, data, job_id, now):
+        offer = data["offer"]
+        if offer.get("status", "published") != "published":
+            return Unreadable("Recruitee doesn't mark this posting as published.")
+        first = offer.get("location") or _place(offer.get("city"), offer.get("country"))
+        others = [_place(p.get("city") or p.get("name"), p.get("country")) for p in offer.get("locations") or []
+                  if isinstance(p, dict) and p.get("city") != offer.get("city")]
+        model = next((WORK_MODELS[k] for k, flag in (("remote", "remote"), ("hybrid", "hybrid"), ("onsite", "on_site"))
+                      if offer.get(flag) is True), None)
+        meta = {"Location": first, "Additional locations": _others(others, first), "Team": offer.get("department"),
+                "Type": _words(offer.get("employment_type_code")), "Work model": model}
+        return Read(offer["title"], offer.get("company_name"), _sections(offer.get("description"), offer.get("requirements")), meta)
+
+    def items(self, data):
+        return data["offers"]
+
+    def listed(self, at, item, now):
+        found = self.read({"offer": item}, "", now)
+        url = f"{at.link}/o/{item['slug']}" if safe(item["slug"]) else None
+        return to_posting(url, found) if isinstance(found, Read) and url else None
+
+
+class Teamtailor(Subdomain):
+    """Teamtailor has no public address for one posting: each company has a feed of all its postings."""
+
+    name = "Teamtailor"
+    domain = "teamtailor.com"
+    board_word = "public feed"
+    paged = True
+    spaces = {"tt": "https://teamtailor.com/locations"}
+    models = {"fully": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "temporary": "Temporarily remote"}
+
+    def posting(self, host, path):
+        m = re.fullmatch(r"/jobs/([0-9]+)(?:-[^/]*)?(?:/applications/new)?/?", path)
+        if m is None:
+            return None
+        return PostingAt(self._feed(host, 0), m[1], f"teamtailor:{m[1]}", page_url=f"https://{host}/jobs/{m[1]}")
+
+    def _feed(self, host: str, offset: int) -> str:
+        return f"https://{host}/jobs.rss?per_page=100&offset={offset}"
+
+    def board(self, host, path, query):
+        return BoardAt(f"https://{host}", self._feed(host, 0), self.company(host))
+
+    def page(self, at, offset):
+        return self._feed(at.link.removeprefix("https://"), offset), None
+
+    def refused(self, status, body):
+        return Unreadable("This company has no public feed on Teamtailor at this address.") if status in (404, 410) else None
+
+    def parse(self, body):
+        text = body.decode("utf-8")
+        if "<!" in text.partition("<rss")[0]:  # a feed needs no document type, and one can define text that grows without end
+            raise ValueError("not a feed")
+        try:
+            channel = ET.fromstring(text).find("channel")
+        except ET.ParseError as e:
+            raise ValueError(str(e)) from e
+        if channel is None:
+            raise ValueError("not a feed")
+        return {"company": channel.findtext("title"), "jobs": [self._job(item, channel.findtext("title")) for item in channel.iter("item")]}
+
+    def _job(self, item, company: str | None) -> dict:
+        link = re.search(r"/jobs/(([0-9]+)(?:-[^/?#]*)?)(?:[?#]|$)", item.findtext("link") or "")
+        places = [_place(p.findtext("tt:city", None, self.spaces) or p.findtext("tt:name", None, self.spaces),
+                         p.findtext("tt:country", None, self.spaces)) for p in item.iterfind("tt:locations/tt:location", self.spaces)]
+        return {"id": link[2] if link else None, "slug": link[1] if link else "", "company": company, "places": [p for p in places if p],
+                "title": item.findtext("title"), "description": item.findtext("description") or "",
+                "team": item.findtext("tt:department", None, self.spaces), "model": self.models.get(item.findtext("remoteStatus") or "")}
+
+    def read(self, data, job_id, now):
+        job = next((j for j in data["jobs"] if j["id"] == job_id), None)
+        if job is None:
+            return NotOnBoard("The company's Teamtailor feed doesn't list this posting.")
+        first = next(iter(job["places"]), None)
+        meta = {"Location": first, "Additional locations": _others(job["places"], first), "Team": job["team"], "Work model": job["model"]}
+        return Read(job["title"], job["company"], html_to_text(job["description"]), meta)
+
+    def listed(self, at, item, now):
+        found = self.read({"jobs": [item]}, item["id"], now)
+        # A title's letters can be in any alphabet: then the id alone is the link.
+        slug = item["slug"] if safe(item["slug"]) else item["id"]
+        return to_posting(f"{at.link}/jobs/{slug}", found) if item["id"] and isinstance(found, Read) else None
+
+
+class Workable(JobSystem):
+    name = "Workable"
+    models = {"on_site": "On-site", "hybrid": "Hybrid", "remote": "Remote"}
+    types = {"full": "Full-time", "part": "Part-time"}
+
+    def owns(self, host):
+        return host == "apply.workable.com"
+
+    def posting(self, host, path):
+        m = re.fullmatch(r"(?:/([^/]+))?/j/([A-Za-z0-9]+)(?:/apply)?/?", path)
+        if m is None or m[1] and not safe(m[1]):
+            return None
+        api, problem = f"https://{host}/api/v2/accounts/{m[1]}/jobs/{m[2]}", None
+        if not m[1]:
+            problem = "This short Workable link doesn't name the company. Open it in a browser and use the address it leads to; otherwise:"
+        return PostingAt(api, m[2], f"workable:{m[2]}".lower(), problem=problem)
+
+    def board(self, host, path, query):
+        name = "" if _first(path) == "j" else _first(path)
+        return BoardAt(f"https://{host}/{name}", f"https://{host}/api/v1/widget/accounts/{name}?details=true", name)
+
+    def refused(self, status, body):
+        return self.gone(status) if status in (404, 410) else None
+
+    def read(self, posting, job_id, now):
+        if posting["state"] != "published":
+            return Unreadable("Workable doesn't mark this posting as published.")
+        places = [_place(p.get("city"), p.get("region"), p.get("country"))
+                  for p in [posting.get("location"), *(posting.get("locations") or [])] if isinstance(p, dict)]
+        first = next(iter(places), None)
+        meta = {"Location": first, "Additional locations": _others(places, first), "Team": _joined(posting.get("department")),
+                "Type": self.types.get(posting.get("type")) or _words(posting.get("type")),
+                "Work model": self.models.get(posting.get("workplace"))}
+        return Read(posting["title"], None, _sections(posting.get("description"), posting.get("requirements"), posting.get("benefits")), meta)
+
+    def items(self, data):
+        """Workable lists a job once for each of its places: here each job is listed once, with all its places."""
+        if not isinstance(data["jobs"], list):
+            raise TypeError("not a list of postings")
+        jobs: dict[str, dict] = {}
+        for item in data["jobs"]:
+            if isinstance(item, dict) and isinstance(item.get("shortcode"), str):
+                job = jobs.setdefault(item["shortcode"], {**item, "company": data.get("name"), "places": []})
+                job["places"].append(_place(item.get("city"), item.get("state"), item.get("country")))
+        return list(jobs.values())
+
+    def listed(self, at, item, now):
+        first = item["places"][0]
+        meta = {"Location": first, "Additional locations": _others(item["places"], first), "Team": item.get("department"),
+                "Type": item.get("employment_type"), "Work model": "Remote" if item.get("telecommuting") is True else None}
+        url = f"{at.link}/j/{item['shortcode']}" if safe(item["shortcode"]) else None
+        return to_posting(url, Read(item["title"], item["company"], _sections(item.get("description")), meta)) if url else None
+
+
+class SmartRecruiters(JobSystem):
+    """Its board gives no descriptions, and answers "no postings" for a company it doesn't have."""
+
+    name = "SmartRecruiters"
+    paged = True
+    empty_is_unknown = True
+    api = "https://api.smartrecruiters.com/v1/companies"
+    sections = ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
+
+    def owns(self, host):
+        return host in ("jobs.smartrecruiters.com", "careers.smartrecruiters.com")
+
+    def posting(self, host, path):
+        m = re.fullmatch(r"/([^/]+)/([0-9]+)(?:-[^/]*)?/?", path)
+        if m and safe(m[1]):
+            return PostingAt(f"{self.api}/{m[1]}/postings/{m[2]}", m[2], f"smartrecruiters:{m[2]}")
+        return None
+
+    def board(self, host, path, query):
+        name = _first(path)
+        return BoardAt(f"https://jobs.smartrecruiters.com/{name}", f"{self.api}/{name}/postings", name)
+
+    def page(self, at, offset):
+        return f"{at.api_url}?limit=100&offset={offset}", None
+
+    def refused(self, status, body):
+        if status in (400, 404, 410):  # by career-ops' rules, not proof that the posting is closed
+            return Unreadable("SmartRecruiters' API doesn't have this posting: it may have been taken down, or the link is wrong.")
+        return None
+
+    def read(self, posting, job_id, now):
+        if str(posting["id"]) != job_id or not isinstance(posting.get("active"), bool):
+            return Unreadable("SmartRecruiters doesn't say whether this posting is open.")
+        if not posting["active"]:
+            return Closed("SmartRecruiters marks this posting as no longer active.")
+        parts = [posting["jobAd"]["sections"].get(key) or {} for key in self.sections]
+        texts = [(clean(part.get("title")), html_to_text(part.get("text") or "")) for part in parts]
+        return self._found(posting, "\n\n".join(f"{title}\n{text}".strip() for title, text in texts if text))
+
+    def _found(self, posting, text: str) -> Read:
+        place = posting.get("location") or {}
+        full = place.get("fullLocation") or _place(place.get("city"), place.get("region"))
+        meta = {"Location": re.sub(r"(?:\s*,)+", ",", full) if full else None,  # a missing region leaves `Lisbon, , Portugal`
+                "Team": (posting.get("department") or {}).get("label"), "Type": (posting.get("typeOfEmployment") or {}).get("label"),
+                "Work model": next((WORK_MODELS[k] for k in ("remote", "hybrid") if place.get(k) is True), None)}
+        return Read(posting["name"], (posting.get("company") or {}).get("name"), text, meta)
+
+    def items(self, data):
+        return data["content"]
+
+    def total(self, data):
+        return data["totalFound"]
+
+    def listed(self, at, item, now):
+        job_id = str(item["id"])
+        return to_posting(f"{at.link}/{job_id}", self._found(item, "")) if re.fullmatch(r"[0-9]+", job_id) else None
+
+
+class Workday(JobSystem):
+    """Each company has its own site under its own host. A board comes 20 postings at a time, newest first, without their
+    descriptions, and Workday stops counting at 2,000."""
+
+    name = "Workday"
+    paged = True
+    _host = re.compile(r"([a-z0-9_-]+)\.wd[a-z0-9-]*\.myworkdayjobs\.com")
+    _site = re.compile(r"/(?:[a-z]{2}-[A-Z]{2}(?:/|$))?([^/]*)(.*)")  # an optional language, the site, the rest
+    # A place or title in a link can hold escaped letters, but never an escaped `.`, `/`, `\`, `%` or control character.
+    _segment = re.compile(r"(?:[A-Za-z0-9._~,()'&+-]|%(?!2[EFef5]|5[Cc]|[01]|7[Ff])[0-9A-Fa-f]{2})+")
+
+    def owns(self, host):
+        return bool(self._host.fullmatch(host))
+
+    def _board(self, host: str, path: str) -> tuple[str, str, str, str]:
+        tenant = self._host.fullmatch(host)[1]
+        site, rest = self._site.fullmatch(path or "/").groups()
+        return tenant, site, f"https://{host}/wday/cxs/{tenant}/{site}", rest
+
+    def posting(self, host, path):
+        if "\n" in path:
+            return None
+        tenant, site, api, rest = self._board(host, path)
+        m = re.fullmatch(r"/(?:job|details)/(.+?)(?:/apply(?:/.*)?)?/?", rest)
+        if m is None or site == "wday" or not safe(site) or not self._safe_path(m[1]):
+            return None
+        last = m[1].rsplit("/", 1)[-1]  # the place before it can be left out of a link
+        return PostingAt(f"{api}/job/{m[1]}", last, f"workday:{tenant}/{site}/{last}".lower())
+
+    def _safe_path(self, path: str) -> bool:
+        return all(self._segment.fullmatch(part) and ".." not in part for part in path.split("/"))
+
+    def board(self, host, path, query):
+        tenant, site, api, _ = self._board(host, path)
+        if site and (site == "wday" or not safe(site)):
+            return None
+        return BoardAt(f"https://{host}/{site}", f"{api}/jobs", tenant if site else "")
+
+    def page(self, at, offset):
+        return at.api_url, json.dumps({"appliedFacets": {}, "limit": 20, "offset": offset, "searchText": ""}).encode()
+
+    def refused(self, status, body):
+        try:
+            error = json.loads(body)
+            code, message = error["errorCode"], str(error.get("message"))
+        except (ValueError, KeyError, TypeError, AttributeError):  # a page that blocks robots, say: no verdict
+            return None
+        if status == 404 and code == "S21" and "Job_Posting_Anchor_ID" in message:  # not the site, which can be renamed
+            return self.gone(status)
+        if status == 403 and code == "S22":
+            return Closed("Workday says this posting was withdrawn.")
+        return None
+
+    def read(self, data, job_id, now):
+        job = data["jobPostingInfo"]
+        meta = {"Location": job.get("location"), "Additional locations": _others(job.get("additionalLocations"), job.get("location")),
+                "Type": job.get("timeType"), "Work model": job.get("remoteType")}
+        return Read(job["title"], None, html_to_text(job.get("jobDescription") or ""), meta)  # it names only a legal entity
+
+    def items(self, data):
+        return data["jobPostings"]
+
+    def total(self, data):
+        return data["total"]
+
+    def listed(self, at, item, now):
+        path = item["externalPath"]
+        if not path.startswith("/job/") or not self._safe_path(path.removeprefix("/job/")):
+            return None
+        return to_posting(at.link + path, Read(item["title"], None, "", {"Location": item.get("locationsText")}))
+
+
+def _joined(value) -> str | None:
+    return ", ".join(v for v in value if isinstance(v, str)) if isinstance(value, list) else value
+
+
+def _place(*parts) -> str | None:
+    return ", ".join(p.strip() for p in parts if isinstance(p, str) and p.strip()) or None
+
+
+def _sections(*markup) -> str:
+    """The parts of a description, each a fragment of HTML or missing, as one text."""
+    return "\n\n".join(text for part in markup if isinstance(part, str) and (text := html_to_text(part)))
+
+
 WORK_MODELS = {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}
 
-SYSTEMS: list[JobSystem] = [Greenhouse(), Ashby(), Lever()]
+SYSTEMS: list[JobSystem] = [Greenhouse(), Ashby(), Lever(), Recruitee(), Teamtailor(), Workable(), SmartRecruiters(), Workday()]
 
 
 def system_names(last: str = "and") -> str:
@@ -343,11 +661,11 @@ def _others(places, first) -> str | None:
 
 
 def _words(value) -> str | None:
-    """A system's code as words: Ashby's `FullTime` is `Full time`."""
+    """A system's code as words: Ashby's `FullTime` is `Full time`, Recruitee's `fulltime_permanent` is `Fulltime permanent`."""
     if not isinstance(value, str):
         return None
-    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", value.strip())
-    return words[:1] + words[1:].lower()
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", value.strip()).replace("_", " ")
+    return words[:1].upper() + words[1:].lower()
 
 
 def clean(value) -> str:

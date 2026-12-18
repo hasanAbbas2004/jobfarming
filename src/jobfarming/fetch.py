@@ -13,10 +13,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from jobfarming.job_systems import (
-    SYSTEMS,
     BoardAt,
     Closed,
     Gone,
+    JobSystem,
     NotOnBoard,
     Posting,
     Unreadable,
@@ -31,8 +31,9 @@ from jobfarming.job_systems import (
 
 __all__ = ["Closed", "Posting", "Unreadable", "one_line", "posting_link", "web_address"]  # used through this module too
 
-Opener = Callable[[str], tuple[int, bytes]]
-"""Sends one GET request and returns (HTTP status, body). Raises OSError when the job system can't be reached."""
+Opener = Callable[..., tuple[int, bytes]]
+"""Called with an address, sends one GET request and returns (HTTP status, body); called with an address and a body, POSTs that
+JSON body (how a Workday board is read). Raises OSError when the job system can't be reached."""
 
 USER_AGENT = "jobfarming (job description fetcher)"
 TIMEOUT_SECONDS = 20  # Ashby's board API is slow; the others answer well within this
@@ -50,8 +51,9 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None  # a redirect comes back as its own 3xx status, never followed
 
 
-def _urlopen(url: str, max_bytes: int = MAX_BYTES, timeout: float = TIMEOUT_SECONDS) -> tuple[int, bytes]:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+def _urlopen(url: str, data: bytes | None = None, *, max_bytes: int = MAX_BYTES, timeout: float = TIMEOUT_SECONDS) -> tuple[int, bytes]:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"} | ({"Content-Type": "application/json"} if data else {})
+    request = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.build_opener(_NoRedirects).open(request, timeout=timeout) as answer:
             body = answer.read(max_bytes + 1)
@@ -59,7 +61,10 @@ def _urlopen(url: str, max_bytes: int = MAX_BYTES, timeout: float = TIMEOUT_SECO
                 raise TooLarge(f"its answer is larger than {max_bytes // 1_000_000} MB")
             return answer.status, body
     except urllib.error.HTTPError as e:
-        return e.code, b""
+        try:
+            return e.code, e.read(100_000)  # an error is short; Workday's says why a posting is gone
+        except (OSError, http.client.HTTPException):
+            return e.code, b""
     except urllib.error.URLError as e:
         if isinstance(e.reason, TimeoutError):  # urllib wraps a timeout while connecting: raise it as one, like a read timeout
             raise e.reason from e
@@ -136,9 +141,11 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
     if found is None:
         return NotSupported(f"jobfarming reads only {system_names()} posting links.")
     system, at = found
-    name = system.name
+    name, opener = system.name, opener or _urlopen
+    if at.problem:
+        return Unreadable(at.problem)
     try:
-        status, body = (opener or _urlopen)(at.api_url)
+        status, body = opener(at.api_url)
     except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
         return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run this again; otherwise:")
     if status != 200:
@@ -147,6 +154,10 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
         read = system.read(system.parse(body), at.job_id, now or datetime.now(UTC))
     except (ValueError, KeyError, TypeError, AttributeError):
         return Unreadable(f"{name}'s answer isn't a job posting jobfarming can read.")
+    if isinstance(read, NotOnBoard) and at.page_url:
+        if _page_gone(at.page_url, opener):
+            return Gone(f"{name} no longer lists this posting, and its page is gone: it was taken down, or the link is wrong.")
+        return Unreadable(f"{read.reason} Its page may still be open.")
     if isinstance(read, (Closed, Unreadable)):
         return read
     title, company = read.title, read.company
@@ -154,6 +165,13 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
         return _Blank(f"{name} gave this posting no title or description.")
     company = company.strip() if isinstance(company, str) and company.strip() else None
     return Fetched(title.strip(), company, with_meta(read.text, read.meta), name, listed=read.listed)
+
+
+def _page_gone(url: str, opener: Opener) -> bool:
+    try:
+        return opener(url)[0] in (404, 410)
+    except (OSError, http.client.HTTPException):
+        return False
 
 
 # Boards: every posting a company lists on one job system, for the discovery scan.
@@ -164,6 +182,8 @@ class Board:
     link: str
     postings: list[Posting]
     name: str = ""  # what the job system calls the company
+    partial: str | None = None  # how much of the board was read, and why not all of it
+    count: int = 0  # how many postings it has, by its own count if it gives one
 
 
 @dataclass(frozen=True)
@@ -172,26 +192,62 @@ class BoardFailure:
     message: str
 
 
-def open_board(url: str) -> tuple[int, bytes]:
+def open_board(url: str, data: bytes | None = None) -> tuple[int, bytes]:
     """Send one board request: a whole board may be larger and slower than one posting."""
-    return _urlopen(url, max_bytes=BOARD_MAX_BYTES, timeout=BOARD_TIMEOUT_SECONDS)
+    return _urlopen(*((url,) if data is None else (url, data)), max_bytes=BOARD_MAX_BYTES, timeout=BOARD_TIMEOUT_SECONDS)
 
 
-def read_board(link: str, opener: Opener | None = None, now: datetime | None = None) -> Board | BoardFailure:
-    """Every posting on a company's job board, read in one request, or why it can't be read."""
+MAX_PAGES = 50  # of one board in one scan: 5,000 postings on SmartRecruiters, 1,000 on Workday
+
+
+def read_board(link: str, opener: Opener | None = None, now: datetime | None = None,
+               whole: bool = True) -> Board | BoardFailure:
+    """The postings on a company's job board, or why it can't be read. A board that comes in pages is read up to MAX_PAGES,
+    or with `whole=False`, only until it says how many postings it has."""
     found = find_board(link)
     if found is None:
-        *examples, last = [system.example for system in SYSTEMS]
         return BoardFailure(f"`{link}` isn't a {system_names('or')} job board. Give the link of the company's list of jobs, like "
-                            f"{', '.join(examples)} or {last}.")
+                            "https://jobs.lever.co/acme or https://acme.recruitee.com.")
     system, at = found
-    name = system.name
     if not at.name:
         host = at.link.split("/")[2]
         return BoardFailure(f"The link has no company after {host}/: give the link of the company's own list of jobs, like "
                             f"https://{host}/acme.")
+    postings: dict[str, Posting] = {}  # by link: a board that changes while it is read can repeat one
+    total, seen = None, 0
+
+    def board(partial: str | None = None) -> Board:
+        return Board(at.link, list(postings.values()), at.name, partial, total or len(postings))
+
+    for page in range(MAX_PAGES if system.paged else 1):
+        data = _ask_board(system, at, seen, opener or open_board)
+        if isinstance(data, BoardFailure):
+            if page == 0:
+                return data
+            return board(f"{_so_far(seen, total)}, then: {data.message}")
+        items, known = system.items(data), len(postings)
+        if page == 0:
+            total = system.total(data)  # Workday gives it only once
+        for posting in _postings(system, at, items, now or datetime.now(UTC)):
+            postings.setdefault(posting.url, posting)
+        seen += len(items)
+        if not system.paged or not items or total is not None and seen >= total or page and len(postings) == known:
+            return board()
+        if total is not None and not whole:
+            return board()
+    return board(f"{_so_far(seen, total)}. Open {at.link} to look through the rest.")
+
+
+def _so_far(seen: int, total: int | None) -> str:
+    return f"Read the first {seen}" + (f" of at least {total}" if total else "") + " postings"
+
+
+def _ask_board(system: JobSystem, at: BoardAt, offset: int, opener: Opener):
+    """One answer of a board, parsed and known to hold a list of postings, or why there is none."""
+    name = system.name
+    url, data = system.page(at, offset)
     try:
-        status, body = (opener or open_board)(at.api_url)
+        status, body = opener(url) if data is None else opener(url, data)
     except (OSError, http.client.HTTPException) as e:
         if isinstance(e, TimeoutError):
             return BoardFailure(f"{name} took too long to answer ({e}). Its board may be very large, or {name} is slow right now: "
@@ -206,16 +262,16 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
     if status != 200:
         return BoardFailure(f"{name} answered HTTP {status} instead of the board. Run this again later.")
     try:
-        items = system.items(system.parse(body))
-        if not isinstance(items, list):
+        answer = system.parse(body)
+        if not isinstance(system.items(answer), list):
             raise TypeError("not a list of postings")
+        return answer
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):  # RecursionError: nested too deep
         return BoardFailure(f"{name}'s answer isn't a job board jobfarming can read. Open the link in a browser: if it lists jobs, "
                             "the board's format has changed.")
-    return Board(at.link, _postings(system, at, items, now or datetime.now(UTC)), at.name)
 
 
-def _postings(system, at: BoardAt, items: list, now: datetime) -> list[Posting]:
+def _postings(system: JobSystem, at: BoardAt, items: list, now: datetime) -> list[Posting]:
     postings = []
     for item in items:
         try:

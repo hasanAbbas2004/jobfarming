@@ -425,7 +425,7 @@ def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_pa
     ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
      "[FALLBACK] Lever's API doesn't list this posting, and Lever hides some live postings from it. Read the web page instead.\n"),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
-     "[FALLBACK] jobfarming reads only Greenhouse, Ashby and Lever posting links. Read the web page instead.\n"),
+     "[FALLBACK] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters and Workday posting links. Read the web page instead.\n"),
 ])
 def test_add_job_from_a_closed_or_unreadable_link_says_so_and_saves_nothing(tmp_path, monkeypatch, capsys, url, fixture, status, expected):
     root = repo(tmp_path, monkeypatch)
@@ -511,7 +511,7 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
 
 
 @pytest.mark.parametrize("url, expected", [
-    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby and Lever links. "
+    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters and Workday links. "
                                                "Open the link to check by hand. Nothing was changed.\n"),
     (None, "[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: run add-job again with --link. Nothing was changed.\n"),
 ])
@@ -988,6 +988,23 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
     (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == "Reading Canonical's board...\nNo new postings since your last scan.\n"
+
+
+def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://globex.wd5.myworkdayjobs.com/Careers}\n", encoding="utf-8")
+    page = json.dumps({"total": 40, "jobPostings": [{"title": "Dev", "externalPath": "/job/Lisbon/Dev_JR1"}] * 20}).encode()
+    answers = [(200, page), (429, b"")]
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, data, **limits: answers.pop(0))
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out == (
+        "Reading Globex's board...\n"
+        "[NEW] Globex: Dev https://globex.wd5.myworkdayjobs.com/Careers/job/Lisbon/Dev_JR1\n"
+        "[NOTE] Globex: Read the first 20 of at least 40 postings, then: Workday answered HTTP 429 instead of the board. Run this again later.\n"
+        "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
 
 
 def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothing(tmp_path, monkeypatch, capsys):
