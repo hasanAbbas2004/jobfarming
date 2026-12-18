@@ -281,8 +281,8 @@ def big_workday_board(stop=None):
 def test_a_board_too_large_to_read_whole_or_that_stops_answering_keeps_what_was_read_and_says_so():
     link = f"{WORKDAY}/Careers"
     board = read_board(link, big_workday_board())
-    assert len(board.postings) == 1000
-    assert board.partial == f"Read the first 1000 of at least 2000 postings. Open {link} to look through the rest."
+    assert len(board.postings) == 100
+    assert board.partial == f"Read the first 100 of at least 2000 postings. Open {link} to look through the rest."
 
     board = read_board(link, big_workday_board(stop=(3, (429, b""))))
     assert len(board.postings) == 60
@@ -373,9 +373,22 @@ def test_a_scan_keeps_what_it_read_of_a_large_board_and_reports_the_rest(tmp_pat
 
     report = scan(tmp_path, big_workday_board(), waits.append)
 
-    assert (len(report.added), report.read, report.failed) == (1000, 1, [])
-    assert report.partial == [("Globex", f"Read the first 1000 of at least 2000 postings. Open {WORKDAY}/Careers to look through the rest.")]
-    assert waits == [1.0] * 49  # between the pages of one board too
+    assert (len(report.added), report.read, report.failed) == (100, 1, [])
+    assert report.partial == [("Globex", f"Read the first 100 of at least 2000 postings. Open {WORKDAY}/Careers to look through the rest.")]
+    assert waits == [20.0] * 4  # Workday refuses a robot that asks more often; the others are asked once a second
+
+
+def test_a_large_smartrecruiters_board_is_read_up_to_fifty_pages(tmp_path):
+    companies(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")
+    waits = []
+
+    def opener(url):
+        offset = int(url.rpartition("=")[2])
+        return 200, json.dumps({"totalFound": 9000, "content": [{"id": str(n), "name": "Dev"} for n in range(offset, offset + 100)]}).encode()
+
+    report = scan(tmp_path, opener, waits.append)
+    assert (len(report.added), waits) == (5000, [1.0] * 49)
+    assert report.partial[0][1].startswith("Read the first 5000 of at least 9000 postings.")
 
 
 def test_tracking_a_large_board_reads_only_its_first_page(tmp_path):

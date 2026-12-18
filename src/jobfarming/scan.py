@@ -17,7 +17,7 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from jobfarming import fetch
 from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
 from jobfarming.filters import passes_filters
-from jobfarming.job_systems import find_board
+from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.jobs import posting_key, saved_links, write_yaml
 
 
@@ -48,7 +48,6 @@ class ScanReport:
     partial: list[tuple[str, str]] = field(default_factory=list)  # (company, how much of its board was read, and why not all)
 
 
-SECONDS_BETWEEN_REQUESTS = 1.0  # to the same job system, so a scan of many boards never hammers one
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
@@ -56,10 +55,11 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     opener = patient(opener, wait)
 
     def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
-        system = ".".join((urlsplit(url).hostname or "").split(".")[-2:])  # some give each company a host of its own
-        if system in asked:
-            wait(SECONDS_BETWEEN_REQUESTS)
-        asked.add(system)
+        host = urlsplit(url).hostname or ""
+        domain = ".".join(host.split(".")[-2:])  # the job system: some give each company a host of its own
+        if domain in asked:
+            wait(next((system.seconds_between for system in SYSTEMS if system.owns(host)), JobSystem.seconds_between))
+        asked.add(domain)
         return opener(url, *data)
 
     return throttled

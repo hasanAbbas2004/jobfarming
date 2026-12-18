@@ -114,7 +114,6 @@ class NotSupported:
     reason: str
 
 
-MAX_PAGES = 50  # of one board at a time: 5,000 postings on SmartRecruiters, 1,000 on Workday
 READ_PAGE = "Read the web page instead."
 CHECK_BY_HAND = "Open the link to check by hand."
 
@@ -168,7 +167,7 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
     if at.problem:
         return Unreadable(at.problem)
     url, before = at.api_url, None
-    for page in range(1, MAX_PAGES + 1):  # one request, except for a posting further down a long Teamtailor feed
+    for page in range(1, system.max_pages + 1):  # one request, except for a posting further down a long Teamtailor feed
         try:
             status, body = opener(url)
         except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
@@ -229,7 +228,7 @@ def open_board(url: str, data: bytes | None = None) -> tuple[int, bytes]:
 
 def read_board(link: str, opener: Opener | None = None, now: datetime | None = None,
                whole: bool = True) -> Board | BoardFailure:
-    """The postings on a company's job board, or why it can't be read. A board that comes in pages is read up to MAX_PAGES,
+    """The postings on a company's job board, or why it can't be read. A board that comes in pages is read up to its system's `max_pages`,
     or with `whole=False`, only until it says how many postings it has."""
     found = find_board(link)
     if found is None:
@@ -246,7 +245,7 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
     def board(partial: str | None = None) -> Board:
         return Board(at.link, list(postings.values()), at.name, partial, total or len(postings))
 
-    for page in range(MAX_PAGES if system.paged else 1):
+    for page in range(system.max_pages if system.paged else 1):
         data = _ask_board(system, at, seen, opener or open_board)
         if isinstance(data, BoardFailure):
             if page == 0:

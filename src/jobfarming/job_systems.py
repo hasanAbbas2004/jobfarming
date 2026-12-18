@@ -84,6 +84,8 @@ class JobSystem:
     name = ""
     board_word = "board"
     paged = False  # whether a board comes in several answers
+    max_pages = 50  # how many of them to read at a time
+    seconds_between = 1.0  # between two requests of a scan, so a scan of many boards never hammers one system
     empty_is_unknown = False  # whether a company the system doesn't have looks like one with no jobs
 
     def owns(self, host: str) -> bool:
@@ -513,10 +515,13 @@ class SmartRecruiters(JobSystem):
 
 class Workday(JobSystem):
     """Each company has its own site under its own host. A board comes 20 postings at a time, newest first, without their
-    descriptions, and Workday stops counting at 2,000."""
+    descriptions, and Workday stops counting at 2,000. It refuses a robot that asks more than about three times a minute
+    (measured on 2026-12-18), so only the newest 100 are read: jobfarming never poses as a browser to get more."""
 
     name = "Workday"
     paged = True
+    max_pages = 5
+    seconds_between = 20.0
     _host = re.compile(r"([a-z0-9_-]+)\.wd[a-z0-9-]*\.myworkdayjobs\.com")
     _site = re.compile(r"/(?:[a-z]{2}-[A-Z]{2}(?:/|$))?([^/]*)(.*)")  # an optional language, the site, the rest
     _segment = re.compile(rf"(?:[A-Za-z0-9._~,()'&+-]|{_ESCAPED})+")  # a place or title can hold punctuation
