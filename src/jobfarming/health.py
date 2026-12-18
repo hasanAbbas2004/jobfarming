@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-REQUIRED_MODULES = ("pydantic", "ruamel.yaml")
+REQUIRED_MODULES = ("pydantic", "ruamel.yaml", "playwright")
 
 
 @dataclass(frozen=True)
@@ -20,11 +20,20 @@ class Check:
 def health_check(root: Path, required_modules: Iterable[str] = REQUIRED_MODULES) -> list[Check]:
     checks = [_dependency(m) for m in required_modules]
     dependencies_ok = all(c.ok for c in checks)
+    if dependencies_ok:
+        checks.append(_chromium())
     data_area = _data_area(Path(root))
     checks.append(data_area)
     if data_area.ok and dependencies_ok:
         checks.append(_profile(Path(root)))
     return checks
+
+
+def _chromium() -> Check:
+    from jobfarming.pdf import chromium_problem  # needs the dependencies, which are checked first
+
+    problem = chromium_problem()
+    return Check("Chromium (prints PDFs)", problem is None, problem or "")
 
 
 def _profile(root: Path) -> Check:

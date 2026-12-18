@@ -38,12 +38,12 @@ Run `uv run jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of
 
 ## 6. Render
 
-Run `uv run jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.html` next to it.
+Run `uv run jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.pdf` and `cv.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
 ## 7. Hand over
 
 Tell the user, briefly:
-- where the CV is (`data/jobs/<folder>/cv.html`), and that for a PDF they open it in a browser and use Print, then Save as PDF
+- where the CV is: `data/jobs/<folder>/cv.pdf`, ready to upload, and `cv.html` next to it
 - what was put first for this job, and which title was used
 - how many lines were rewritten or removed, with what's in `cv-needs-your-input.txt`
 

@@ -4,7 +4,7 @@ Need a job? Well, I can't help with that, but a tailored resume, interview pract
 
 jobfarming runs inside [Claude Code](https://claude.com/claude-code). You build one career profile, and it turns that profile into material for each job you choose. Every line it writes traces back to your profile, so it never invents facts about you. It never sends or submits anything: you stay in control of what goes out.
 
-> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV and cover letter for it. Interview prep and PDF output are coming. See the [PRD](docs/PRD.md).
+> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV, cover letter and application answers for it. Interview prep is coming. See the [PRD](docs/PRD.md).
 
 ## Before you start
 
@@ -21,7 +21,7 @@ You need:
    git clone https://github.com/hasanAbbas2004/jobfarming.git
    cd jobfarming
    ```
-2. Run setup. It installs dependencies, creates your private `data/` folder and runs the health check:
+2. Run setup. It installs dependencies, creates your private `data/` folder, downloads the headless Chromium browser that prints your PDFs (about 100 MB, once) and runs the health check:
    ```
    uv run jobfarming setup
    ```
@@ -41,11 +41,11 @@ In Claude Code, in this folder:
    ```
    Claude builds your profile in `data/profile/`, asks about anything unclear, and checks it against your CV.
 2. **Add a job.** Paste a job description and say "add this job", or give a link to the posting (Greenhouse, Ashby and Lever links are read through their public APIs; for other sites Claude reads the page, or asks you to paste it), or type `/jobfarming add-job`. You get a fit report: each requirement with your evidence or marked as a gap, any deal-breakers, and a Go, Maybe or Skip verdict, in `data/jobs/<company-role>/fit.html`. Search filters in `preferences.yaml` come first: a company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. Later, ask "is the Globex job still open?" to check a Greenhouse, Ashby or Lever job again. Lever hides some open jobs from its API, so a Lever job that was taken down shows as unknown, never as closed: open its link to be sure. When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no") and it is recorded with the day in the job's folder; ask "where do my applications stand?" for one line per job with its verdict and status. To find jobs, give the link of a company's Greenhouse, Ashby or Lever job board ("track Globex: https://jobs.lever.co/globex"); it is saved in `data/companies.yaml`, which you can edit (one company per line). Then say "scan for jobs" whenever you like. A scan reads every tracked board (a large one can take a minute or more) and keeps each posting it hasn't seen before in `data/pipeline.yaml`, marked passed or skipped by your search filters, with the reason. Claude lists the best matches among those that passed and adds the ones you pick. Set `title_keywords` in `preferences.yaml` before your first scan: without them, every open posting on every board passes, and postings already found aren't checked again when you change your filters. Moving from career-ops? Say "import my career-ops search" and give its folder: each application in its tracker becomes a job with its status, history and posting text. Jobs you already saved are left as they are, and your profile is built from your CV, never from career-ops.
-3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/cv.html`.
-4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.html` in the same folder.
+3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/` as `cv.pdf`, ready to upload, and `cv.html`.
+4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.pdf` and `cover.html` in the same folder.
 5. **Answer the form.** Type `/jobfarming answers <company>` and paste the form's questions. Common ones ("Why this company?", "Why this role?", a relevant achievement) are always answered. The answers go to `answers.txt` in the same folder, ready to copy, with the length of each.
 
-Open any `.html` file in a browser. For a PDF, use Print, then Save as PDF. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
+If you change an `.html` file by hand, open it in a browser and use Print, then Save as PDF: making the document again replaces both files. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
 
 ### Known limits
 

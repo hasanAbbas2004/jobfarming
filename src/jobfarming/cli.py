@@ -128,6 +128,7 @@ def _asked_on_forms(preferences) -> str:
 
 
 # The documents jobfarming renders, by file name: what a job's state file calls each, and the file made from it.
+# An HTML page is also printed to a PDF next to it.
 OUTPUTS = {"cv": ("cv", ".html"), "cover": ("cover-letter", ".html"), "answers": ("answers", ".txt")}
 
 
@@ -154,6 +155,8 @@ def _discard_outputs(root: Path, path: Path) -> None:
             _keep_edited(out)
             _as_rendered(out).unlink(missing_ok=True)
         out.unlink(missing_ok=True)
+        if out.suffix == ".html":
+            out.with_suffix(".pdf").unlink(missing_ok=True)
     except JobError as e:
         print(f"[FAIL] {e}")
     except OSError as e:
@@ -260,12 +263,31 @@ def _render(root: Path, file: str) -> int:
         out.write_text(rendered, encoding="utf-8")
         if job:
             record_output(out.parent, name)
+        if kind != "answers":
+            return _print_pdf(rendered, out)
     except OSError as e:
         print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
     print(f"Written to {out}")
     if kind == "answers":
         _print_lengths(document)
+    return 0
+
+
+def _print_pdf(html: str, page: Path) -> int:
+    """Print the page just written to a PDF next to it. If that fails, the PDF of the last version is removed."""
+    from jobfarming.pdf import PdfError, print_pdf
+
+    out = page.with_suffix(".pdf")
+    out.unlink(missing_ok=True)  # first, so a PDF that is open in a reader is reported before anything is printed
+    try:
+        printed = print_pdf(html)
+    except PdfError as e:
+        print(f"Written to {page}")
+        print(f"[FAIL] No PDF was made. {e} Then render this again.")
+        return 1
+    out.write_bytes(printed)
+    print(f"Written to {out} and {page}")
     return 0
 
 
@@ -693,12 +715,12 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(prog="jobfarming")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("setup", help="Create the data area, then run the health check.")
+    sub.add_parser("setup", help="Create the data area, download Chromium (it prints the PDFs), then run the health check.")
     sub.add_parser("doctor", help="Check that everything is ready to use.")
     sub.add_parser("validate", help="Check the profile and list every problem with its file and entry.")
     trace = sub.add_parser("trace", help="Check that every line in a generated JSON document is backed by the entries it cites.")
     trace.add_argument("file")
-    render = sub.add_parser("render", help="Render a document (JSON) next to it: a CV or cover letter as HTML, application answers as text. Refuses if any line fails the trace check.")
+    render = sub.add_parser("render", help="Render a document (JSON) next to it: a CV or cover letter as PDF and HTML, application answers as text. Refuses if any line fails the trace check.")
     render.add_argument("file")
     sub.add_parser("check-import", help="List every fact in the profile that isn't in the CV it was imported from.")
     add_job = sub.add_parser("add-job", help="Save a job description in its own folder, data/jobs/<company-role>/. Reuses the folder if the job is already there.")
@@ -744,7 +766,11 @@ def main(argv: list[str] | None = None) -> int:
         except SetupError as e:
             print(f"[FAIL] setup: {e}")
             return 1
-        print(f"Data area ready at {root / 'data'}")
+        print(f"Data area ready at {root / 'data'}", flush=True)  # before the download's own output
+        from jobfarming.pdf import install_chromium
+
+        if not install_chromium():
+            print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again.")
     if args.command == "validate":
         return _validate(root)
     if args.command == "trace":

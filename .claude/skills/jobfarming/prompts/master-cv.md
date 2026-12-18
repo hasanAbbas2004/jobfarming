@@ -75,11 +75,11 @@ Never edit the profile to make a line pass.
 
 ## 6. Render
 
-Run `uv run jobfarming render data/master-cv/cv.json`. It writes `data/master-cv/cv.html` and refuses if any line still fails.
+Run `uv run jobfarming render data/master-cv/cv.json`. It writes `cv.pdf` and `cv.html` in `data/master-cv/`, and refuses if any line still fails. It exits with `[FAIL] No PDF was made` when only the PDF failed: the HTML is there and up to date. Show the user the fix it gives (usually `uv run jobfarming setup`, which downloads Chromium), run it if they agree, then render again.
 
 ## 7. Hand over
 
 Tell the user, briefly:
-- where the CV is (`data/master-cv/cv.html`), and that it opens in any browser
+- where the CV is: `data/master-cv/cv.pdf`, and `cv.html` next to it
 - how many lines were rewritten and how many removed, with what's in `needs-your-input.txt`
 - that the CV only changes when they run `/jobfarming master-cv` again after editing the profile
