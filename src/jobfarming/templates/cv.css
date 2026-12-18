@@ -7,6 +7,7 @@ body {
   font-family: Calibri, Carlito, "Segoe UI", Arial, Helvetica, sans-serif;
   font-size: 10.5pt;
   line-height: 1.38;
+  font-variant-ligatures: none; /* a joined "fi" is one odd character in the PDF's text, which CV parsers misread */
 }
 main { max-width: 190mm; margin: 0 auto; padding: 10mm 0; }
 @media print { main { padding: 0; max-width: none; } }
@@ -25,10 +26,16 @@ h2 {
   padding-bottom: 0.8mm;
   border-bottom: 0.6pt solid #1a1a1a;
 }
-.item { margin: 0 0 3mm; break-inside: avoid; }
+.item { margin: 0 0 3mm; }
 h3 { font-size: 10.5pt; margin: 0; display: flex; justify-content: space-between; gap: 4mm; }
 .dates { font-weight: normal; white-space: nowrap; color: #444; }
 .meta { margin: 0; font-style: italic; color: #444; }
 .item p { margin: 0.6mm 0 0; }
 ul { margin: 1mm 0 0; padding-left: 4.5mm; }
 li { margin: 0 0 0.6mm; }
+
+/* Pages break between bullets: never after a heading, inside a bullet, or with one bullet left alone. */
+h2, h3, .meta { break-after: avoid; }
+li, .item p { break-inside: avoid; }
+li:first-child { break-after: avoid; }
+li:last-child { break-before: avoid; }

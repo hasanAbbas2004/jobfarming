@@ -1340,3 +1340,112 @@ def test_a_users_own_answers_file_outside_a_job_is_never_removed(tmp_path, monke
 
     assert main(["render", str(folder / "answers.json")]) == 1
     assert (folder / "answers.txt").read_text(encoding="utf-8") == "Mine.\n"
+
+
+def cv_job(tmp_path, monkeypatch):
+    """The Globex job with a CV ready to render; returns its folder."""
+    folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n"))
+    (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+    return folder
+
+
+def test_a_cv_and_a_cover_letter_come_out_as_pdf_and_html(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    (folder / "cover.json").write_text(json.dumps({"paragraphs": [{"text": "I write Python.", "cites": ["python"]}]}), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert capsys.readouterr().out == f"Written to {folder / 'cv.pdf'} and {folder / 'cv.html'}\n"
+    assert main(["render", str(folder / "cover.json")]) == 0
+    for name in ("cv", "cover"):  # the same page
+        assert (folder / f"{name}.pdf").read_bytes() == b"%PDF-" + (folder / f"{name}.html").read_text(encoding="utf-8").encode("utf-8")
+
+
+def test_without_chromium_the_html_is_written_the_old_pdf_is_removed_and_the_fix_is_shown(tmp_path, monkeypatch, capsys):
+    from jobfarming.pdf import PdfError
+
+    def missing(html):
+        raise PdfError("Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
+
+    folder = cv_job(tmp_path, monkeypatch)
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert (folder / "cv.pdf").exists()
+    monkeypatch.setattr("jobfarming.pdf.print_pdf", missing)
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert capsys.readouterr().out == (
+        f"Written to {folder / 'cv.html'}\n"
+        "[FAIL] No PDF was made. Chromium isn't installed. Run `uv run jobfarming setup` to download it. Then render this again.\n")
+    assert (folder / "cv.html").exists() and not (folder / "cv.pdf").exists()
+
+
+def test_a_cv_that_stops_passing_loses_its_pdf_too(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    assert main(["render", str(folder / "cv.json")]) == 0
+    bad = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python and Rust", "cites": ["python"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(bad), encoding="utf-8")
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert not (folder / "cv.pdf").exists() and not (folder / "cv.html").exists()
+
+
+def test_a_cv_or_pdf_the_user_changed_is_kept_when_it_is_rendered_again(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    (folder / "cv.pdf").write_bytes(b"not made by jobfarming")
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert (folder / "cv-edited.pdf").read_bytes() == b"not made by jobfarming"
+
+    (folder / "cv.html").write_text("a sentence of my own", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert f"[NOTE] You had changed cv.html: your version is kept in {folder / 'cv-edited.html'}" in capsys.readouterr().out
+    assert (folder / "cv-edited.html").read_text(encoding="utf-8") == "a sentence of my own"
+
+    assert main(["render", str(folder / "cv.json")]) == 0  # not changed since: nothing to keep
+    assert sorted(f.name for f in folder.glob("cv*")) == ["cv-edited.html", "cv-edited.pdf", "cv.html", "cv.json", "cv.pdf"]
+
+
+def locked(file):
+    """Put something that can't be read or removed as a file in its place, as when another program has it open."""
+    file.unlink()
+    (file / "open").mkdir(parents=True)
+
+
+def test_a_pdf_open_in_a_reader_is_the_file_the_user_is_told_to_close(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    assert main(["render", str(folder / "cv.json")]) == 0
+    locked(folder / "cv.pdf")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    out = capsys.readouterr().out
+    assert f"[FAIL] Can't write {folder / 'cv.pdf'} (" in out and "cv.html" not in out
+
+
+def test_an_html_file_that_cant_be_removed_doesnt_save_the_old_pdf(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    assert main(["render", str(folder / "cv.json")]) == 0
+    locked(folder / "cv.html")
+    bad = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python and Rust", "cites": ["python"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(bad), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert f"[FAIL] Can't remove the old {folder / 'cv.html'} (" in capsys.readouterr().out
+    assert not (folder / "cv.pdf").exists()
+
+
+def test_setup_downloads_chromium_and_without_it_ends_with_the_fix_and_the_data_area_ready(tmp_path, monkeypatch, capsys):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "jobfarming"\n', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    downloads = []
+    monkeypatch.setattr("jobfarming.pdf.install_chromium", lambda: downloads.append(1) or False)
+    monkeypatch.setattr("jobfarming.pdf.chromium_problem", lambda: "Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
+
+    assert main(["setup"]) == 1
+    out = capsys.readouterr().out
+    assert downloads == [1]
+    assert (tmp_path / "data" / "jobs").is_dir()
+    assert "[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again." in out
+    assert "[FAIL] Chromium (prints PDFs): Chromium isn't installed." in out

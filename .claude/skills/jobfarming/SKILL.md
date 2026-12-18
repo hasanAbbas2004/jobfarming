@@ -18,11 +18,11 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | Task | What to do |
 |---|---|
 | `doctor` (health check) | Run `uv run jobfarming doctor`. If anything fails, show each failed check with its fix. If the data area is missing, offer to run `uv run jobfarming setup`. |
-| `setup` | Run `uv run jobfarming setup`. It never overwrites the user's data. |
+| `setup` | Run `uv run jobfarming setup` with a 10-minute timeout: the first run downloads Chromium, which prints the PDFs. It never overwrites the user's data. |
 | `import` | Build the profile from the user's CV. Follow `prompts/import.md`. |
 | `check-import` | Run `uv run jobfarming check-import` and show each fact the profile has that the imported CV doesn't. Facts the user added themselves are fine; offer to fix any the import got wrong. |
 | `validate` | Run `uv run jobfarming validate` and show each problem with its file and entry. |
-| `master-cv` | Write a general CV from the whole profile, trace-check every line and render it to HTML. Follow `prompts/master-cv.md`. |
+| `master-cv` | Write a general CV from the whole profile, trace-check every line and render it to PDF and HTML. Follow `prompts/master-cv.md`. |
 | `add-job` ("here's a job", a pasted job description, or a link to one posting) | Save the job and write its fit report: requirements with evidence or gaps, deal-breakers, verdict. Follow `prompts/add-job.md`. |
 | `add-company` ("track Globex", a link to a company's job board) and `scan` ("scan for jobs", "anything new?") | Track a company's Greenhouse, Ashby or Lever board, or scan every tracked board for new postings, summarise the best matches and add the ones the user picks. Follow `prompts/scan.md`. |
 | `check-open <job>` ("is the Globex job still open?") | Run `uv run jobfarming check-open data/jobs/<slug>` for that saved job (list `data/jobs/` and ask if it isn't clear which one). `[OPEN]` or `[CLOSED]`: tell the user, with the reason. `[UNKNOWN]`: say why, and give the user the job's link from its `state.yaml` to open themselves (a Lever job that was taken down only ever shows as unknown). If it says an earlier answer is still recorded, tell the user that answer and its date, and that it may be out of date. Never write `open` or `checked` into `state.yaml` yourself. |
@@ -34,7 +34,7 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | `answers <job>` ("answer the Globex form", pasted form questions) | Answer the common application questions, and any the user pastes, for one saved job; trace-check them and write them as plain text. Follow `prompts/answers.md`. |
 | Edit the profile ("change my title at Acme", "add Spanish") | Edit the files in `data/profile/` following `docs/profile-format.md`. Change only what was asked, never invent facts, then run `uv run jobfarming validate` and fix anything it reports. |
 
-More tasks arrive as they are built: log, thin entries, interview prep, mock interview, PDF output. If the user asks for one that isn't listed above, say it isn't available yet.
+More tasks arrive as they are built: log, thin entries, interview prep, mock interview. If the user asks for one that isn't listed above, say it isn't available yet.
 
 ## Rules that always apply
 

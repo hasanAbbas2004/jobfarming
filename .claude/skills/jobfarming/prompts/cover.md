@@ -43,8 +43,8 @@ Run `uv run jobfarming trace data/jobs/<folder>/cover.json` and follow section 5
 
 ## 6. Render
 
-Run `uv run jobfarming render data/jobs/<folder>/cover.json`. It writes `cover.html` next to it.
+Run `uv run jobfarming render data/jobs/<folder>/cover.json`. It writes `cover.pdf` and `cover.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
 ## 7. Hand over
 
-Tell the user where the letter is (`data/jobs/<folder>/cover.html`), that Print, then Save as PDF in a browser gives a PDF, and anything in `cover-needs-your-input.txt`. Suggest they read it and add a personal sentence of their own before sending: jobfarming never sends anything.
+Tell the user where the letter is (`data/jobs/<folder>/cover.pdf`, and `cover.html` next to it), and anything in `cover-needs-your-input.txt`. Suggest they read it and add a personal sentence of their own before sending (in `cover.html`, then Print and Save as PDF in a browser): jobfarming never sends anything.

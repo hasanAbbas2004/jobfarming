@@ -49,7 +49,7 @@
   - CV and cover letter: **PDF and HTML**
   - application answers: `.txt`, ready to copy. Decided on 2026-12-18 (#11): unlike a cover letter, an answer may cite the saved job description, because "Why this company?" needs something about the company. Such a line can't also cite the profile, so a fact about the job can't be mixed into one about the user. The check can't catch a line that cites only the description and still claims it as the user's ("I ran Kubernetes"): the prompt forbids it and the user is asked to read every answer.
   - fit report and interview prep: HTML
-- PDFs are made with Playwright (Chromium).
+- PDFs are made with Playwright (Chromium). Decided on 2026-12-18 (#6): when Chromium is missing, the HTML is still written, the old PDF is removed so it can't be sent by mistake, and the user gets the command that fixes it. The page is printed offline with scripts off. Pages break between bullets, so a long role is split rather than moved whole to the next page.
 - Each job gets its own folder, `data/jobs/<slug>/`, holding the job description, fit report, outputs and a small `state.yaml` (date, and which outputs exist). No shortlist flag in v1; it returns with discovery in v1.1.
 
 ## Trust and safety
