@@ -1,6 +1,6 @@
 """Discovery scan: read the job boards of the companies the user tracks, and list the new postings in the pipeline.
 
-Each board is read in one request through its job system's public API (Greenhouse, Ashby, Lever), the way career-ops'
+Each board is read through its job system's public API, the way career-ops'
 scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
@@ -15,8 +15,9 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming import fetch
-from jobfarming.fetch import BoardFailure, Opener, one_line, read_board, resolve_board
+from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
 from jobfarming.filters import passes_filters
+from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.jobs import posting_key, saved_links, write_yaml
 
 
@@ -44,20 +45,22 @@ class ScanReport:
     added: list[Found] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)  # (company, what went wrong and how to fix it)
     read: int = 0  # boards read
+    partial: list[tuple[str, str]] = field(default_factory=list)  # (company, how much of its board was read, and why not all)
 
 
-SECONDS_BETWEEN_REQUESTS = 1.0  # to the same job system, so a scan of many boards never hammers one
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     asked: set[str] = set()
+    opener = patient(opener, wait)
 
-    def throttled(url: str) -> tuple[int, bytes]:
+    def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
         host = urlsplit(url).hostname or ""
-        if host in asked:
-            wait(SECONDS_BETWEEN_REQUESTS)
-        asked.add(host)
-        return opener(url)
+        domain = ".".join(host.split(".")[-2:])  # the job system: some give each company a host of its own
+        if domain in asked:
+            wait(next((system.seconds_between for system in SYSTEMS if system.owns(host)), JobSystem.seconds_between))
+        asked.add(domain)
+        return opener(url, *data)
 
     return throttled
 
@@ -163,6 +166,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             report.failed.append((name, board.message))
             continue
         report.read += 1
+        if board.partial:
+            report.partial.append((name, board.partial))
         before = len(report.added)
         for posting in board.postings:
             key = posting_key(posting.url)
@@ -183,7 +188,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
 COMPANIES_HEADER = """\
 # Companies whose job boards `jobfarming scan` reads. Add one with `jobfarming add-company <board link>`.
-# Each is a name and its Greenhouse, Ashby or Lever board link, one company per line; to stop tracking one, delete its line."""
+# Each is a name and its job board's link, one company per line; to stop tracking one, delete its line."""
 
 
 @dataclass(frozen=True)
@@ -193,21 +198,26 @@ class Tracked:
     postings: int | None  # how many the board lists now; None when it was already tracked (not read again)
 
 
-def add_company(root: Path, link: str, name: str | None = None, opener: Opener | None = None) -> Tracked | BoardFailure:
+def add_company(root: Path, link: str, name: str | None = None, opener: Opener | None = None,
+                wait: Callable[[float], None] | None = None) -> Tracked | BoardFailure:
     """Track a company's board: read it first, and save it to data/companies.yaml only if its jobs can be read."""
     path = companies_file(root)
     companies, text = _read_companies(path)
-    resolved = resolve_board(link)
+    found = find_board(link)
     for company in companies or []:
-        if resolved is not None and isinstance(company, dict) and _same_board(company.get("board"), resolved[1]):
+        if found is not None and isinstance(company, dict) and _same_board(company.get("board"), found[1].link):
             return Tracked(str(company.get("name")), str(company.get("board")), None)
-    board = read_board(link, opener)
+    board = read_board(link, _throttled(opener or fetch.open_board, wait or time.sleep), whole=False)
     if isinstance(board, BoardFailure):
         return board
+    if not board.count and found[0].empty_is_unknown:
+        system = found[0].name
+        return BoardFailure(f"{system} lists no jobs for `{board.name}`, and answers the same for a company it doesn't have. Check the "
+                            "name in the link; if it is right, track the company once it has a job open.")
     name = one_line(name)
     if not name:
         named = next((p.company for p in board.postings if p.company), None)
-        slug = board.link.rsplit("/", 1)[1]
+        slug = board.name
         name = named or (slug[:1].upper() + slug[1:] if slug.islower() else slug)
     if not companies:  # no file, an empty one, or one whose last company was deleted: start the list again
         companies = CommentedSeq()
@@ -217,10 +227,10 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
     entry.fa.set_flow_style()  # one line per company, so deleting a line stops tracking it
     companies.append(entry)
     write_yaml(path, companies)
-    return Tracked(name, board.link, len(board.postings))
+    return Tracked(name, board.link, board.count)
 
 
 def _same_board(saved, board_link: str) -> bool:
-    """Whether a saved board link names the same board: resolve_board writes a board's link one way, so only case can differ."""
-    other = resolve_board(saved) if isinstance(saved, str) else None
-    return other is not None and other[1].lower() == board_link.lower()
+    """Whether a saved board link names the same board: find_board writes a board's link one way, so only case can differ."""
+    other = find_board(saved) if isinstance(saved, str) else None
+    return other is not None and other[1].link.lower() == board_link.lower()

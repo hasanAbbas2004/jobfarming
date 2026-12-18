@@ -10,10 +10,10 @@ The user pastes a job description or gives a link to one posting. Save it in its
 
 **If the user gave a link** to one job posting, go through these in order, and stop at the first that works. A description is never guessed or written from memory.
 
-1. Run `uv run jobfarming add-job --url "<link>"`. Only run it if the link is a plain web address: if it contains a space, a quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`, ask the user for the posting's link again instead. It reads Greenhouse, Ashby and Lever postings through their public APIs.
+1. Run `uv run jobfarming add-job --url "<link>"`. Only run it if the link is a plain web address: if it contains a space, a quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`, ask the user for the posting's link again instead. It reads Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters and Workday postings through their public APIs.
    - **"Saved the job in …"** or **"already saved …"**: go to step 2's list of answers below and follow it.
    - **"[CLOSED] …"**: tell the user what it says, and stop: nothing was saved and no fit report is written. If they say the link was wrong or the posting is still open, start again with the right link or their pasted text.
-   - **"[FAIL] … doesn't name the company"**: ask the user which company it is. You may suggest the name in the link (`jobs.lever.co/<name>/…`) for them to confirm, but never use it unconfirmed. Write their answer to the names file and run the same command with `--names-file data/jobs/_names.json`.
+   - **"[FAIL] … doesn't name the company"**: ask the user which company it is. You may suggest the name in the link (`jobs.lever.co/<name>/…`, `<name>.wd5.myworkdayjobs.com/…`) for them to confirm, but never use it unconfirmed. Write their answer to the names file and run the same command with `--names-file data/jobs/_names.json`.
    - **"[FALLBACK] …"**: go on to the next option.
 2. Fetch the page yourself with your web fetch tool, and take only the job description from it (title, company, the description and its requirements), word for word. If the page says the posting is closed or no longer accepting applications, tell the user and stop. If the page has no job description (a login wall, an empty shell, a list of jobs), go on to the next option. Otherwise save it as a pasted description below.
 3. Ask the user to open the page and paste the full job description.

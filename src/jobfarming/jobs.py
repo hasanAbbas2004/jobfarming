@@ -15,6 +15,8 @@ from ruamel.yaml.error import CommentMark, YAMLError
 from ruamel.yaml.scalarstring import LiteralScalarString
 from ruamel.yaml.tokens import CommentToken
 
+from jobfarming.job_systems import find_posting, greenhouse_key
+
 
 class JobError(Exception):
     """A job that can't be saved. The message says how to fix it."""
@@ -132,7 +134,6 @@ def _saved_url(folder: Path):
         return None
 
 
-_GREENHOUSE_HOSTS = {"boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"}
 _TRACKING = re.compile(r"utm_.*|gh_src|ref|source|src|lever-(source|origin)|trk|trackingid", re.IGNORECASE)
 
 
@@ -152,15 +153,11 @@ def posting_key(url) -> str:
     if parts.scheme.lower() not in ("http", "https") or not host:
         return ""
     path = parts.path.rstrip("/")
-    if host in _GREENHOUSE_HOSTS and (m := re.fullmatch(r"/[^/]+/jobs/([0-9]+)", path)):
-        return f"greenhouse:{m[1]}"
+    if found := find_posting(f"https://{host}{path}"):
+        return found[1].key
     gh_jid = dict(query).get("gh_jid", "")
     if re.fullmatch(r"[0-9]+", gh_jid):
-        return f"greenhouse:{gh_jid}"
-    if host in ("jobs.lever.co", "jobs.eu.lever.co") and (m := re.fullmatch(r"/([^/]+)/([^/]+?)(?:/apply)?", path)):
-        return f"lever:{m[1]}/{m[2]}".lower()
-    if host == "jobs.ashbyhq.com" and (m := re.fullmatch(r"/([^/]+)/([^/]+?)(?:/application)?", path)):
-        return f"ashby:{m[1]}/{m[2]}".lower()
+        return greenhouse_key(gh_jid)
     kept = sorted((k, v) for k, v in query if not _TRACKING.fullmatch(k))
     return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "")
 

@@ -1,0 +1,492 @@
+"""Recruitee, Teamtailor, Workable, SmartRecruiters and Workday: one posting, its open check, and a company's board.
+
+The saved answers (tests/fixtures/systems/) are shaped like the real ones, with made-up companies and jobs."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from jobfarming.fetch import (
+    BoardFailure,
+    Closed,
+    Fetched,
+    NotSupported,
+    Open,
+    Unreadable,
+    check_open,
+    fetch_job,
+    open_board,
+    read_board,
+)
+from jobfarming.filters import over_limit, years_required
+from jobfarming.jobs import posting_key
+from jobfarming.scan import add_company, scan
+
+FIXTURES = Path(__file__).parent / "fixtures" / "systems"
+
+
+def answering(*answers):
+    """An opener that gives each request the next answer (the last one again after that), and records the requests."""
+    queue, asked = list(answers), []
+
+    def opener(url: str, data: bytes | None = None) -> tuple[int, bytes]:
+        asked.append(url if data is None else (url, json.loads(data)))
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    opener.asked = asked
+    return opener
+
+
+def saved(name: str) -> tuple[int, bytes]:
+    return 200, (FIXTURES / name).read_bytes()
+
+
+def changed(name: str, **changes) -> tuple[int, bytes]:
+    data = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+    (data.get("offer") or data.get("jobPostingInfo") or data).update(changes)
+    return 200, json.dumps(data).encode()
+
+
+def rows(board):
+    return [(p.url, p.role, p.company, p.location) for p in board.postings]
+
+
+def test_a_recruitee_posting():
+    opener = answering(saved("recruitee-offer.json"))
+
+    job = fetch_job("https://globex.recruitee.com/o/backend-engineer?lang=en", opener)
+
+    assert opener.asked == ["https://globex.recruitee.com/api/offers/backend-engineer"]
+    assert job == Fetched("Backend Engineer", "Globex", (
+        "Location: Lisbon, Portugal\nAdditional locations: Porto, Portugal\nTeam: Platform\nType: Fulltime permanent\nWork model: Hybrid\n\n"
+        "Globex moves parcels.\n\nRequirements\n- 5+ years of experience with Python\n- Clear writing"), "Recruitee")
+
+
+def test_a_recruitee_posting_is_closed_only_when_recruitee_no_longer_has_it():
+    url = "https://globex.recruitee.com/o/backend-engineer/c/new"
+    assert check_open(url, answering(saved("recruitee-offer.json"))) == Open()
+    assert isinstance(check_open(url, answering((404, b'{"error":"Not Found"}'))), Closed)
+    assert isinstance(check_open(url, answering(changed("recruitee-offer.json", status="internal"))), Unreadable)
+
+
+def test_a_recruitee_board():
+    opener = answering(saved("recruitee-board.json"))
+
+    board = read_board("https://globex.recruitee.com/", opener)
+
+    assert opener.asked == ["https://globex.recruitee.com/api/offers/"]
+    assert (board.link, board.name) == ("https://globex.recruitee.com", "globex")
+    assert rows(board) == [
+        ("https://globex.recruitee.com/o/backend-engineer", "Backend Engineer", "Globex", "Lisbon, Portugal"),
+        ("https://globex.recruitee.com/o/designer", "Designer", "Globex", "Lisbon, Portugal"),
+    ]
+
+
+TEAMTAILOR_JOB = "https://globex.teamtailor.com/jobs/8906025-backend-engineer-mentor"
+
+
+def test_a_teamtailor_posting_is_found_in_its_companys_feed():
+    opener = answering(saved("teamtailor-feed.xml"))
+
+    job = fetch_job(TEAMTAILOR_JOB, opener)
+
+    assert opener.asked == ["https://globex.teamtailor.com/jobs.rss?per_page=100&offset=0"]
+    assert job == Fetched("Backend Engineer & Mentor", "Globex", (
+        "Location: Helsinki, Finland\nAdditional locations: Porto, Portugal\nTeam: Platform\nWork model: Hybrid\n\n"
+        "Globex moves parcels.\n\n- 5+ years of experience with Python"), "Teamtailor")
+
+
+def test_a_teamtailor_posting_missing_from_the_feed_is_closed_only_when_its_own_page_is_gone():
+    gone, feed = "https://globex.teamtailor.com/jobs/1-old-job", saved("teamtailor-feed.xml")
+    opener = answering(feed, (404, b""))
+    assert isinstance(check_open(gone, opener), Closed)
+    assert opener.asked[1] == "https://globex.teamtailor.com/jobs/1"
+    assert isinstance(fetch_job(gone, answering(feed, (404, b""))), Closed)
+
+    for page in ((200, b"<html>"), (301, b""), (503, b""), OSError("timed out")):  # still there, perhaps unlisted, or no answer
+        assert isinstance(check_open(gone, answering(feed, page), was_listed=True), Unreadable)
+    assert check_open(TEAMTAILOR_JOB, answering(feed)) == Open()
+
+
+def test_a_teamtailor_board_is_read_page_by_page_until_a_page_is_empty():
+    empty = (200, b'<?xml version="1.0"?><rss version="2.0"><channel><title>Globex</title></channel></rss>')
+    opener = answering(saved("teamtailor-feed.xml"), empty)
+
+    board = read_board("https://globex.teamtailor.com/jobs", opener)
+
+    assert opener.asked == [f"https://globex.teamtailor.com/jobs.rss?per_page=100&offset={n}" for n in (0, 2)]
+    assert rows(board) == [
+        (TEAMTAILOR_JOB, "Backend Engineer & Mentor", "Globex", "Helsinki, Finland"),
+        ("https://globex.teamtailor.com/jobs/8906026-designer", "Designer", "Globex", None),
+    ]
+    assert board.partial is None
+
+
+def test_a_feed_that_repeats_itself_is_read_once_and_one_that_defines_entities_is_refused():
+    feed = saved("teamtailor-feed.xml")
+    opener = answering(feed)  # ignores the offset: the same page every time
+    assert len(read_board("https://globex.teamtailor.com", opener).postings) == 2
+    assert len(opener.asked) == 2
+
+    bomb = b'<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a "aaaa">]><rss><channel><title>&a;</title></channel></rss>'
+    decoy = bomb.replace(b"<!DOCTYPE", b"<?x <rss ?><!DOCTYPE")
+    for body in (bomb, decoy, bomb.decode().encode("utf-16"), b"<rss><channel>", b"<html/>"):
+        result = fetch_job(TEAMTAILOR_JOB, answering((200, body)))
+        assert result == Unreadable("Teamtailor's answer isn't a job posting jobfarming can read. Read the web page instead.")
+
+
+def test_a_workable_posting():
+    opener = answering(saved("workable-posting.json"))
+
+    job = fetch_job("https://apply.workable.com/globex/j/81B46579FE/apply/", opener)
+
+    assert opener.asked == ["https://apply.workable.com/api/v2/accounts/globex/jobs/81B46579FE"]
+    assert job == Fetched("Backend Engineer", None, (
+        "Location: Paris, Île-de-France, France\nAdditional locations: Lyon, France\nTeam: Platform\nType: Full-time\nWork model: On-site\n\n"
+        "Globex moves parcels.\n\nRequirements\n- 5+ years of experience with Python\n\nBenefits\nFree parcels."), "Workable")
+
+
+def test_a_workable_posting_is_closed_only_when_workable_no_longer_has_it():
+    url = "https://apply.workable.com/globex/j/81B46579FE"
+    assert check_open(url, answering(saved("workable-posting.json"))) == Open()
+    assert isinstance(check_open(url, answering((404, b"Job not found"))), Closed)
+    assert isinstance(check_open(url, answering(changed("workable-posting.json", state="draft"))), Unreadable)
+
+
+def test_a_short_workable_link_says_to_use_the_long_one_and_sends_nothing():
+    opener = answering((200, b""))
+    result = fetch_job("https://apply.workable.com/j/81B46579FE", opener)
+    assert isinstance(result, Unreadable) and "Open it in a browser and use the address it leads to" in result.reason
+    assert opener.asked == []
+
+
+def test_a_workable_board_gives_a_job_in_several_places_once():
+    opener = answering(saved("workable-board.json"))
+
+    board = read_board("https://apply.workable.com/globex/", opener)
+
+    assert opener.asked == ["https://apply.workable.com/api/v1/widget/accounts/globex?details=true"]
+    assert rows(board) == [
+        ("https://apply.workable.com/globex/j/81B46579FE", "Backend Engineer", "Globex", "Paris, Île-de-France, France"),
+        ("https://apply.workable.com/globex/j/19A136F8E2", "Designer", "Globex", "Portugal"),
+    ]
+    assert "Additional locations: Lyon, France" in board.postings[0].description
+    assert "5+ years of experience with Python" in board.postings[0].description
+
+
+def test_a_smartrecruiters_posting():
+    opener = answering(saved("smartrecruiters-posting.json"))
+
+    job = fetch_job("https://jobs.smartrecruiters.com/Globex1/744000167943319-backend-engineer", opener)
+
+    assert opener.asked == ["https://api.smartrecruiters.com/v1/companies/Globex1/postings/744000167943319"]
+    assert job == Fetched("Backend Engineer", "Globex", (
+        "Location: Lisbon, Portugal\nTeam: Platform\nType: Full-time\nWork model: Hybrid\n\n"
+        "Company Description\nGlobex moves parcels.\n\nJob Description\nBuild the parcel API.\n\n"
+        "Qualifications\n- 5+ years of experience with Python"), "SmartRecruiters")
+
+
+def test_a_smartrecruiters_posting_is_closed_only_when_it_is_marked_inactive():
+    url = "https://jobs.smartrecruiters.com/Globex1/744000167943319"
+    assert check_open(url, answering(saved("smartrecruiters-posting.json"))) == Open()
+    assert isinstance(check_open(url, answering(changed("smartrecruiters-posting.json", active=False))), Closed)
+    for answer in ((404, b"{}"), (400, b"{}"), changed("smartrecruiters-posting.json", active=None),
+                   changed("smartrecruiters-posting.json", id="1")):
+        assert isinstance(check_open(url, answering(answer), was_listed=True), Unreadable)
+
+
+def test_a_smartrecruiters_board_is_read_a_hundred_at_a_time():
+    board = json.loads((FIXTURES / "smartrecruiters-board.json").read_text(encoding="utf-8"))
+    one, two = board["content"]
+    opener = answering(*((200, json.dumps({**board, "content": [job]}).encode()) for job in (one, two)))
+
+    found = read_board("https://careers.smartrecruiters.com/Globex1", opener)
+
+    assert opener.asked == [f"https://api.smartrecruiters.com/v1/companies/Globex1/postings?limit=100&offset={n}" for n in (0, 1)]
+    assert rows(found) == [
+        ("https://jobs.smartrecruiters.com/Globex1/744000167943319", "Backend Engineer", "Globex", "Lisbon, Portugal"),
+        ("https://jobs.smartrecruiters.com/Globex1/744000167943320", "Designer", "Globex", "Lisbon, Portugal"),
+    ]
+    assert found.partial is None
+
+
+WORKDAY = "https://globex.wd5.myworkdayjobs.com"
+WORKDAY_API = f"{WORKDAY}/wday/cxs/globex/Careers"
+
+
+@pytest.mark.parametrize("link, api", [
+    (f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100", f"{WORKDAY_API}/job/Portugal-Lisbon/Backend-Engineer_JR100"),
+    (f"{WORKDAY}/en-US/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100/apply/applyManually?source=x",
+     f"{WORKDAY_API}/job/Portugal-Lisbon/Backend-Engineer_JR100"),
+    (f"{WORKDAY}/en-US/Careers/details/Backend-Engineer_JR100?q=python", f"{WORKDAY_API}/job/Backend-Engineer_JR100"),
+    (f"{WORKDAY}/Careers/job/S%C3%A3o-Paulo/Backend-Engineer_JR100", f"{WORKDAY_API}/job/S%C3%A3o-Paulo/Backend-Engineer_JR100"),
+])
+def test_a_workday_posting(link, api):
+    opener = answering(saved("workday-posting.json"))
+
+    job = fetch_job(link, opener)
+
+    assert opener.asked == [api]
+    assert job == Fetched("Backend Engineer", None, (  # its "company" is a legal entity, such as `2100 Globex Holding`
+        "Location: Portugal, Lisbon\nAdditional locations: Portugal, Porto\nType: Full time\nWork model: Hybrid\n\n"
+        "Globex moves parcels.\n\n- 5+ years of experience with Python"), "Workday")
+
+
+def test_a_workday_posting_is_closed_only_when_workday_says_it_is_gone_or_withdrawn():
+    url = f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
+    gone = b'{"errorCode":"S21","httpStatus":404,"message":"not found: Job_Posting_Anchor_ID=Backend-Engineer_JR100"}'
+    no_site = b'{"errorCode":"S21","httpStatus":404,"message":"not found: Job_Posting_Site_ID=Careers"}'
+    withdrawn = b'{"errorCode":"S22","httpStatus":403,"message":"permission denied"}'
+
+    assert check_open(url, answering(saved("workday-posting.json"))) == Open()
+    assert isinstance(check_open(url, answering((404, gone))), Closed)
+    assert isinstance(check_open(url, answering((403, withdrawn))), Closed)
+    for answer in ((404, no_site), (404, b"<html>"), (403, b"<html>blocked</html>"), (403, b'["S22"]'), (422, b"{}"), (429, b""),
+                   changed("workday-posting.json", posted=False), changed("workday-posting.json", canApply=False)):
+        assert isinstance(check_open(url, answering(answer), was_listed=True), Unreadable)
+
+
+def test_a_workday_board_is_read_twenty_at_a_time_and_its_total_is_taken_from_the_first_answer():
+    first = json.loads((FIXTURES / "workday-board.json").read_text(encoding="utf-8"))
+    one, two = first["jobPostings"]
+    opener = answering((200, json.dumps({"total": 2, "jobPostings": [one]}).encode()), (200, json.dumps({"total": 0, "jobPostings": [two]}).encode()))
+
+    board = read_board(f"{WORKDAY}/en-US/Careers", opener)
+
+    assert opener.asked == [(f"{WORKDAY_API}/jobs", {"appliedFacets": {}, "limit": 20, "offset": n, "searchText": ""}) for n in (0, 1)]
+    assert (board.link, board.name, board.partial) == (f"{WORKDAY}/Careers", "globex", None)
+    assert rows(board) == [
+        (f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100", "Backend Engineer", None, "2 Locations"),
+        (f"{WORKDAY}/Careers/job/Portugal-Porto/Designer_JR101-1", "Designer", None, "Portugal, Porto"),
+    ]
+
+
+def big_workday_board(stop=None):
+    """A board of 2,000 postings; after `stop` requests it gives that answer instead."""
+    def opener(url, data):
+        offset = json.loads(data)["offset"]
+        if stop and offset >= stop[0] * 20:
+            return stop[1]
+        jobs = [{"title": f"Job {n}", "externalPath": f"/job/Lisbon/Job_{n}"} for n in range(offset, offset + 20)]
+        return 200, json.dumps({"total": 0 if offset else 2000, "jobPostings": jobs}).encode()
+    return opener
+
+
+def test_a_board_too_large_to_read_whole_or_that_stops_answering_keeps_what_was_read_and_says_so():
+    link = f"{WORKDAY}/Careers"
+    board = read_board(link, big_workday_board())
+    assert len(board.postings) == 100
+    assert board.partial == f"Read the first 100 of at least 2000 postings. Open {link} to look through the rest."
+
+    board = read_board(link, big_workday_board(stop=(3, (429, b""))))
+    assert len(board.postings) == 60
+    assert board.partial == ("Read the first 60 of at least 2000 postings, then: Workday answered HTTP 429 instead of the board. "
+                             "Run this again later.")
+
+
+@pytest.mark.parametrize("links", [
+    ("https://globex.recruitee.com/o/backend-engineer", "http://globex.recruitee.com/o/Backend-Engineer/c/new?utm_source=x",
+     "https://globex.recruitee.com/l/en/o/backend-engineer"),
+    (TEAMTAILOR_JOB, "https://globex.teamtailor.com/jobs/8906025", f"{TEAMTAILOR_JOB}/applications/new",
+     "https://globex.teamtailor.com/en-GB/jobs/8906025-backend-engineer-mentor", f"{TEAMTAILOR_JOB}/87bf4458-c896-4582-b7bd-ebcd2bb5cbcd"),
+    ("https://apply.workable.com/globex/j/81B46579FE", "https://apply.workable.com/j/81b46579fe/", "apply.workable.com/globex/j/81B46579FE/apply"),
+    ("https://jobs.smartrecruiters.com/Globex1/744000167943319-backend-engineer", "https://jobs.smartrecruiters.com/globex1/744000167943319"),
+    ("https://jobs.ashbyhq.com/Acme%20Labs/12ab", "https://jobs.ashbyhq.com/acme%20labs/12ab/application"),
+    ("https://jobs.lever.co/caf%C3%A9/12ab", "https://jobs.lever.co/caf%c3%a9/12ab/apply"),
+    (f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100", f"{WORKDAY}/en-US/Careers/details/Backend-Engineer_JR100"),
+])
+def test_one_posting_has_one_key_however_its_link_is_written(links):
+    assert len({posting_key(link) for link in links}) == 1
+
+
+@pytest.mark.parametrize("link", [
+    "https://recruitee.com.evil.example/o/x", "https://evil.example/globex.recruitee.com/o/x", "https://www.recruitee.com/o/x",
+    "https://a.b.recruitee.com/o/x", "https://globex.recruitee.com@evil.example/o/x", "https://globex.recruitee.com/o/..%2Fadmin",
+    "https://globex.recruitee.com/o/%2e%2e", "https://globex.teamtailor.com/jobs/12/../../x", "https://apply.workable.com/../j/ABC",
+    "https://jobs.smartrecruiters.com/a%2Fb/123", "https://api.smartrecruiters.com/Globex1/123",
+    f"{WORKDAY}/Careers/job/../../../x", f"{WORKDAY}/Careers/job/%2e%2e/x_JR1", f"{WORKDAY}/Careers/job/a%2Fb/x_JR1",
+    f"{WORKDAY}/Careers/job/a%5Cb/x_JR1", f"{WORKDAY}/Careers/job/a%0Ab/x_JR1", f"{WORKDAY}/wday/cxs/globex/Careers/job/x_JR1",
+    "https://globex.wd5.myworkdayjobs.com.evil.example/Careers/job/x_JR1", "https://wd5.myworkdayjobs.com/Careers/job/x_JR1",
+])
+def test_a_link_that_only_looks_like_a_job_systems_sends_nothing(link):
+    opener = answering((200, b"{}"))
+    assert isinstance(fetch_job(link, opener), NotSupported)
+    assert opener.asked == []
+
+
+def test_a_board_cant_put_a_link_to_anywhere_else_in_the_pipeline():
+    bad = ["https://evil.example/job/x", "/job/../../x_JR1", "/job/Lisbon/x JR1\n[NEW] fake", "//evil.example/job/x", "/admin/x", "/job/x?y=1#z"]
+    jobs = [{"title": "Job", "externalPath": path} for path in bad] + [{"title": "No path"}, "not a job"]
+    board = read_board(f"{WORKDAY}/Careers", answering((200, json.dumps({"total": 8, "jobPostings": jobs}).encode())))
+    assert board.postings == []
+
+    feed = (FIXTURES / "teamtailor-feed.xml").read_text(encoding="utf-8").replace("https://jobs.globex.example/jobs/8906025", "https://evil.example/jobs/8906025")
+    board = read_board("https://globex.teamtailor.com", answering((200, feed.encode())))
+    assert board.postings[0].url == TEAMTAILOR_JOB
+
+
+def test_a_real_request_posts_json_and_keeps_the_body_of_an_error():
+    """Workday's boards are asked for with a POST, and it says why a posting is gone in the body of its 403 or 404."""
+    asked = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append((self.headers["Content-Type"], self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_GET(self):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'{"errorCode":"S22"}')
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        assert open_board(url, b'{"limit":20}') == (200, b"{}")
+        assert asked == [("application/json", b'{"limit":20}')]
+        assert open_board(url) == (403, b'{"errorCode":"S22"}')
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def companies(root, text):
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data" / "companies.yaml").write_text(text, encoding="utf-8")
+
+
+def test_a_scan_keeps_what_it_read_of_a_large_board_and_reports_the_rest(tmp_path):
+    companies(tmp_path, f"- {{name: Globex, board: {WORKDAY}/Careers}}\n")
+    waits = []
+
+    report = scan(tmp_path, big_workday_board(), waits.append)
+
+    assert (len(report.added), report.read, report.failed) == (100, 1, [])
+    assert report.partial == [("Globex", f"Read the first 100 of at least 2000 postings. Open {WORKDAY}/Careers to look through the rest.")]
+    assert waits == [20.0] * 4  # Workday refuses a robot that asks more often; the others are asked once a second
+
+
+def test_a_large_smartrecruiters_board_is_read_up_to_fifty_pages(tmp_path):
+    companies(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")
+    waits = []
+
+    def opener(url):
+        offset = int(url.rpartition("=")[2])
+        return 200, json.dumps({"totalFound": 9000, "content": [{"id": str(n), "name": "Dev"} for n in range(offset, offset + 100)]}).encode()
+
+    report = scan(tmp_path, opener, waits.append)
+    assert (len(report.added), waits) == (5000, [1.0] * 49)
+    assert report.partial[0][1].startswith("Read the first 5000 of at least 9000 postings.")
+
+
+def test_tracking_a_large_board_reads_only_its_first_page(tmp_path):
+    companies(tmp_path, "")
+    opener = answering((200, json.dumps({"total": 2000, "jobPostings": [{"title": "Dev", "externalPath": "/job/Lisbon/Dev_JR1"}]}).encode()))
+
+    tracked = add_company(tmp_path, f"{WORKDAY}/en-US/Careers/job/Lisbon/Dev_JR1", opener=opener)
+
+    assert (tracked.name, tracked.link, tracked.postings) == ("Globex", f"{WORKDAY}/Careers", 2000)
+    assert len(opener.asked) == 1
+
+
+def test_a_smartrecruiters_company_with_no_jobs_isnt_tracked_since_it_may_not_exist(tmp_path):
+    companies(tmp_path, "")
+    nothing = (200, b'{"offset":0,"limit":100,"totalFound":0,"content":[]}')
+
+    result = add_company(tmp_path, "https://jobs.smartrecruiters.com/Globexx", opener=answering(nothing))
+
+    assert result == BoardFailure("SmartRecruiters lists no jobs for `Globexx`, and answers the same for a company it doesn't have. Check the "
+                                  "name in the link; if it is right, track the company once it has a job open.")
+    companies(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")  # tracked, and not hiring now
+    assert scan(tmp_path, answering(nothing)).failed == []
+
+
+def test_a_years_limit_is_read_from_requirements_given_apart_from_the_description():
+    asks = "<ul><li>8+ years of professional experience</li></ul>"
+    for name, url in (("recruitee-offer.json", "https://globex.recruitee.com/o/backend-engineer"),
+                      ("workable-posting.json", "https://apply.workable.com/globex/j/81B46579FE")):
+        job = fetch_job(url, answering(changed(name, description="<h3>About the role</h3><p>You move parcels.</p>", requirements=asks)))
+        found = years_required(job.text)
+        assert over_limit(found, 3), name
+
+
+def feed_page(first, count):
+    """One page of a Teamtailor feed, with `count` postings from id `first` on."""
+    items = "".join(f"<item><title>Job {n}</title><description>Text</description><link>https://x.example/jobs/{n}-job</link></item>"
+                    for n in range(first, first + count))
+    return 200, f"<rss><channel><title>Globex</title>{items}</channel></rss>".encode()
+
+
+def test_a_teamtailor_posting_past_the_first_page_of_a_long_feed_is_found():
+    opener = answering(feed_page(1000, 100), feed_page(1100, 50))
+    job = fetch_job("https://globex.teamtailor.com/jobs/1120-job", opener)
+    assert isinstance(job, Fetched) and job.title == "Job 1120"
+    assert opener.asked == [f"https://globex.teamtailor.com/jobs.rss?per_page=100&offset={n}" for n in (0, 100)]
+
+    opener = answering(*[feed_page(1000, 100)] * 2, (200, b"page"))  # a feed that ignores the offset is not read for ever
+    assert isinstance(fetch_job("https://globex.teamtailor.com/jobs/1-old", opener), Unreadable)
+    assert len(opener.asked) == 3
+
+
+@pytest.mark.parametrize("total", [{}, {"total": "40"}, {"total": None}, {"total": True}])
+def test_a_board_whose_count_is_missing_or_odd_is_still_read(total):
+    job = {"title": "Dev", "externalPath": "/job/Lisbon/Dev_JR1"}
+    pages = [(200, json.dumps({**total, "jobPostings": jobs}).encode()) for jobs in ([job], [])]
+
+    board = read_board(f"{WORKDAY}/Careers", answering(*pages))
+
+    assert [p.role for p in board.postings] == ["Dev"] and board.count == 1
+
+
+def test_a_board_that_ends_before_its_own_count_says_so_and_a_page_of_repeats_doesnt_end_it():
+    def page(*numbers):
+        return 200, json.dumps({"total": 5, "jobPostings": [{"title": "Dev", "externalPath": f"/job/Lisbon/Dev_{n}"} for n in numbers]}).encode()
+
+    board = read_board(f"{WORKDAY}/Careers", answering(page(1, 2), page(1, 2), page(3)))
+    assert len(board.postings) == 3 and board.partial is None
+
+    board = read_board(f"{WORKDAY}/Careers", answering(page(1, 2), page()))
+    assert board.partial == f"Read the first 2 of at least 5 postings. Open {WORKDAY}/Careers to look through the rest."
+
+
+def test_a_scan_waits_between_companies_on_the_same_job_system_even_on_their_own_hosts(tmp_path):
+    companies(tmp_path, "".join(f"- {{name: {n}, board: https://{n}.recruitee.com}}\n" for n in ("acme", "globex", "initech")))
+    waits = []
+
+    scan(tmp_path, answering(saved("recruitee-board.json")), waits.append)
+
+    assert waits == [1.0, 1.0]
+
+
+def test_a_scan_asks_again_after_a_pause_when_a_job_system_says_it_is_asked_too_often(tmp_path):
+    companies(tmp_path, "- {name: Globex, board: https://globex.recruitee.com}\n")
+    waits, busy = [], (429, b"")
+
+    report = scan(tmp_path, answering(busy, busy, saved("recruitee-board.json")), waits.append)
+    assert (len(report.added), report.failed, waits) == (2, [], [10.0, 30.0])
+
+    report = scan(tmp_path, answering(busy), waits.append)  # it gives up in the end
+    assert report.failed == [("Globex", "Recruitee answered HTTP 429 instead of the board. Run this again later.")]
+
+
+def test_one_posting_is_asked_for_again_after_a_pause_when_its_system_is_busy(monkeypatch):
+    """Workday refuses a request that comes right after another, such as adding a job just after a scan."""
+    waits, url = [], f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
+    monkeypatch.setattr("jobfarming.fetch.time.sleep", waits.append)
+    answers = [(429, b""), saved("workday-posting.json")]
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: answers.pop(0))
+
+    assert check_open(url) == Open()
+    assert waits == [10.0]

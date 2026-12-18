@@ -1,0 +1,36 @@
+{
+  "offer": {
+    "id": 100,
+    "slug": "backend-engineer",
+    "status": "published",
+    "title": "Backend Engineer",
+    "company_name": "Globex",
+    "location": "Lisbon, Portugal",
+    "city": "Lisbon",
+    "country": "Portugal",
+    "remote": false,
+    "hybrid": true,
+    "on_site": false,
+    "employment_type_code": "fulltime_permanent",
+    "department": "Platform",
+    "locations": [
+      {
+        "name": "Lisbon",
+        "city": "Lisbon",
+        "country": "Portugal"
+      },
+      {
+        "name": "Porto",
+        "city": "Porto",
+        "country": "Portugal"
+      }
+    ],
+    "careers_url": "https://careers.globex.example/o/backend-engineer",
+    "published_at": "2026-12-10 10:00:00 UTC",
+    "description": "<p>Globex moves parcels.</p>",
+    "requirements": "<ul><li>5+ years of experience with Python</li><li>Clear writing</li></ul>",
+    "translations": {
+      "en": {}
+    }
+  }
+}

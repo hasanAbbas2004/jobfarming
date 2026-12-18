@@ -1,0 +1,17 @@
+{
+  "total": 2,
+  "jobPostings": [
+    {
+      "title": "Backend Engineer",
+      "externalPath": "/job/Portugal-Lisbon/Backend-Engineer_JR100",
+      "locationsText": "2 Locations",
+      "postedOn": "Posted Today"
+    },
+    {
+      "title": "Designer",
+      "externalPath": "/job/Portugal-Porto/Designer_JR101-1",
+      "locationsText": "Portugal, Porto",
+      "postedOn": "Posted Today"
+    }
+  ]
+}

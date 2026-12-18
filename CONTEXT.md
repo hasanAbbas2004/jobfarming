@@ -68,7 +68,7 @@ One opening the user is considering, identified by its job description.
 _Avoid_: offer, listing, role (a role is in the user's past); posting, except as below
 
 **Posting**:
-A job's page on a job system (Greenhouse, Ashby, Lever), as that system serves it. Used when the job system itself is meant ("Greenhouse has no posting at this link"), and for what a scan finds, which isn't a job until the user adds it; otherwise say job.
+A job's page on a job system (such as Greenhouse, Lever or Workday), as that system serves it. Used when the job system itself is meant ("Greenhouse has no posting at this link"), and for what a scan finds, which isn't a job until the user adds it; otherwise say job.
 
 **Job description**:
 The employer's text describing a job, saved exactly as received. It is untrusted.
