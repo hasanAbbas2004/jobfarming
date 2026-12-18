@@ -45,7 +45,7 @@ In Claude Code, in this folder:
 4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.pdf` and `cover.html` in the same folder.
 5. **Answer the form.** Type `/jobfarming answers <company>` and paste the form's questions. Common ones ("Why this company?", "Why this role?", a relevant achievement) are always answered. The answers go to `answers.txt` in the same folder, ready to copy, with the length of each.
 
-If you change an `.html` file by hand, open it in a browser and use Print, then Save as PDF: making the document again replaces both files. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
+If you change an `.html` file by hand, open it in a browser and use Print, then Save as PDF. Making the document again never loses your version: it is moved to a file ending in `-edited`. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
 
 ### Known limits
 

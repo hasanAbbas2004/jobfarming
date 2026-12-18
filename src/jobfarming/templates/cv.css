@@ -7,6 +7,7 @@ body {
   font-family: Calibri, Carlito, "Segoe UI", Arial, Helvetica, sans-serif;
   font-size: 10.5pt;
   line-height: 1.38;
+  font-variant-ligatures: none; /* a joined "fi" is one odd character in the PDF's text, which CV parsers misread */
 }
 main { max-width: 190mm; margin: 0 auto; padding: 10mm 0; }
 @media print { main { padding: 0; max-width: none; } }

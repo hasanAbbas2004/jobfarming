@@ -1,9 +1,12 @@
 """PDF printing: the rendered HTML page, printed by the headless Chromium that setup downloads."""
 
+import logging
 import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+
+SETUP = "Run `uv run jobfarming setup`"
 
 
 class PdfError(Exception):
@@ -13,7 +16,12 @@ class PdfError(Exception):
 def install_chromium() -> bool:
     """Download the headless Chromium this version of Playwright needs, showing its progress; quick if it is there."""
     command = [sys.executable, "-m", "playwright", "install", "--only-shell", "chromium"]
-    return subprocess.run(command, check=False).returncode == 0
+    if subprocess.run(command, check=False).returncode != 0:
+        return False
+    # Playwright downloads nothing while its folder looks complete, even if the program in it is gone or damaged.
+    if SETUP in (chromium_problem() or ""):
+        return subprocess.run([*command, "--force"], check=False).returncode == 0
+    return True
 
 
 def print_pdf(html: str) -> bytes:
@@ -42,7 +50,15 @@ def chromium_problem() -> str | None:
 def _chromium() -> Iterator:
     from playwright.sync_api import Error, sync_playwright
 
-    with sync_playwright() as playwright:
+    try:
+        playwright = sync_playwright().start()
+    except Exception as e:  # Playwright raises a plain Exception when its own program stops at once
+        logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # or the same error is printed again, as a traceback
+        raise PdfError(
+            f"Playwright, which runs Chromium to print PDFs, didn't start ({_first_line(e)}). "
+            "Run `uv sync --reinstall-package playwright`; if it still fails, check that your antivirus isn't blocking it."
+        ) from e
+    try:
         try:
             browser = playwright.chromium.launch()
         except Error as e:
@@ -51,15 +67,17 @@ def _chromium() -> Iterator:
             yield browser
         finally:
             browser.close()
+    finally:
+        playwright.stop()
 
 
 def _launch_fix(error) -> str:
     if "Executable doesn't exist" in error.message:
-        return "Chromium, which prints PDFs, isn't installed. Run `uv run jobfarming setup` to download it."
+        return f"Chromium, which prints PDFs, isn't installed. {SETUP} to download it."
     if "missing dependencies" in error.message or "shared libraries" in error.message:
         return "Chromium, which prints PDFs, needs system libraries. Run `uv run playwright install-deps chromium` (it asks for your password)."
-    return f"Chromium, which prints PDFs, didn't start ({_first_line(error)}). Run `uv run jobfarming setup` to download it again."
+    return f"Chromium, which prints PDFs, didn't start ({_first_line(error)}). {SETUP} to download it again."
 
 
 def _first_line(error) -> str:
-    return error.message.strip().splitlines()[0] if error.message.strip() else "no reason given"
+    return next(iter(str(error).strip().splitlines()), "no reason given")

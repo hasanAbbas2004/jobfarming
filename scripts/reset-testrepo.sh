@@ -36,10 +36,12 @@ for name in "$@"; do
     mkdir -p "$root/testrepo-backups"
     mv "$folder/data" "$backup"
   fi
-  (cd "$folder" && uv run -q jobfarming setup >/dev/null) || fail "Setup failed in \`$name\`. Its old data is safe in ${backup:-data/}. See why: cd $name && uv run jobfarming setup"
-  if [ -n "$backup" ] && [ -d "$backup/inbox" ]; then
+  ready=yes
+  (cd "$folder" && uv run -q jobfarming setup >/dev/null) || ready=no
+  if [ -n "$backup" ] && [ -d "$backup/inbox" ]; then  # even if a check failed, such as Chromium's download
     mkdir -p "$folder/data/inbox"
     cp -R "$backup/inbox/." "$folder/data/inbox/"
   fi
+  [ "$ready" = yes ] || fail "Setup failed in \`$name\`. Its old data is safe in ${backup:-data/}. See why: cd $name && uv run jobfarming setup"
   echo "$name is fresh, at $(git -C "$folder" log --oneline -1)${backup:+. Old data: ${backup#"$root"/}}"
 done

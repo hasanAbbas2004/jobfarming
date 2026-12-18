@@ -1368,7 +1368,8 @@ def test_without_chromium_the_html_is_written_the_old_pdf_is_removed_and_the_fix
         raise PdfError("Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
 
     folder = cv_job(tmp_path, monkeypatch)
-    (folder / "cv.pdf").write_bytes(b"the last version")
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert (folder / "cv.pdf").exists()
     monkeypatch.setattr("jobfarming.pdf.print_pdf", missing)
     capsys.readouterr()
 
@@ -1387,6 +1388,52 @@ def test_a_cv_that_stops_passing_loses_its_pdf_too(tmp_path, monkeypatch, capsys
 
     assert main(["render", str(folder / "cv.json")]) == 1
     assert not (folder / "cv.pdf").exists() and not (folder / "cv.html").exists()
+
+
+def test_a_cv_or_pdf_the_user_changed_is_kept_when_it_is_rendered_again(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    (folder / "cv.pdf").write_bytes(b"not made by jobfarming")
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert (folder / "cv-edited.pdf").read_bytes() == b"not made by jobfarming"
+
+    (folder / "cv.html").write_text("a sentence of my own", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert f"[NOTE] You had changed cv.html: your version is kept in {folder / 'cv-edited.html'}" in capsys.readouterr().out
+    assert (folder / "cv-edited.html").read_text(encoding="utf-8") == "a sentence of my own"
+
+    assert main(["render", str(folder / "cv.json")]) == 0  # not changed since: nothing to keep
+    assert sorted(f.name for f in folder.glob("cv*")) == ["cv-edited.html", "cv-edited.pdf", "cv.html", "cv.json", "cv.pdf"]
+
+
+def locked(file):
+    """Put something that can't be read or removed as a file in its place, as when another program has it open."""
+    file.unlink()
+    (file / "open").mkdir(parents=True)
+
+
+def test_a_pdf_open_in_a_reader_is_the_file_the_user_is_told_to_close(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    assert main(["render", str(folder / "cv.json")]) == 0
+    locked(folder / "cv.pdf")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    out = capsys.readouterr().out
+    assert f"[FAIL] Can't write {folder / 'cv.pdf'} (" in out and "cv.html" not in out
+
+
+def test_an_html_file_that_cant_be_removed_doesnt_save_the_old_pdf(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    assert main(["render", str(folder / "cv.json")]) == 0
+    locked(folder / "cv.html")
+    bad = {"sections": [{"heading": "Skills", "items": [{"text": {"text": "Python and Rust", "cites": ["python"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(bad), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert f"[FAIL] Can't remove the old {folder / 'cv.html'} (" in capsys.readouterr().out
+    assert not (folder / "cv.pdf").exists()
 
 
 def test_setup_downloads_chromium_and_without_it_ends_with_the_fix_and_the_data_area_ready(tmp_path, monkeypatch, capsys):

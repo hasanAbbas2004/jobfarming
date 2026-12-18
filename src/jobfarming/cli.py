@@ -1,6 +1,7 @@
 """Command line entry point: `uv run jobfarming <command>`."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -139,7 +140,7 @@ def _output(path: Path) -> tuple[str, Path]:
 
 
 def _discard_outputs(root: Path, path: Path) -> None:
-    """Remove the file rendered from a document that no longer passes, and its done mark: it would show the old
+    """Remove what was rendered from a document that no longer passes, and its done mark: it would show the old
     version. Only for the documents jobfarming renders (see OUTPUTS) in `data/`; any other file is the user's."""
     from jobfarming.jobs import JobError, record_output
 
@@ -151,34 +152,45 @@ def _discard_outputs(root: Path, path: Path) -> None:
     try:
         if (path.parent / "state.yaml").exists():
             record_output(path.parent, name, done=False)
-        if out.suffix == ".txt":
-            _keep_edited(out)
-            _as_rendered(out).unlink(missing_ok=True)
-        out.unlink(missing_ok=True)
-        if out.suffix == ".html":
-            out.with_suffix(".pdf").unlink(missing_ok=True)
     except JobError as e:
         print(f"[FAIL] {e}")
     except OSError as e:
-        print(f"[FAIL] Can't remove the old {e.filename or out} ({e.strerror}). Close it if it's open in another program.")
+        print(f"[FAIL] Can't update {e.filename or path.parent / 'state.yaml'} ({e.strerror}). Close it if it's open in another program.")
+    for old in [out.with_suffix(".pdf"), out] if out.suffix == ".html" else [out]:
+        try:
+            _clear(old)
+        except OSError as e:  # the other file still goes
+            print(f"[FAIL] Can't remove the old {e.filename or old} ({e.strerror}). Close it if it's open in another program.")
 
 
 def _as_rendered(out: Path) -> Path:
-    """A copy of the answers as jobfarming last wrote them, to tell whether the user has edited theirs since."""
+    """A copy of the file as jobfarming last wrote it, to tell whether the user has changed theirs since."""
     return out.with_name(f".{out.name}.rendered")
 
 
-def _keep_edited(out: Path) -> None:
-    """Move answers the user has edited (or wrote themselves) out of the way, so that rendering never loses them."""
+def _write_output(out: Path, content: bytes) -> None:
+    """Write a rendered file in place of the last one, keeping a version the user changed."""
+    _clear(out)
+    _as_rendered(out).write_bytes(content)
+    out.write_bytes(content)
+
+
+def _clear(out: Path) -> None:
+    """Remove the last rendered file. One the user changed, or made themselves, is moved aside instead, never lost."""
     rendered = _as_rendered(out)
-    if not out.exists() or (rendered.exists() and rendered.read_bytes() == out.read_bytes()):
-        return
-    n, kept = 1, out.with_name(f"{out.stem}-edited.txt")
-    while kept.exists():
-        n += 1
-        kept = out.with_name(f"{out.stem}-edited-{n}.txt")
-    out.rename(kept)
-    print(f"[NOTE] You had changed {out.name}: your version is kept in {kept}.")
+    if out.exists():
+        made_here = rendered.exists()
+        if made_here and rendered.read_bytes() == out.read_bytes():
+            out.unlink()
+        else:
+            n, kept = 1, out.with_name(f"{out.stem}-edited{out.suffix}")
+            while kept.exists():
+                n += 1
+                kept = out.with_name(f"{out.stem}-edited-{n}{out.suffix}")
+            out.rename(kept)
+            changed = f"You had changed {out.name}" if made_here else f"{out.name} was there already and may be yours"
+            print(f"[NOTE] {changed}: {'your' if made_here else 'that'} version is kept in {kept}.")
+    rendered.unlink(missing_ok=True)
 
 
 def _shape_problem(document: dict, name: str, job) -> str | None:
@@ -257,16 +269,15 @@ def _render(root: Path, file: str) -> int:
             rendered = render_cover_letter(document, profile.contact, job["company"], job["role"])
         else:
             rendered = render_cv(document, profile.contact)
-        if kind == "answers":
-            _keep_edited(out)
-            _as_rendered(out).write_text(rendered, encoding="utf-8")
-        out.write_text(rendered, encoding="utf-8")
+        if kind != "answers":
+            _clear(out.with_suffix(".pdf"))  # first, so that whatever fails next, no outdated PDF is left to send
+        _write_output(out, rendered.replace("\n", os.linesep).encode("utf-8"))
         if job:
             record_output(out.parent, name)
         if kind != "answers":
             return _print_pdf(rendered, out)
     except OSError as e:
-        print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
     print(f"Written to {out}")
     if kind == "answers":
@@ -275,18 +286,17 @@ def _render(root: Path, file: str) -> int:
 
 
 def _print_pdf(html: str, page: Path) -> int:
-    """Print the page just written to a PDF next to it. If that fails, the PDF of the last version is removed."""
+    """Print the page just written to a PDF next to it. The last PDF is already gone."""
     from jobfarming.pdf import PdfError, print_pdf
 
     out = page.with_suffix(".pdf")
-    out.unlink(missing_ok=True)  # first, so a PDF that is open in a reader is reported before anything is printed
     try:
         printed = print_pdf(html)
     except PdfError as e:
         print(f"Written to {page}")
         print(f"[FAIL] No PDF was made. {e} Then render this again.")
         return 1
-    out.write_bytes(printed)
+    _write_output(out, printed)
     print(f"Written to {out} and {page}")
     return 0
 
