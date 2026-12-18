@@ -994,7 +994,7 @@ def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys
     root = repo(tmp_path, monkeypatch)
     (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://globex.wd5.myworkdayjobs.com/Careers}\n", encoding="utf-8")
     page = json.dumps({"total": 40, "jobPostings": [{"title": "Dev", "externalPath": "/job/Lisbon/Dev_JR1"}] * 20}).encode()
-    answers = [(200, page), (429, b"")]
+    answers = [(200, page), (503, b"")]
     monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, data, **limits: answers.pop(0))
     monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
     capsys.readouterr()
@@ -1003,7 +1003,7 @@ def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys
     assert capsys.readouterr().out == (
         "Reading Globex's board...\n"
         "[NEW] Globex: Dev https://globex.wd5.myworkdayjobs.com/Careers/job/Lisbon/Dev_JR1\n"
-        "[NOTE] Globex: Read the first 20 of at least 40 postings, then: Workday answered HTTP 429 instead of the board. Run this again later.\n"
+        "[NOTE] Globex: Read the first 20 of at least 40 postings, then: Workday answered HTTP 503 instead of the board. Run this again later.\n"
         "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
 
 

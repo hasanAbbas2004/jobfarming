@@ -49,17 +49,24 @@ class ScanReport:
 
 
 SECONDS_BETWEEN_REQUESTS = 1.0  # to the same job system, so a scan of many boards never hammers one
+SECONDS_WHEN_BUSY = (10.0, 30.0)  # before asking again, when a job system says it is asked too often (HTTP 429)
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     asked: set[str] = set()
 
     def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
-        host = urlsplit(url).hostname or ""
-        if host in asked:
+        system = ".".join((urlsplit(url).hostname or "").split(".")[-2:])  # some give each company a host of its own
+        if system in asked:
             wait(SECONDS_BETWEEN_REQUESTS)
-        asked.add(host)
-        return opener(url, *data)
+        asked.add(system)
+        answer = opener(url, *data)
+        for seconds in SECONDS_WHEN_BUSY:
+            if answer[0] != 429:
+                break
+            wait(seconds)
+            answer = opener(url, *data)
+        return answer
 
     return throttled
 

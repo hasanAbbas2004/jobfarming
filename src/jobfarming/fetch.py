@@ -92,6 +92,7 @@ class NotSupported:
     reason: str
 
 
+MAX_PAGES = 50  # of one board at a time: 5,000 postings on SmartRecruiters, 1,000 on Workday
 READ_PAGE = "Read the web page instead."
 CHECK_BY_HAND = "Open the link to check by hand."
 
@@ -144,16 +145,23 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
     name, opener = system.name, opener or _urlopen
     if at.problem:
         return Unreadable(at.problem)
-    try:
-        status, body = opener(at.api_url)
-    except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
-        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run this again; otherwise:")
-    if status != 200:
-        return system.refused(status, body) or Unreadable(f"{name} answered HTTP {status} instead of the posting.")
-    try:
-        read = system.read(system.parse(body), at.job_id, now or datetime.now(UTC))
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return Unreadable(f"{name}'s answer isn't a job posting jobfarming can read.")
+    url, before = at.api_url, None
+    for page in range(1, MAX_PAGES + 1):  # one request, except for a posting further down a long Teamtailor feed
+        try:
+            status, body = opener(url)
+        except (OSError, http.client.HTTPException) as e:  # HTTPException: a cut-off or garbled answer
+            return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run this again; otherwise:")
+        if status != 200:
+            return system.refused(status, body) or Unreadable(f"{name} answered HTTP {status} instead of the posting.")
+        try:
+            data = system.parse(body)
+            read = system.read(data, at.job_id, now or datetime.now(UTC))
+            url = system.next_posting_page(at, data, page) if isinstance(read, NotOnBoard) and data != before else None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return Unreadable(f"{name}'s answer isn't a job posting jobfarming can read.")
+        if url is None:
+            break
+        before = data
     if isinstance(read, NotOnBoard) and at.page_url:
         if _page_gone(at.page_url, opener):
             return Gone(f"{name} no longer lists this posting, and its page is gone: it was taken down, or the link is wrong.")
@@ -197,9 +205,6 @@ def open_board(url: str, data: bytes | None = None) -> tuple[int, bytes]:
     return _urlopen(*((url,) if data is None else (url, data)), max_bytes=BOARD_MAX_BYTES, timeout=BOARD_TIMEOUT_SECONDS)
 
 
-MAX_PAGES = 50  # of one board in one scan: 5,000 postings on SmartRecruiters, 1,000 on Workday
-
-
 def read_board(link: str, opener: Opener | None = None, now: datetime | None = None,
                whole: bool = True) -> Board | BoardFailure:
     """The postings on a company's job board, or why it can't be read. A board that comes in pages is read up to MAX_PAGES,
@@ -227,14 +232,18 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
             return board(f"{_so_far(seen, total)}, then: {data.message}")
         items, known = system.items(data), len(postings)
         if page == 0:
-            total = system.total(data)  # Workday gives it only once
+            count = system.total(data)  # Workday gives it only once
+            total = count if isinstance(count, int) and not isinstance(count, bool) else None
         for posting in _postings(system, at, items, now or datetime.now(UTC)):
             postings.setdefault(posting.url, posting)
         seen += len(items)
-        if not system.paged or not items or total is not None and seen >= total or page and len(postings) == known:
+        if total is None:
+            if not system.paged or not items or page and len(postings) == known:  # the last: a feed that repeats itself
+                return board()
+        elif seen >= total or not whole:
             return board()
-        if total is not None and not whole:
-            return board()
+        elif not items:  # it ended before its own count
+            break
     return board(f"{_so_far(seen, total)}. Open {at.link} to look through the rest.")
 
 

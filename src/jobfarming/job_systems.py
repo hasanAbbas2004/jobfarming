@@ -111,6 +111,10 @@ class JobSystem:
         """The request for a board's postings from `offset` on: an address, and the body to POST to it, if any."""
         return at.api_url, None
 
+    def next_posting_page(self, at: PostingAt, data, page: int) -> str | None:
+        """Where to look next for a posting that isn't in `data`, when the system has only a board in pages."""
+        return None
+
     def items(self, data) -> list:
         """The postings in a board's answer."""
         return data["jobs"]
@@ -145,7 +149,9 @@ def to_posting(url: str, found: Read) -> Posting | None:
                    with_meta(found.text, found.meta))
 
 
-_SAFE = re.compile(r"[A-Za-z0-9._-]+")
+# Escaped letters (`Acme%20Labs`) are allowed, but never an escaped `.`, `/`, `\`, `%` or control character.
+_ESCAPED = r"%(?!2[EFef5]|5[Cc]|[01]|7[Ff])[0-9A-Fa-f]{2}"
+_SAFE = re.compile(rf"(?:[A-Za-z0-9._-]|{_ESCAPED})+")
 
 
 def safe(*segments: str) -> bool:
@@ -281,7 +287,7 @@ class Subdomain(JobSystem):
 
     def owns(self, host):
         name, _, domain = host.partition(".")
-        return domain == self.domain and name not in ("www", "app", "api") and safe(name)
+        return domain == self.domain and name not in ("www", "app", "api") and bool(re.fullmatch(r"[a-z0-9-]+", name))
 
     def company(self, host: str) -> str:
         return host.partition(".")[0]
@@ -292,7 +298,7 @@ class Recruitee(Subdomain):
     domain = "recruitee.com"
 
     def posting(self, host, path):
-        m = re.fullmatch(r"/o/([^/]+)(?:/c/new)?/?", path)
+        m = re.fullmatch(r"(?:/l/[A-Za-z-]+)?/o/([^/]+)(?:/c/new)?/?", path)  # a link can name a language
         if m and safe(m[1]):
             return PostingAt(f"https://{host}/api/offers/{m[1]}", m[1], f"recruitee:{host}/{m[1]}".lower())
         return None
@@ -314,7 +320,7 @@ class Recruitee(Subdomain):
                       if offer.get(flag) is True), None)
         meta = {"Location": first, "Additional locations": _others(others, first), "Team": offer.get("department"),
                 "Type": _words(offer.get("employment_type_code")), "Work model": model}
-        return Read(offer["title"], offer.get("company_name"), _sections(offer.get("description"), offer.get("requirements")), meta)
+        return Read(offer["title"], offer.get("company_name"), _sections(("", offer.get("description")), ("Requirements", offer.get("requirements"))), meta)
 
     def items(self, data):
         return data["offers"]
@@ -336,7 +342,8 @@ class Teamtailor(Subdomain):
     models = {"fully": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "temporary": "Temporarily remote"}
 
     def posting(self, host, path):
-        m = re.fullmatch(r"/jobs/([0-9]+)(?:-[^/]*)?(?:/applications/new)?/?", path)
+        # A link can name a language before it, and the application form or one advert of the job after it.
+        m = re.fullmatch(r"(?:/[a-z]{2}(?:-[A-Za-z]{2,4})?)?/jobs/([0-9]+)(?:-[^/]*)?(?:/applications/new|/[0-9a-f-]{36})?/?", path)
         if m is None:
             return None
         return PostingAt(self._feed(host, 0), m[1], f"teamtailor:{m[1]}", page_url=f"https://{host}/jobs/{m[1]}")
@@ -349,6 +356,9 @@ class Teamtailor(Subdomain):
 
     def page(self, at, offset):
         return self._feed(at.link.removeprefix("https://"), offset), None
+
+    def next_posting_page(self, at, data, page):
+        return at.api_url.replace("offset=0", f"offset={page * 100}") if len(data["jobs"]) >= 100 else None
 
     def refused(self, status, body):
         return Unreadable("This company has no public feed on Teamtailor at this address.") if status in (404, 410) else None
@@ -421,7 +431,8 @@ class Workable(JobSystem):
         meta = {"Location": first, "Additional locations": _others(places, first), "Team": _joined(posting.get("department")),
                 "Type": self.types.get(posting.get("type")) or _words(posting.get("type")),
                 "Work model": self.models.get(posting.get("workplace"))}
-        return Read(posting["title"], None, _sections(posting.get("description"), posting.get("requirements"), posting.get("benefits")), meta)
+        text = _sections(("", posting.get("description")), ("Requirements", posting.get("requirements")), ("Benefits", posting.get("benefits")))
+        return Read(posting["title"], None, text, meta)
 
     def items(self, data):
         """Workable lists a job once for each of its places: here each job is listed once, with all its places."""
@@ -439,7 +450,7 @@ class Workable(JobSystem):
         meta = {"Location": first, "Additional locations": _others(item["places"], first), "Team": item.get("department"),
                 "Type": item.get("employment_type"), "Work model": "Remote" if item.get("telecommuting") is True else None}
         url = f"{at.link}/j/{item['shortcode']}" if safe(item["shortcode"]) else None
-        return to_posting(url, Read(item["title"], item["company"], _sections(item.get("description")), meta)) if url else None
+        return to_posting(url, Read(item["title"], item["company"], _sections(("", item.get("description"))), meta)) if url else None
 
 
 class SmartRecruiters(JobSystem):
@@ -478,8 +489,7 @@ class SmartRecruiters(JobSystem):
         if not posting["active"]:
             return Closed("SmartRecruiters marks this posting as no longer active.")
         parts = [posting["jobAd"]["sections"].get(key) or {} for key in self.sections]
-        texts = [(clean(part.get("title")), html_to_text(part.get("text") or "")) for part in parts]
-        return self._found(posting, "\n\n".join(f"{title}\n{text}".strip() for title, text in texts if text))
+        return self._found(posting, _sections(*((clean(part.get("title")), part.get("text")) for part in parts)))
 
     def _found(self, posting, text: str) -> Read:
         place = posting.get("location") or {}
@@ -493,7 +503,7 @@ class SmartRecruiters(JobSystem):
         return data["content"]
 
     def total(self, data):
-        return data["totalFound"]
+        return data.get("totalFound")
 
     def listed(self, at, item, now):
         job_id = str(item["id"])
@@ -508,8 +518,7 @@ class Workday(JobSystem):
     paged = True
     _host = re.compile(r"([a-z0-9_-]+)\.wd[a-z0-9-]*\.myworkdayjobs\.com")
     _site = re.compile(r"/(?:[a-z]{2}-[A-Z]{2}(?:/|$))?([^/]*)(.*)")  # an optional language, the site, the rest
-    # A place or title in a link can hold escaped letters, but never an escaped `.`, `/`, `\`, `%` or control character.
-    _segment = re.compile(r"(?:[A-Za-z0-9._~,()'&+-]|%(?!2[EFef5]|5[Cc]|[01]|7[Ff])[0-9A-Fa-f]{2})+")
+    _segment = re.compile(rf"(?:[A-Za-z0-9._~,()'&+-]|{_ESCAPED})+")  # a place or title can hold punctuation
 
     def owns(self, host):
         return bool(self._host.fullmatch(host))
@@ -555,6 +564,8 @@ class Workday(JobSystem):
 
     def read(self, data, job_id, now):
         job = data["jobPostingInfo"]
+        if job.get("posted") is False or job.get("canApply") is False:
+            return Unreadable("Workday doesn't mark this posting as open for applications.")
         meta = {"Location": job.get("location"), "Additional locations": _others(job.get("additionalLocations"), job.get("location")),
                 "Type": job.get("timeType"), "Work model": job.get("remoteType")}
         return Read(job["title"], None, html_to_text(job.get("jobDescription") or ""), meta)  # it names only a legal entity
@@ -563,7 +574,7 @@ class Workday(JobSystem):
         return data["jobPostings"]
 
     def total(self, data):
-        return data["total"]
+        return data.get("total")
 
     def listed(self, at, item, now):
         path = item["externalPath"]
@@ -580,9 +591,11 @@ def _place(*parts) -> str | None:
     return ", ".join(p.strip() for p in parts if isinstance(p, str) and p.strip()) or None
 
 
-def _sections(*markup) -> str:
-    """The parts of a description, each a fragment of HTML or missing, as one text."""
-    return "\n\n".join(text for part in markup if isinstance(part, str) and (text := html_to_text(part)))
+def _sections(*parts: tuple[str, object]) -> str:
+    """The parts of a description, each with its heading and a fragment of HTML (or nothing), as one text. The heading keeps
+    a part from reading as more of the one before it: the years filter goes by headings."""
+    texts = [(heading, html_to_text(markup)) for heading, markup in parts if isinstance(markup, str)]
+    return "\n\n".join(f"{heading}\n{text}".strip() for heading, text in texts if text)
 
 
 WORK_MODELS = {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}
