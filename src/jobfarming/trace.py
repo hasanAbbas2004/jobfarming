@@ -225,7 +225,7 @@ JOB_SOURCES = {
 }
 
 
-def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool) -> Result:
+def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool, apart: tuple = ()) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
@@ -241,12 +241,11 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
 
     unknown = [i for i in line.cites if entry(i) is None]
     reasons = [JOB_SOURCES.get(i, f"cites `{i}`, but no profile entry has that ID.") for i in unknown]
-    about_user = [i for i in line.cites if i not in JOB_SOURCES]
-    if "job-description" in line.cites and about_user:
-        reasons.append(
-            f"cites `job-description` together with the profile ({', '.join(f'`{i}`' for i in about_user)}), so a fact about the job "
-            "could read as yours. Split it: one line about the job, one about you."
-        )
+    alone = next((i for i in line.cites if i in apart), None)
+    others = [f"`{i}`" for i in line.cites if i not in (alone, "job")]
+    if alone and others:
+        reasons.append(f"cites `{alone}` together with {', '.join(others)}, so a fact from `{alone}` could read as something you did. "
+                       "Split it into two lines.")
     cited = [i for i in line.cites if i not in unknown]
     skills = {e.id for e in profile.sections.get("skills", [])}
     # A line that cites more than skills is about something the user did: a skill backs it only
@@ -271,19 +270,22 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False) -> list[Result]:
+def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False,
+                apart: tuple = ()) -> list[Result]:
     """Check each line against the profile entries it cites. `extra_sources` names other parts of the profile a
     line may cite here, such as {"preferences": profile.preferences} for a fit report's reason. `common` is
     text whose words any line may use without citing it, such as a fit report's verdict words. With `work`,
-    every line is about work done, so a skill backs it only with an entry in its proof (fit report evidence)."""
-    return [_check(line, profile, extra_sources or {}, common, work) for line in lines]
+    every line is about work done, so a skill backs it only with an entry in its proof (fit report evidence).
+    `apart` names the extra sources that say nothing about what the user did: a line citing one may cite nothing else but `job`."""
+    return [_check(line, profile, extra_sources or {}, common, work, apart) for line in lines]
 
 
 TITLE_FIELDS = {"headline", "title", "meta", "dates"}
 QUESTION_PLACE = re.compile(r"answers\[\d+\]\.question")
 
 
-def check_document(document, profile: Profile, extra_sources: dict | None = None, letter: bool = False) -> list[tuple[str, Result]]:
+def check_document(document, profile: Profile, extra_sources: dict | None = None, letter: bool = False,
+                   apart: tuple = ()) -> list[tuple[str, Result]]:
     """Check every line in a generated document, and that nothing else in it would be printed unchecked.
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
@@ -330,11 +332,11 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     for where, why in _layout_problems(document):
         if where not in already_failed:
             found.append((where, Result(Line("wrong layout", claim=False), "fail", [why])))
-    if letter:  # a letter's or an answer's courtesies ("I'd welcome the chance to talk") state nothing, so they need no cites
+    if letter:  # a letter's courtesies ("I'd welcome the chance to talk") state nothing, so they need no cites
         found = [(where, Line(item.text, claim=False) if isinstance(item, Line) and not item.cites and not _facts(item.text) else item)
                  for where, item in found]
     lines = [item for _, item in found if isinstance(item, Line)]
-    checked = iter(check_lines(lines, profile, extra_sources))
+    checked = iter(check_lines(lines, profile, extra_sources, apart=apart))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
 
 

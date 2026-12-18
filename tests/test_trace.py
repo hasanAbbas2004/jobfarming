@@ -512,14 +512,14 @@ def test_every_line_of_an_application_answer_is_checked_but_the_forms_question_i
         {"question": "Have you used Snowflake, or led 50 people?", "answer": [
             {"text": "I led a team of six engineers.", "cites": ["acme-team"]},
             {"text": "I also rebuilt it in Snowflake.", "cites": ["acme-billing"]},
-            {"text": "I'd be glad to say more.", "cites": []},
+            {"text": "Yes, I have done that.", "cites": []},
         ]},
     ]}
 
-    results = check_document(document, profile(tmp_path), letter=True)
+    results = check_document(document, profile(tmp_path))
 
     assert [(where, r.status) for where, r in results] == [
-        ("answers[0].answer[0]", "pass"), ("answers[0].answer[1]", "fail"), ("answers[0].answer[2]", "unchecked")]
+        ("answers[0].answer[0]", "pass"), ("answers[0].answer[1]", "fail"), ("answers[0].answer[2]", "fail")]
 
 
 @pytest.mark.parametrize("answers, place", [
@@ -533,7 +533,7 @@ def test_every_line_of_an_application_answer_is_checked_but_the_forms_question_i
     ([{"question": "Why?", "answer": [{"text": "Led a team.", "cites": ["acme-team"]}], "note": "Led 50"}], "answers[0].note"),
 ])
 def test_answers_laid_out_so_that_something_would_be_lost_or_unchecked_fail_at_that_place(tmp_path, answers, place):
-    results = check_document({"answers": answers}, profile(tmp_path), letter=True)
+    results = check_document({"answers": answers}, profile(tmp_path))
 
     assert place in [where for where, r in results if r.status == "fail"]
 
@@ -546,14 +546,17 @@ POSTING = "Globex runs the Atlas payments platform on Kubernetes for 300 banks."
     ("Globex runs Atlas for 300 banks.", ["job", "job-description"], None),
     ("Globex runs Atlas for 900 banks.", ["job-description"], "`900` is not in the cited entries (job-description)."),
     ("I led a team of six engineers on Kubernetes.", ["acme-team", "job-description"],
-     "cites `job-description` together with the profile (`acme-team`), so a fact about the job could read as yours. "
-     "Split it: one line about the job, one about you."),
+     "cites `job-description` together with `acme-team`, so a fact from `job-description` could read as something you did. "
+     "Split it into two lines."),
+    ("I was a Staff Engineer at Acme Corp.", ["acme", "preferences"],
+     "cites `preferences` together with `acme`, so a fact from `preferences` could read as something you did. "
+     "Split it into two lines."),
     ("I led a team on Kubernetes.", ["acme-team"], "`Kubernetes` is not in the cited entries (acme-team)."),
 ])
 def test_a_line_about_the_job_may_cite_its_description_but_never_together_with_the_profile(tmp_path, text, cites, reason):
-    sources = {"job": "Globex\nBackend Engineer", "job-description": POSTING}
+    sources = {"job": "Globex\nBackend Engineer", "job-description": POSTING, "preferences": "Staff"}
 
-    [result] = check_lines([Line(text, cites)], profile(tmp_path), sources)
+    [result] = check_lines([Line(text, cites)], profile(tmp_path), sources, apart=("job-description", "preferences"))
 
     assert result.reasons == ([reason] if reason else [])
 

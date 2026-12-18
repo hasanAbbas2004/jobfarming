@@ -1234,23 +1234,24 @@ def answers(*lines, question="Why this company?"):
 
 
 def test_application_answers_may_cite_the_job_its_description_and_preferences_and_come_out_as_plain_text(tmp_path, monkeypatch, capsys):
-    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences="work_authorization: Authorized to work in Germany\n")
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences=(
+        "work_authorization: Authorized to work in Germany\nmin_salary: {amount: 60000, currency: EUR, period: year}\n"))
     folder = add_globex(root)
     (folder / "description.txt").write_text("Globex runs the Atlas payments platform.\n", encoding="utf-8")
     (folder / "answers.json").write_text(answers(
         {"text": "Atlas is the kind of product I want to work on at Globex.", "cites": ["job", "job-description"]},
         {"text": "I write Python.", "cites": ["python"]},
         {"text": "I'm authorized to work in Germany.", "cites": ["preferences"]},
-        {"text": "I'd be glad to say more.", "cites": []},
+        {"text": "I'm looking for €60,000 a year.", "cites": ["preferences"]},
     ), encoding="utf-8")
     capsys.readouterr()
 
     assert main(["trace", str(folder / "answers.json")]) == 0
-    assert capsys.readouterr().out == "3 of 3 line(s) passed. 1 more line(s) state no fact, so there was nothing to check.\n"
+    assert capsys.readouterr().out == "4 of 4 line(s) passed.\n"
     assert main(["render", str(folder / "answers.json")]) == 0
     assert capsys.readouterr().out == (
         f"Written to {folder / 'answers.txt'}\n"
-        "  Why this company? (28 words, 136 characters)\n")
+        "  Why this company? (28 words, 143 characters)\n")
     assert (folder / "answers.txt").read_text(encoding="utf-8").startswith("Why this company?\n\nAtlas is the kind")
     assert load_job(folder)["outputs"] == ["answers"]
 
@@ -1287,3 +1288,55 @@ def test_application_answers_outside_a_jobs_folder_empty_or_mixed_up_with_anothe
         assert main(["render", str(path)]) == 1, says
         out = capsys.readouterr().out
         assert out.startswith("[FAIL]") and says in out, out
+
+
+def test_an_application_answer_is_never_backed_by_preferences_a_form_does_not_ask_about(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences=(
+        "max_years_required: 8\ntarget_roles: [Staff Engineer]\ndeal_breakers: [On-site in Berlin]\nlocations: [Remote, Lisbon]\n"))
+    folder = add_globex(root)
+    (folder / "answers.json").write_text(answers(
+        {"text": "I have 8 years of experience.", "cites": ["preferences"]},
+        {"text": "I'm a Staff Engineer.", "cites": ["preferences"]},
+        {"text": "I won't work in Berlin.", "cites": ["preferences"]},
+        {"text": "I can work from Lisbon.", "cites": ["preferences"]},
+    ), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "answers.json")]) == 1
+    out = capsys.readouterr().out
+    assert "1 of 4 line(s) passed." in out and "Lisbon" not in out
+
+
+def test_answers_the_user_edited_are_kept_when_they_are_rendered_again_or_stop_passing(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
+    text, source = folder / "answers.txt", folder / "answers.json"
+    good, bad = (answers({"text": t, "cites": ["python"]}) for t in ("I write Python.", "I write Rust."))
+    source.write_text(good, encoding="utf-8")
+    text.write_text("Written by me before.\n", encoding="utf-8")
+    assert main(["render", str(source)]) == 0
+    assert (folder / "answers-edited.txt").read_text(encoding="utf-8") == "Written by me before.\n"
+
+    text.write_text("Polished by me.\n", encoding="utf-8")
+    source.write_text(bad, encoding="utf-8")
+    capsys.readouterr()
+    assert main(["render", str(source)]) == 1
+    assert f"[NOTE] You had changed answers.txt: your version is kept in {folder / 'answers-edited-2.txt'}" in capsys.readouterr().out
+    assert (folder / "answers-edited-2.txt").read_text(encoding="utf-8") == "Polished by me.\n"
+    assert not text.exists()
+
+    source.write_text(good, encoding="utf-8")
+    assert main(["render", str(source)]) == 0
+    assert main(["render", str(source)]) == 0  # not edited since: nothing to keep
+    assert not (folder / "answers-edited-3.txt").exists()
+
+
+def test_a_users_own_answers_file_outside_a_job_is_never_removed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = root / "data" / "master-cv"
+    folder.mkdir()
+    (folder / "answers.txt").write_text("Mine.\n", encoding="utf-8")
+    (folder / "answers.json").write_text(answers({"text": "I write Python.", "cites": ["python"]}), encoding="utf-8")
+
+    assert main(["render", str(folder / "answers.json")]) == 1
+    assert (folder / "answers.txt").read_text(encoding="utf-8") == "Mine.\n"

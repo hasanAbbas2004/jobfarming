@@ -112,8 +112,19 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
             print(f"[FAIL] Can't read {description} ({e}). Close it if it's open in another program, and keep it as UTF-8 text.")
             return None
         if profile.preferences is not None:
-            sources["preferences"] = profile.preferences
-    return document, profile, job, kind, check_document(document, profile, sources, letter=kind in ("cover", "answers"))
+            sources["preferences"] = _asked_on_forms(profile.preferences)
+    return document, profile, job, kind, check_document(
+        document, profile, sources, letter=kind == "cover", apart=("job-description", "preferences") if kind == "answers" else ())
+
+
+def _asked_on_forms(preferences) -> str:
+    """The preferences an application form asks about. The others (search filters, deal-breakers, target roles) are the
+    user's own business, and a number or title from one of them would read as experience."""
+    said = [preferences.work_authorization or "", *preferences.locations]
+    if salary := preferences.min_salary:
+        symbol = {"USD": "$", "EUR": "€", "GBP": "£"}.get(salary.currency.upper(), "")
+        said.append(f"{salary.amount} {salary.currency} {symbol}{salary.amount} per {salary.period}")
+    return "\n".join(said)
 
 
 # The documents jobfarming renders, by file name: what a job's state file calls each, and the file made from it.
@@ -131,17 +142,40 @@ def _discard_outputs(root: Path, path: Path) -> None:
     version. Only for the documents jobfarming renders (see OUTPUTS) in `data/`; any other file is the user's."""
     from jobfarming.jobs import JobError, record_output
 
+    if path.stem.lower() == "answers" and not (path.parent / "state.yaml").exists():
+        return  # jobfarming writes answers only in a job's folder
     if path.stem.lower() not in OUTPUTS or not path.resolve().is_relative_to((root / "data").resolve()):
         return
     name, out = _output(path)
     try:
         if (path.parent / "state.yaml").exists():
             record_output(path.parent, name, done=False)
+        if out.suffix == ".txt":
+            _keep_edited(out)
+            _as_rendered(out).unlink(missing_ok=True)
         out.unlink(missing_ok=True)
     except JobError as e:
         print(f"[FAIL] {e}")
     except OSError as e:
         print(f"[FAIL] Can't remove the old {e.filename or out} ({e.strerror}). Close it if it's open in another program.")
+
+
+def _as_rendered(out: Path) -> Path:
+    """A copy of the answers as jobfarming last wrote them, to tell whether the user has edited theirs since."""
+    return out.with_name(f".{out.name}.rendered")
+
+
+def _keep_edited(out: Path) -> None:
+    """Move answers the user has edited (or wrote themselves) out of the way, so that rendering never loses them."""
+    rendered = _as_rendered(out)
+    if not out.exists() or (rendered.exists() and rendered.read_bytes() == out.read_bytes()):
+        return
+    n, kept = 1, out.with_name(f"{out.stem}-edited.txt")
+    while kept.exists():
+        n += 1
+        kept = out.with_name(f"{out.stem}-edited-{n}.txt")
+    out.rename(kept)
+    print(f"[NOTE] You had changed {out.name}: your version is kept in {kept}.")
 
 
 def _shape_problem(document: dict, name: str, job) -> str | None:
@@ -220,6 +254,9 @@ def _render(root: Path, file: str) -> int:
             rendered = render_cover_letter(document, profile.contact, job["company"], job["role"])
         else:
             rendered = render_cv(document, profile.contact)
+        if kind == "answers":
+            _keep_edited(out)
+            _as_rendered(out).write_text(rendered, encoding="utf-8")
         out.write_text(rendered, encoding="utf-8")
         if job:
             record_output(out.parent, name)

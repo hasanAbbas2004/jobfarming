@@ -20,7 +20,7 @@ Every file in `data/profile/` (stories are often the best source for "describe a
 
 - **Always answer these three:** `Why this company?`, `Why this role?` and `Describe a relevant achievement.` If the user pasted a question that asks the same thing, answer theirs instead.
 - **Every question the user pasted,** in their order after the common ones, copied word for word, with any limit it states ("max 200 words").
-- **Keep what is there.** If `answers.json` exists, keep its questions and answers and add the new ones; rewrite an existing answer only if the user asks. If `answers.txt` no longer matches `answers.json`, the user edited it: ask before rendering over it.
+- **Keep what is there.** If `answers.json` exists, keep its questions and answers and add the new ones; rewrite an existing answer only if the user asks. If `answers.txt` says something else than `answers.json`, the user edited it: ask whether to bring their changes into `answers.json` (rendering keeps their version as `answers-edited.txt`).
 
 Leave these out, and tell the user to answer them themselves: questions about health, disability, ethnicity, gender, religion, age, criminal record or anything similar; legal declarations and consent boxes; and any question the profile can't answer (section 6).
 
@@ -40,11 +40,11 @@ Leave these out, and tell the user to answer them themselves: questions about he
 }
 ```
 
-- **Each line is one paragraph,** `{"text", "cites"}`. Facts are locked as in section 4 of `prompts/master-cv.md`: every number, date, name, title, tool and organization must be in what the line cites; a skill backs a claim about work only with an entry in its `proof`. A line that states no fact at all may have `"cites": []`.
+- **Each line is one paragraph,** `{"text", "cites"}`. Facts are locked as in section 4 of `prompts/master-cv.md`: every number, date, name, title, tool and organization must be in what the line cites; a skill backs a claim about work only with an entry in its `proof`. Every line cites something, even a plain "Yes": unlike in a cover letter, a line with no cites fails.
 - **What a line may cite besides profile entries:**
   - `job`: the company's name and the job title, nothing else.
   - `job-description`: what the description says about the company, the team or the work. A line that cites it is about the **job**, so it can't also cite the profile. It may say what draws the user to the job; it must never say or suggest that the user has done, used or known anything in it. Use only what the description says, never what you know about the company from elsewhere.
-  - `preferences`: what the user wants or is allowed to do (locations, work authorization, minimum salary). Use it only for a question that asks exactly that, and never mention another preference: deal-breakers and the minimum salary are the user's private business.
+  - `preferences`: only the user's locations, work authorization and minimum salary. A line that cites it can't also cite the profile. Use it only for a question that asks exactly that. Before answering a salary question, ask the user what figure to give: the minimum is the least they'd accept, not what to ask for.
 - **Don't invent a motive.** "I've admired Globex for years" is a claim about the user. Tie the reason to what the description says and what the profile shows the user has done.
 - **Answer the question asked, first sentence first.** 60 to 150 words each unless the form sets a limit; shorter is fine. For "describe a time" questions: the situation, what the user did, the result.
 - **Never cover a gap.** If a question asks about something the fit report marks as a gap, don't imply the user has it. Leave the question out and tell the user (section 6).
