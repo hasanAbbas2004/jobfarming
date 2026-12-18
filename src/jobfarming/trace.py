@@ -218,7 +218,14 @@ def _source_text(entry) -> str:
     return "\n".join(values)
 
 
-def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool) -> Result:
+# What a line may cite that is about the job and not the user, and why it fails in a document that may not cite it.
+JOB_SOURCES = {
+    "job": "cites `job`, but only a cover letter or an application answer may cite `job`. Here every fact must come from the profile.",
+    "job-description": "cites `job-description`, but only an application answer may cite `job-description`.",
+}
+
+
+def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool, apart: tuple = ()) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
@@ -233,11 +240,12 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
         return extra_sources[i] if i in extra_sources else profile.get(i)
 
     unknown = [i for i in line.cites if entry(i) is None]
-    reasons = [
-        "cites `job`, but only a cover letter may cite `job`. Here every fact must come from the profile."
-        if i == "job" else f"cites `{i}`, but no profile entry has that ID."
-        for i in unknown
-    ]
+    reasons = [JOB_SOURCES.get(i, f"cites `{i}`, but no profile entry has that ID.") for i in unknown]
+    alone = next((i for i in line.cites if i in apart), None)
+    others = [f"`{i}`" for i in line.cites if i not in (alone, "job")]
+    if alone and others:
+        reasons.append(f"cites `{alone}` together with {', '.join(others)}, so a fact from `{alone}` could read as something you did. "
+                       "Split it into two lines.")
     cited = [i for i in line.cites if i not in unknown]
     skills = {e.id for e in profile.sections.get("skills", [])}
     # A line that cites more than skills is about something the user did: a skill backs it only
@@ -257,23 +265,27 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
         if skill:
             reasons.append(f"`{shown}` comes only from the skill `{skill}`, and no cited entry is in its proof. Cite an entry that shows it, or leave it out.")
         else:
-            hint = " `job` backs only the company and role names." if "job" in cited and "job" in extra_sources else ""
+            hint = " `job` backs only the company and role names." if "job" in cited and "job-description" not in cited else ""
             reasons.append(f"`{shown}` is not in the cited entries ({', '.join(cited)}).{hint}")
     return Result(line, "fail" if reasons else "pass", reasons)
 
 
-def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False) -> list[Result]:
+def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False,
+                apart: tuple = ()) -> list[Result]:
     """Check each line against the profile entries it cites. `extra_sources` names other parts of the profile a
     line may cite here, such as {"preferences": profile.preferences} for a fit report's reason. `common` is
     text whose words any line may use without citing it, such as a fit report's verdict words. With `work`,
-    every line is about work done, so a skill backs it only with an entry in its proof (fit report evidence)."""
-    return [_check(line, profile, extra_sources or {}, common, work) for line in lines]
+    every line is about work done, so a skill backs it only with an entry in its proof (fit report evidence).
+    `apart` names the extra sources that say nothing about what the user did: a line citing one may cite nothing else but `job`."""
+    return [_check(line, profile, extra_sources or {}, common, work, apart) for line in lines]
 
 
 TITLE_FIELDS = {"headline", "title", "meta", "dates"}
+QUESTION_PLACE = re.compile(r"answers\[\d+\]\.question")
 
 
-def check_document(document, profile: Profile, extra_sources: dict | None = None, letter: bool = False) -> list[tuple[str, Result]]:
+def check_document(document, profile: Profile, extra_sources: dict | None = None, letter: bool = False,
+                   apart: tuple = ()) -> list[tuple[str, Result]]:
     """Check every line in a generated document, and that nothing else in it would be printed unchecked.
 
     A line is an object with exactly `text` (a string) and `cites` (a list of IDs). The only other text
@@ -301,6 +313,8 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
             is_label_item = set(node) == {"title", "text"}
             for key, value in node.items():
                 here = f"{where}.{key}" if where else key
+                if isinstance(value, str) and QUESTION_PLACE.fullmatch(here):
+                    continue  # the form's own words, shown above the answer: not something the user says
                 if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
                     result = _check_label(value, profile, heading=key == "heading")
                     if result.status == "fail":  # a heading is not a line: it is listed only when it fails
@@ -322,7 +336,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
         found = [(where, Line(item.text, claim=False) if isinstance(item, Line) and not item.cites and not _facts(item.text) else item)
                  for where, item in found]
     lines = [item for _, item in found if isinstance(item, Line)]
-    checked = iter(check_lines(lines, profile, extra_sources))
+    checked = iter(check_lines(lines, profile, extra_sources, apart=apart))
     return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
 
 
@@ -333,7 +347,8 @@ def _layout_problems(document: dict) -> list[tuple[str, str]]:
     """Every place where the document isn't laid out the way the renderer prints it, with the fix.
 
     A CV is an optional `headline` line and `sections`, each a `heading` and a list of `items`. A letter is
-    `paragraphs`, a list of lines. A field by any other name would be dropped from the page without a word."""
+    `paragraphs`, a list of lines. Application answers are `answers`, each a `question` and its `answer`, a list of
+    lines. A field by any other name would be dropped from the page without a word."""
     problems: list[tuple[str, str]] = []
 
     def is_line(node) -> bool:
@@ -354,6 +369,22 @@ def _layout_problems(document: dict) -> list[tuple[str, str]]:
     if "paragraphs" in document:
         unknown_fields(document, ("paragraphs",), "")
         lines(document["paragraphs"], "paragraphs")
+        return problems
+    if "answers" in document:
+        unknown_fields(document, ("answers",), "")
+        if not isinstance(document["answers"], list):
+            return [*problems, ("answers", 'must be a list of answers: [{"question": ..., "answer": [...]}, ...].')]
+        for n, item in enumerate(document["answers"]):
+            here = f"answers[{n}]"
+            if not isinstance(item, dict):
+                problems.append((here, 'must be an answer: {"question": ..., "answer": [...]}.'))
+                continue
+            unknown_fields(item, ("question", "answer"), here)
+            if not isinstance(item.get("question"), str) or not item["question"].strip():
+                problems.append((f"{here}.question", "must be the question's text, in the form's exact words."))
+            if item.get("answer") == []:
+                problems.append((f"{here}.answer", "is empty. Write the answer's lines, or leave the question out."))
+            lines(item.get("answer"), f"{here}.answer")
         return problems
     unknown_fields(document, ("headline", "sections"), "")
     if "headline" in document and not is_line(document["headline"]):

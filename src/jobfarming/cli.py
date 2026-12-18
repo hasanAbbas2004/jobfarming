@@ -58,7 +58,7 @@ def _user_path(root: Path, file: str) -> Path:
 
 def _load_checked(root: Path, file: str, rendering: bool = False):
     """The document in `file` and its trace results, or None after printing what's wrong and how to fix it.
-    With `rendering`, a document that itself is broken also loses the HTML rendered from it before."""
+    With `rendering`, a document that itself is broken also loses the files rendered from it before."""
     import json
 
     from jobfarming.jobs import JobError, load_job
@@ -77,12 +77,12 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
         print(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.")
         if rendering:
-            _discard_html(root, path)
+            _discard_outputs(root, path)
         return None
     if not isinstance(document, dict):
-        print(f"[FAIL] {path} should hold one JSON object: `headline` and `sections` for a CV, `paragraphs` for a cover letter.")
+        print(f"[FAIL] {path} should hold one JSON object: `headline` and `sections` for a CV, `paragraphs` for a cover letter, `answers` for application answers.")
         if rendering:
-            _discard_html(root, path)
+            _discard_outputs(root, path)
         return None
     try:
         profile = load_profile(root)
@@ -93,35 +93,66 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
     except JobError as e:
         print(f"[FAIL] {e}")
         return None
-    letter = path.stem.lower() == "cover"
-    problem = _shape_problem(document, path.stem.lower(), job)
+    kind = path.stem.lower()
+    problem = _shape_problem(document, kind, job)
     if problem:
         print(f"[FAIL] {path} {problem}")
         if rendering:
-            _discard_html(root, path)
+            _discard_outputs(root, path)
         return None
-    # A cover letter may cite `job`: the company and role names, and nothing else about the job.
+    # A cover letter or an application answer may cite `job`: the company and role names, and nothing else about the job.
     # A CV may not: there a title or company named from the job reads as the user's own history.
-    extra_sources = {"job": f"{job['company']}\n{job['role']}"} if letter else None
-    return document, profile, job, letter, check_document(document, profile, extra_sources, letter=letter)
+    # An answer may also cite the job's description (a question such as "Why this company?") and the user's preferences.
+    sources = {"job": f"{job['company']}\n{job['role']}"} if kind in ("cover", "answers") else {}
+    if kind == "answers":
+        description = path.parent / "description.txt"
+        try:
+            sources["job-description"] = description.read_text(encoding="utf-8-sig") if description.exists() else ""
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"[FAIL] Can't read {description} ({e}). Close it if it's open in another program, and keep it as UTF-8 text.")
+            return None
+        if profile.preferences is not None:
+            sources["preferences"] = _asked_on_forms(profile.preferences)
+    return document, profile, job, kind, check_document(
+        document, profile, sources, letter=kind == "cover", apart=("job-description", "preferences") if kind == "answers" else ())
 
 
-def _output_name(path: Path) -> str:
-    """What a job's state file calls the document in `path`."""
-    return "cover-letter" if path.stem.lower() == "cover" else "cv"
+def _asked_on_forms(preferences) -> str:
+    """The preferences an application form asks about. The others (search filters, deal-breakers, target roles) are the
+    user's own business, and a number or title from one of them would read as experience."""
+    said = [preferences.work_authorization or "", *preferences.locations]
+    if salary := preferences.min_salary:
+        symbol = {"USD": "$", "EUR": "€", "GBP": "£"}.get(salary.currency.upper(), "")
+        said.append(f"{salary.amount} {salary.currency} {symbol}{salary.amount} per {salary.period}")
+    return "\n".join(said)
 
 
-def _discard_html(root: Path, path: Path) -> None:
-    """Remove the HTML rendered from a document that no longer passes, and its done mark: it would show the old
-    version. Only for the documents jobfarming renders (cv.json, cover.json) in `data/`; any other HTML is the user's."""
+# The documents jobfarming renders, by file name: what a job's state file calls each, and the file made from it.
+OUTPUTS = {"cv": ("cv", ".html"), "cover": ("cover-letter", ".html"), "answers": ("answers", ".txt")}
+
+
+def _output(path: Path) -> tuple[str, Path]:
+    """What a job's state file calls the document in `path`, and the file rendered from it. Any other name is a CV."""
+    name, suffix = OUTPUTS.get(path.stem.lower(), OUTPUTS["cv"])
+    return name, path.with_suffix(suffix)
+
+
+def _discard_outputs(root: Path, path: Path) -> None:
+    """Remove the file rendered from a document that no longer passes, and its done mark: it would show the old
+    version. Only for the documents jobfarming renders (see OUTPUTS) in `data/`; any other file is the user's."""
     from jobfarming.jobs import JobError, record_output
 
-    if path.stem.lower() not in ("cv", "cover") or not path.resolve().is_relative_to((root / "data").resolve()):
+    if path.stem.lower() == "answers" and not (path.parent / "state.yaml").exists():
+        return  # jobfarming writes answers only in a job's folder
+    if path.stem.lower() not in OUTPUTS or not path.resolve().is_relative_to((root / "data").resolve()):
         return
-    out = path.with_suffix(".html")
+    name, out = _output(path)
     try:
         if (path.parent / "state.yaml").exists():
-            record_output(path.parent, _output_name(path), done=False)
+            record_output(path.parent, name, done=False)
+        if out.suffix == ".txt":
+            _keep_edited(out)
+            _as_rendered(out).unlink(missing_ok=True)
         out.unlink(missing_ok=True)
     except JobError as e:
         print(f"[FAIL] {e}")
@@ -129,10 +160,35 @@ def _discard_html(root: Path, path: Path) -> None:
         print(f"[FAIL] Can't remove the old {e.filename or out} ({e.strerror}). Close it if it's open in another program.")
 
 
+def _as_rendered(out: Path) -> Path:
+    """A copy of the answers as jobfarming last wrote them, to tell whether the user has edited theirs since."""
+    return out.with_name(f".{out.name}.rendered")
+
+
+def _keep_edited(out: Path) -> None:
+    """Move answers the user has edited (or wrote themselves) out of the way, so that rendering never loses them."""
+    rendered = _as_rendered(out)
+    if not out.exists() or (rendered.exists() and rendered.read_bytes() == out.read_bytes()):
+        return
+    n, kept = 1, out.with_name(f"{out.stem}-edited.txt")
+    while kept.exists():
+        n += 1
+        kept = out.with_name(f"{out.stem}-edited-{n}.txt")
+    out.rename(kept)
+    print(f"[NOTE] You had changed {out.name}: your version is kept in {kept}.")
+
+
 def _shape_problem(document: dict, name: str, job) -> str | None:
-    """Why a document can't be checked as the kind its file name says, or None. cover.json is a letter; any other name is a CV."""
-    if job is not None and name not in ("cv", "cover"):
-        return "is in a job's folder, where the CV is `cv.json` and the cover letter `cover.json`. Rename it to one of those."
+    """Why a document can't be checked as the kind its file name says, or None. cover.json is a letter, answers.json
+    application answers; any other name is a CV."""
+    if job is not None and name not in OUTPUTS:
+        return "is in a job's folder, where the CV is `cv.json` and the cover letter `cover.json`, and the application answers `answers.json`. Rename it to one of those."
+    if name == "answers":
+        if job is None:
+            return "holds application answers, so they belong in a job's folder (`data/jobs/<job>/answers.json`), where they can name the job."
+        if not document.get("answers"):
+            return 'has no answers. Write them as `answers`, a list of {"question": ..., "answer": [lines]}.'
+        return None
     if name == "cover":
         if job is None:
             return "is a cover letter, so it belongs in a job's folder (`data/jobs/<job>/cover.json`), where it can name the job."
@@ -143,6 +199,8 @@ def _shape_problem(document: dict, name: str, job) -> str | None:
         return None
     if "paragraphs" in document:
         return "is a CV, so it has no `paragraphs`. A cover letter goes in `cover.json` in the job's folder."
+    if "answers" in document:
+        return "is a CV, so it has no `answers`. Application answers go in `answers.json` in the job's folder."
     if not document.get("sections"):
         return "has no sections. Write the CV's sections, each with a heading and items."
     return None
@@ -175,33 +233,49 @@ def _trace(root: Path, file: str) -> int:
 
 def _render(root: Path, file: str) -> int:
     from jobfarming.jobs import record_output
-    from jobfarming.render import render_cover_letter, render_cv
+    from jobfarming.render import render_answers, render_cover_letter, render_cv
 
     if Path(file).suffix.lower() != ".json":
-        print(f"[FAIL] {file} should be the CV document, a .json file. The HTML is written next to it.")
+        print(f"[FAIL] {file} should be the document, a .json file. What is rendered from it is written next to it.")
         return 1
     loaded = _load_checked(root, file, rendering=True)
     if loaded is None:
         return 1
-    document, profile, job, letter, results = loaded
-    out = _user_path(root, file).with_suffix(".html")
+    document, profile, job, kind, results = loaded
+    name, out = _output(_user_path(root, file))
     if _print_failures(results):
         print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
-        _discard_html(root, _user_path(root, file))
+        _discard_outputs(root, _user_path(root, file))
         return 1
     try:
-        if letter:
-            html = render_cover_letter(document, profile.contact, job["company"], job["role"])
+        if kind == "answers":
+            rendered = render_answers(document)
+        elif kind == "cover":
+            rendered = render_cover_letter(document, profile.contact, job["company"], job["role"])
         else:
-            html = render_cv(document, profile.contact)
-        out.write_text(html, encoding="utf-8")
+            rendered = render_cv(document, profile.contact)
+        if kind == "answers":
+            _keep_edited(out)
+            _as_rendered(out).write_text(rendered, encoding="utf-8")
+        out.write_text(rendered, encoding="utf-8")
         if job:
-            record_output(out.parent, _output_name(out))
+            record_output(out.parent, name)
     except OSError as e:
         print(f"[FAIL] Can't write {out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
     print(f"Written to {out}")
+    if kind == "answers":
+        _print_lengths(document)
     return 0
+
+
+def _print_lengths(document: dict) -> None:
+    """The length of each answer as it will be pasted: forms often set a limit in words or characters."""
+    from jobfarming.fetch import one_line
+
+    for item in document["answers"]:
+        answer = "\n\n".join(line["text"] for line in item["answer"])
+        print(f"  {one_line(item['question'])} ({len(answer.split())} words, {len(answer)} characters)")
 
 
 def _check_import(root: Path) -> int:
@@ -624,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("validate", help="Check the profile and list every problem with its file and entry.")
     trace = sub.add_parser("trace", help="Check that every line in a generated JSON document is backed by the entries it cites.")
     trace.add_argument("file")
-    render = sub.add_parser("render", help="Render a CV document (JSON) to HTML next to it. Refuses if any line fails the trace check.")
+    render = sub.add_parser("render", help="Render a document (JSON) next to it: a CV or cover letter as HTML, application answers as text. Refuses if any line fails the trace check.")
     render.add_argument("file")
     sub.add_parser("check-import", help="List every fact in the profile that isn't in the CV it was imported from.")
     add_job = sub.add_parser("add-job", help="Save a job description in its own folder, data/jobs/<company-role>/. Reuses the folder if the job is already there.")
