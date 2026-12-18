@@ -365,7 +365,8 @@ class Teamtailor(Subdomain):
 
     def parse(self, body):
         text = body.decode("utf-8")
-        if "<!" in text.partition("<rss")[0]:  # a feed needs no document type, and one can define text that grows without end
+        # Nothing but the XML line may come first: a document type can define text that grows without end.
+        if not re.match(r"\s*(?:<\?xml\s[^<>]*\?>\s*)?<rss[\s>]", text):
             raise ValueError("not a feed")
         try:
             channel = ET.fromstring(text).find("channel")

@@ -135,8 +135,10 @@ def test_a_feed_that_repeats_itself_is_read_once_and_one_that_defines_entities_i
     assert len(opener.asked) == 2
 
     bomb = b'<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a "aaaa">]><rss><channel><title>&a;</title></channel></rss>'
-    for body in (bomb, bomb.decode().encode("utf-16"), b"<rss><channel>", b"<html/>"):
-        assert isinstance(fetch_job(TEAMTAILOR_JOB, answering((200, body))), Unreadable)
+    decoy = bomb.replace(b"<!DOCTYPE", b"<?x <rss ?><!DOCTYPE")
+    for body in (bomb, decoy, bomb.decode().encode("utf-16"), b"<rss><channel>", b"<html/>"):
+        result = fetch_job(TEAMTAILOR_JOB, answering((200, body)))
+        assert result == Unreadable("Teamtailor's answer isn't a job posting jobfarming can read. Read the web page instead.")
 
 
 def test_a_workable_posting():
@@ -464,3 +466,14 @@ def test_a_scan_asks_again_after_a_pause_when_a_job_system_says_it_is_asked_too_
 
     report = scan(tmp_path, answering(busy), waits.append)  # it gives up in the end
     assert report.failed == [("Globex", "Recruitee answered HTTP 429 instead of the board. Run this again later.")]
+
+
+def test_one_posting_is_asked_for_again_after_a_pause_when_its_system_is_busy(monkeypatch):
+    """Workday refuses a request that comes right after another, such as adding a job just after a scan."""
+    waits, url = [], f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
+    monkeypatch.setattr("jobfarming.fetch.time.sleep", waits.append)
+    answers = [(429, b""), saved("workday-posting.json")]
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: answers.pop(0))
+
+    assert check_open(url) == Open()
+    assert waits == [10.0]

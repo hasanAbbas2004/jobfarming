@@ -15,7 +15,7 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming import fetch
-from jobfarming.fetch import BoardFailure, Opener, one_line, read_board
+from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
 from jobfarming.filters import passes_filters
 from jobfarming.job_systems import find_board
 from jobfarming.jobs import posting_key, saved_links, write_yaml
@@ -49,24 +49,18 @@ class ScanReport:
 
 
 SECONDS_BETWEEN_REQUESTS = 1.0  # to the same job system, so a scan of many boards never hammers one
-SECONDS_WHEN_BUSY = (10.0, 30.0)  # before asking again, when a job system says it is asked too often (HTTP 429)
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     asked: set[str] = set()
+    opener = patient(opener, wait)
 
     def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
         system = ".".join((urlsplit(url).hostname or "").split(".")[-2:])  # some give each company a host of its own
         if system in asked:
             wait(SECONDS_BETWEEN_REQUESTS)
         asked.add(system)
-        answer = opener(url, *data)
-        for seconds in SECONDS_WHEN_BUSY:
-            if answer[0] != 429:
-                break
-            wait(seconds)
-            answer = opener(url, *data)
-        return answer
+        return opener(url, *data)
 
     return throttled
 

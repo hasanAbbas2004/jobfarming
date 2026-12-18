@@ -6,6 +6,7 @@ falls back to Claude's own web fetch, then to asking the user to paste the text.
 """
 
 import http.client
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -69,6 +70,27 @@ def _urlopen(url: str, data: bytes | None = None, *, max_bytes: int = MAX_BYTES,
         if isinstance(e.reason, TimeoutError):  # urllib wraps a timeout while connecting: raise it as one, like a read timeout
             raise e.reason from e
         raise
+
+
+SECONDS_WHEN_BUSY = (10.0, 30.0)  # before asking again, when a job system says it is asked too often (HTTP 429)
+
+
+def patient(opener: Opener, wait: Callable[[float], None]) -> Opener:
+    """The same opener, asking again after a pause when a job system is busy. Workday is, for a moment, after each request."""
+    def asking(url: str, *data: bytes) -> tuple[int, bytes]:
+        answer = opener(url, *data)
+        for seconds in SECONDS_WHEN_BUSY:
+            if answer[0] != 429:
+                break
+            wait(seconds)
+            answer = opener(url, *data)
+        return answer
+
+    return asking
+
+
+def _open_posting(url: str) -> tuple[int, bytes]:
+    return patient(_urlopen, time.sleep)(url)
 
 
 @dataclass(frozen=True)
@@ -142,7 +164,7 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
     if found is None:
         return NotSupported(f"jobfarming reads only {system_names()} posting links.")
     system, at = found
-    name, opener = system.name, opener or _urlopen
+    name, opener = system.name, opener or _open_posting
     if at.problem:
         return Unreadable(at.problem)
     url, before = at.api_url, None
