@@ -68,7 +68,7 @@ The technical stage means **questions about the job itself, for any profession**
 - What to revise (already in the CV)
 - What to learn (not in the CV)
 - Mock interview questions, listed in the prep document
-- Decided 2026-12-19 (#12): the prep document holds two kinds of text. A line about the user cites the profile and is trace-checked; advice about the interview, the job or the field is plain text, since no profile entry can back it, and the page says it wasn't checked. "What to learn" is every gap of the fit report, word for word, and nothing else: a gap nobody can study (travel, a degree) says how to answer honestly. `prep` refuses to run on a fit report that doesn't pass its check. A search filter changed since doesn't count: the user may already have the interview.
+- Decided 2026-12-19 (#12): the prep document holds two kinds of text. A line about the user cites the profile and is trace-checked; advice about the interview, the job or the field is plain text, since no profile entry can back it, and the page says it wasn't checked. "What to learn" is every gap of the fit report, word for word, and nothing else: a gap nobody can study (travel, a degree) says how to answer honestly. `prep` refuses to run on a fit report that doesn't pass its check. A search filter changed since only prints a warning: the user may already have the interview. The page says the check covers numbers, dates and names only, and asks the user to read the lines about them.
 - An interactive mock interview session in Claude Code, started by command. Afterwards Claude saves a summary to the job's folder (questions, what went well, what to fix) and, with the user's OK, adds strong answers to the story bank.
 
 ## Porting from career-ops (decided 2026-12-15)
