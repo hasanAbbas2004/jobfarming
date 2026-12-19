@@ -1,0 +1,13 @@
+- id: vandelay
+  organization: Vandelay Logistics
+  location: Pune, India
+  start: 2019-08
+  end: present
+  titles: [Product Manager]
+  bullets:
+    - id: vandelay-tracking
+      text: Launched parcel tracking for 200 warehouses, cutting support calls by 45%
+    - id: vandelay-interviews
+      text: Ran 50 customer interviews a year to choose what to build next
+    - id: vandelay-roadmap
+      text: Owned the roadmap for a team of 9 engineers and 2 designers

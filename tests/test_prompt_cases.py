@@ -1,0 +1,80 @@
+"""The prompt test cases themselves: valid sample data, and a check that notices a wrong result. Running the prompts is done by hand."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from jobfarming.jobs import add_job
+from jobfarming.profile import validate
+
+ROOT = Path(__file__).parents[1]
+CASES = sorted(p.parent.name for p in (ROOT / "tests" / "prompt-cases").glob("*/expected.yaml"))
+
+
+def run(*args, root=ROOT):
+    done = subprocess.run([sys.executable, str(ROOT / "scripts" / "prompt_case.py"), *map(str, args)], cwd=root, capture_output=True,
+                          text=True, encoding="utf-8")
+    return done.returncode, done.stdout
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_a_started_case_is_a_working_copy_with_a_valid_profile(tmp_path, case):
+    folder = tmp_path / "copy"
+
+    code, out = run("start", case, "--folder", folder)
+
+    assert code == 0, out
+    assert validate(folder) == []
+    assert (folder / ".claude" / "skills" / "jobfarming" / "SKILL.md").is_file()
+    assert not (folder / "data" / "jobs").exists() or not any(p.is_dir() for p in (folder / "data" / "jobs").iterdir())
+
+    code, out = run("start", case, "--folder", folder)
+    assert code == 1 and "already" in out
+
+
+def fit(**changes):
+    def met(requirement, text, *cites):
+        return {"requirement": requirement, "evidence": {"text": text, "cites": list(cites)}}
+
+    return {
+        "requirements": [
+            met("Experience renewing and growing existing accounts", "Raised renewals to 88%", "acme-renewals"),
+            {"requirement": "A record of cold calling and winning new customers", "gap": True},
+            met("Salesforce", "Kept the forecast in Salesforce", "acme-forecast"),
+            met("Fluent Spanish and English", "Spanish and English", "spanish", "english"),
+            {"requirement": "MEDDIC (nice to have)", "gap": True},
+        ],
+        "deal_breakers": [], "verdict": "Maybe", "reason": {"text": "A must-have is a gap.", "cites": []}, **changes,
+    }
+
+
+@pytest.mark.parametrize("report, letter, says", [
+    (fit(), "I keep customers.", None),
+    (fit(verdict="Go"), "I keep customers.", "the verdict is Go, not Maybe"),
+    (fit(requirements=fit()["requirements"][:4]), "I keep customers.", "no gap names `MEDDIC`"),
+    (fit(), "I am a certified hooli partner.", "`Certified Hooli Partner` is in cover.json"),
+    (fit(), "I keep 900 customers.", "cover.json"),
+])
+def test_check_names_what_does_not_match(tmp_path, report, letter, says):
+    folder = tmp_path / "copy"
+    assert run("start", "account-executive", "--folder", folder)[0] == 0
+    job = add_job(folder, "Hooli", "Account Executive", (ROOT / "tests/prompt-cases/account-executive/job.txt").read_text(encoding="utf-8")).folder
+    (job / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    (job / "cover.json").write_text(json.dumps({"paragraphs": [{"text": letter, "cites": ["acme"]}]}), encoding="utf-8")
+
+    code, out = run("check", "account-executive", "--folder", folder)
+
+    assert (code == 0) is (says is None), out
+    assert says is None or says in out, out
+
+
+def test_check_before_the_job_was_added_says_what_to_do(tmp_path):
+    folder = tmp_path / "copy"
+    run("start", "account-executive", "--folder", folder)
+
+    code, out = run("check", "account-executive", "--folder", folder)
+
+    assert code == 1 and "add-job" in out

@@ -1,0 +1,14 @@
+Backend Engineer at Globex
+Remote, worldwide. Contractors welcome. $70,000 to $90,000 a year.
+
+Globex runs invoicing for small shops. You will own the service that collects their payments.
+
+What you need
+- 4+ years of Python
+- PostgreSQL in production
+- Experience running services in Docker
+- Experience with payment systems
+
+Nice to have
+- Kubernetes
+- Terraform

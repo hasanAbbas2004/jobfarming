@@ -59,6 +59,8 @@ Development is test-first (red, then green), one test per cycle. Tests go only a
 
 After a change to setup or packaging, verify on a fresh clone as well. Tests running in the working copy can pass even when files are missing from git.
 
+After changing a prompt, run the prompt test cases by hand: `tests/prompt-cases/README.md` (`uv run python scripts/prompt_case.py start <case>`, then `check <case>`).
+
 ## Development workflow
 
 - **Test ground:** `testrepo/` (gitignored, may hold real personal data) is a fresh clone of this repo with the maintainer's CV in `testrepo/data/inbox/`. Its remote `dev` points at this repo, so unpushed branches can be tested there: `cd testrepo && git fetch dev && git checkout -B uat dev/<branch>`. Recreate it with `git clone https://github.com/hasanAbbas2004/jobfarming.git testrepo`, then add the `dev` remote. To start over with an empty profile, reuse the folder instead of making a new clone: `bash scripts/reset-testrepo.sh testrepo` (also `testrepo2`, `testrepo3`; `BRANCH=fix/x` tests another local branch). It moves the old `data/` to `testrepo-backups/`, updates the code and keeps the CV in the inbox.

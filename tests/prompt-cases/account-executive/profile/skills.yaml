@@ -1,0 +1,6 @@
+- id: salesforce
+  name: Salesforce
+  proof: [acme-forecast]
+- id: negotiation
+  name: Negotiation
+  proof: [acme-upsell]

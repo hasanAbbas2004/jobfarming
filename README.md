@@ -98,6 +98,8 @@ uv run pytest
 
 The `/jobfarming` skill lives in `.claude/skills/jobfarming/`. Task prompts are Markdown files in its `prompts/` folder; anything that must be exact (validation, fact checks, rendering) lives in the Python package under `src/jobfarming/`.
 
+When you change a prompt, run the sample cases in [`tests/prompt-cases/`](tests/prompt-cases/README.md): three made-up people and jobs with the results to expect.
+
 ## License
 
 MIT. The job fetcher follows the design of career-ops, also MIT: see `THIRD_PARTY_NOTICES.md`.

@@ -1,0 +1,6 @@
+company: Globex
+role: Backend Engineer
+verdict: Go
+evidence: [Python, PostgreSQL, Docker, payment]
+# Terraform is in the profile as a skill with no proof: that is a gap, not evidence.
+gaps: [Kubernetes, Terraform]
