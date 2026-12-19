@@ -51,6 +51,15 @@ def test_a_role_lists_its_bullets_with_no_number(tmp_path):
     ("Trained two dozen people", True),
     ("Closed $1.2 million", True),
     ("Sold 2,024 seats", True),
+    ("Sold 2,024 seats in 2024", True),
+    ("Grew to 2,000 users by 2000", True),
+    ("Shipped it in 2024-03", False),
+    ("Ran operations since 03/2021", False),
+    ("Shipped it on 4 March 2024", False),
+    ("Modernised a 1990s system", False),
+    ("Shipped it on March 4, 2024", False),
+    ("Shipped it on 2024-03-04", False),
+    ("Shipped 14 services in March 2024", True),
 ])
 def test_a_year_or_a_digit_in_a_name_is_not_a_number(tmp_path, text, has_number):
     found = thin(tmp_path, experience=role(text.replace(",", "")) if "," not in text else role(f"'{text}'"),

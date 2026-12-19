@@ -485,3 +485,59 @@ def test_a_bullet_is_not_added_to_a_broken_role_and_the_problem_is_named(tmp_pat
 
     assert [(p.file, p.entry) for p in err.value.problems] == [("experience.yaml", entry)]
     assert (folder / "experience.yaml").read_text(encoding="utf-8") == experience
+
+
+def test_a_bullet_for_a_role_whose_other_bullet_is_broken_names_that_bullet(tmp_path):
+    write_profile(tmp_path, experience=EXPERIENCE.replace("text: Cut", "txt: Cut"))
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert {p.entry for p in err.value.problems} == {"saynt-signup"}
+
+
+@pytest.mark.parametrize("stray", ["-\n", "- oops\n", "- [a, b]\n"])
+def test_a_bullet_can_be_added_beside_a_stray_line(tmp_path, stray):
+    folder = write_profile(tmp_path, experience=stray + EXPERIENCE)
+
+    add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert (folder / "experience.yaml").read_text(encoding="utf-8").startswith(stray + EXPERIENCE)
+
+
+@pytest.mark.parametrize("skills, after", [
+    ("  - id: py\n    name: Py\n", "  - id: py\n    name: Py\n  - id: sql\n    name: SQL\n"),
+    ("# Mine\n[{id: py, name: Py}]  # so far\n", "# Mine\n[{id: py, name: Py}, {id: sql, name: SQL}]  # so far\n"),
+    ("# My skills\n[]  # none yet\n# the end\n", "# My skills\n- id: sql\n  name: SQL\n  # none yet\n# the end\n"),
+    ("[]", "- id: sql\n  name: SQL\n"),
+])
+def test_an_entry_can_be_added_however_the_list_is_written_and_comments_stay(tmp_path, skills, after):
+    folder = write_profile(tmp_path)
+    (folder / "skills.yaml").write_text(skills, encoding="utf-8")
+
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert (folder / "skills.yaml").read_text(encoding="utf-8") == after
+
+
+def test_an_entry_that_cannot_be_added_to_a_valid_file_says_to_add_it_by_hand(tmp_path):
+    folder = write_profile(tmp_path)
+    (folder / "skills.yaml").write_text("- {id: py, name: Py}\n...\n", encoding="utf-8")  # the YAML document ends there
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert "by hand" in err.value.problems[0].message
+
+
+@pytest.mark.parametrize("add", [
+    lambda root: add_bullet(root, "saynt", {"id": "saynt-x"}),
+    lambda root: add_entry(root, "experience", {"id": "acme"}),
+])
+def test_a_refused_entry_is_never_written_even_for_a_moment(tmp_path, monkeypatch, add):
+    valid_profile(tmp_path)
+    # Another program can lock the file between two writes, so a bad entry must not need a second one to be taken out.
+    monkeypatch.setattr("jobfarming.profile.os.replace", lambda *_: pytest.fail("the file was replaced"))
+
+    with pytest.raises(ProfileInvalid):
+        add(tmp_path)

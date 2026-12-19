@@ -6,7 +6,7 @@ The profile is the only source of facts for everything jobfarming writes, so an 
 
 ## 1. Read
 
-`docs/profile-format.md`, and `data/profile/experience.yaml`, `projects.yaml`, `stories.yaml` and `skills.yaml` where they exist. If there is no profile yet, say so and offer `import`: a bullet needs a role to go under.
+`docs/profile-format.md`, and every file in `data/profile/` except `contact.yaml` and `preferences.yaml`. If there is no profile yet, say so and offer `import`: a bullet needs a role to go under.
 
 If it is already in the profile, say where instead of saving it twice. If it adds a fact to an existing bullet or story (the number that was missing), offer to edit that entry instead.
 
@@ -17,7 +17,8 @@ If it is already in the profile, say where instead of saving it twice. If it add
 | Something they did or achieved | A bullet under the role, project or education entry it belongs to. The number stays in the bullet's text. |
 | An account with a situation, what they did **and** how it ended | A story (`kind: story`) |
 | A choice they made and why, and how it turned out | A story with `kind: key-decision` |
-| A certificate, a language, a skill | Its own section. A skill's `proof` names the entries that show it. If the skill is already there, add the ID to its `proof` in `skills.yaml` instead |
+| A certificate or a language | Its own section |
+| A skill | Edit `skills.yaml` yourself: add it under the comment line of the group it belongs to (a CV prints each group under its name), or add to its `proof` if it is already there. Then run `uv run jobfarming validate` |
 
 When it could be either, choose a bullet: it is what a CV uses. A note that is both gets a bullet now; offer the story afterwards.
 
