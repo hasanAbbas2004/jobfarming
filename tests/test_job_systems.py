@@ -490,3 +490,33 @@ def test_one_posting_is_asked_for_again_after_a_pause_when_its_system_is_busy(mo
 
     assert check_open(url) == Open()
     assert waits == [10.0]
+
+
+@pytest.mark.parametrize("url", ["https://globex.recruitee.com/o/backend-engineer", "https://apply.workable.com/globex/j/81B46579FE"])
+def test_an_outage_or_a_refusal_never_reads_as_closed(url):
+    assert isinstance(check_open(url, answering((410, b""))), Closed)
+    for status in (403, 429, 500, 503):
+        assert isinstance(check_open(url, answering((status, b"")), was_listed=True), Unreadable)
+
+
+def test_a_recruitee_posting_without_a_status_is_open():
+    data = json.loads(saved("recruitee-offer.json")[1])
+    data["offer"].pop("status", None)
+
+    assert check_open("https://globex.recruitee.com/o/backend-engineer", answering((200, json.dumps(data).encode()))) == Open()
+
+
+def test_a_teamtailor_job_is_closed_only_when_the_feed_lacks_it_and_its_page_is_gone():
+    gone = "https://globex.teamtailor.com/jobs/1-old-job"
+
+    for status in (404, 410):  # the whole feed is missing: that says nothing about one job
+        assert isinstance(check_open(gone, answering((status, b"")), was_listed=True), Unreadable)
+    assert isinstance(check_open(gone, answering(saved("teamtailor-feed.xml"), (410, b""))), Closed)
+
+
+@pytest.mark.parametrize("status, code", [(500, "S21"), (500, "S22"), (403, "S99")])
+def test_a_workday_error_that_isnt_its_word_for_gone_is_unreadable(status, code):
+    body = json.dumps({"errorCode": code, "message": "not found: Job_Posting_Anchor_ID=x"}).encode()
+    url = f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
+
+    assert isinstance(check_open(url, answering((status, body)), was_listed=True), Unreadable)

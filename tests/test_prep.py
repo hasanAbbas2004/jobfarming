@@ -97,6 +97,8 @@ def test_what_to_learn_is_every_gap_of_the_fit_report_and_nothing_else(profile):
     ({"revise": [{"evidence": {"text": "Raised renewals by 40%", "cites": ["acme-renewals"]}}]}, "revise[0].expect"),
     ({"learn": None}, "learn"),
     ({"learn": [{"gap": ["Outbound prospecting"], "advice": "Practise."}]}, "learn[0].gap"),
+    ({"learn": [{"gap": "Outbound prospecting"}]}, "learn[0].advice"),
+    ({"questions": [{"question": "Why?", "good_answer": ["A reason.", " "]}]}, "questions[0].good_answer[1]"),
     ({"questions": []}, "questions"),
     ({"questions": [{"question": "", "good_answer": ["A reason."]}]}, "questions[0].question"),
     ({"questions": [{"question": "Why?", "good_answer": []}]}, "questions[0].good_answer"),
@@ -127,3 +129,23 @@ def test_a_skill_without_proof_may_be_revised_by_name_but_never_claimed_as_used(
 def test_a_blank_line_about_the_user_fails(profile):
     blank = prep(revise=[{"evidence": {"text": " ", "cites": ["acme"]}, "expect": "How?"}])
     assert [place for place, _ in failures(check_prep(blank, FIT, profile))] == ["revise[0].evidence"]
+
+
+@pytest.mark.parametrize("source", ["job", "preferences"])
+def test_a_line_about_the_user_may_cite_only_the_profile(profile, source):
+    document = prep(revise=[{"evidence": {"text": "Backend Engineer", "cites": [source]}, "expect": "How?"}])
+
+    [(place, reasons)] = failures(check_prep(document, FIT, profile))
+
+    assert place == "revise[0].evidence" and reasons[0].startswith(f"cites `{source}`")
+
+
+def test_a_list_of_skills_without_proof_is_for_revising_only(tmp_path):
+    folder = tmp_path / "data" / "profile"
+    folder.mkdir(parents=True)
+    (folder / "skills.yaml").write_text("- {id: jira, name: Jira, proof: []}\n- {id: clickup, name: ClickUp, proof: []}\n", encoding="utf-8")
+    line = {"text": "Jira, ClickUp", "cites": ["jira", "clickup"]}
+    document = prep(revise=[{"evidence": line, "expect": "How?"}],
+                    questions=[{"question": "Why?", "good_answer": ["A reason."], "evidence": [line]}])
+
+    assert [place for place, _ in failures(check_prep(document, FIT, load_profile(tmp_path)))] == ["questions[0].evidence[0]"]

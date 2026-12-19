@@ -1609,3 +1609,55 @@ def test_prep_says_how_to_bring_back_a_missing_job_description(tmp_path, monkeyp
     assert main(["prep", str(folder)]) == 1
     assert capsys.readouterr().out == (f"[FAIL] {folder / 'description.txt'} doesn't exist. Save the job's description there again as text, "
                                        "then run this again.\n")
+
+
+def test_prep_reads_files_saved_with_a_bom(tmp_path, monkeypatch, capsys):
+    folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON), GOOD_REPORT)
+    write_prep(folder)
+    for name in ("fit.json", "prep.json"):
+        (folder / name).write_bytes(b"\xef\xbb\xbf" + (folder / name).read_bytes())
+
+    assert main(["prep", str(folder)]) == 0
+
+
+def test_prep_with_an_unknown_job_or_an_invalid_profile_says_so(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    capsys.readouterr()
+
+    assert main(["prep", "nobody"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL]")
+
+    (root / "data" / "profile" / "skills.yaml").write_text("- {id: python}\n", encoding="utf-8")
+    assert main(["prep", str(folder)]) == 1
+    assert "[FAIL]" in capsys.readouterr().out
+
+
+def test_an_answer_that_mixes_the_profile_with_the_job_or_the_preferences_fails(tmp_path, monkeypatch, capsys):
+    folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON, preferences="work_authorization: Authorized to work in Germany\n"))
+    (folder / "description.txt").write_text("Globex runs Kubernetes.\n", encoding="utf-8")
+    (folder / "answers.json").write_text(answers({"text": "I run Python on Kubernetes.", "cites": ["python", "job-description"]},
+                                                 {"text": "I write Python in Germany.", "cites": ["python", "preferences"]}), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "answers.json")]) == 1
+    out = capsys.readouterr().out
+    assert "cites `job-description` together with `python`" in out and "cites `preferences` together with `python`" in out
+
+
+def test_a_cover_letter_can_not_cite_the_job_description(tmp_path, monkeypatch, capsys):
+    folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON))
+    (folder / "cover.json").write_text(json.dumps({"paragraphs": [{"text": "I run Kubernetes.", "cites": ["job-description"]}]}), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["trace", str(folder / "cover.json")]) == 1
+    assert "only an application answer may cite `job-description`" in capsys.readouterr().out
+
+
+def test_an_answer_may_use_the_first_word_of_a_description_saved_with_a_bom(tmp_path, monkeypatch, capsys):
+    folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON))
+    (folder / "description.txt").write_text("Atlas is a payments platform.\n", encoding="utf-8-sig")
+    (folder / "answers.json").write_text(answers({"text": "I like what Atlas does.", "cites": ["job-description"]}), encoding="utf-8")
+
+    assert main(["trace", str(folder / "answers.json")]) == 0

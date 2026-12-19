@@ -240,3 +240,12 @@ def test_a_prep_document_shows_every_section_in_order_and_marks_what_comes_from_
 
 def test_a_prep_document_with_no_gaps_says_there_is_nothing_to_learn():
     assert "The fit report has no gaps." in render_prep({**PREP, "learn": []}, company="Acme", role="Dev")
+
+
+def test_a_prep_document_escapes_every_text():
+    text = "<b>x</b>"  # a gap's wording is copied from the job posting, which anyone may have written
+    line = {"text": text, "cites": [text]}
+    document = {"guidelines": [text], "prepare": [text], "revise": [{"evidence": line, "expect": text}],
+                "learn": [{"gap": text, "advice": text}], "questions": [{"question": text, "good_answer": [text], "evidence": [line]}]}
+
+    assert "<b>" not in render_prep(document, company=text, role=text)

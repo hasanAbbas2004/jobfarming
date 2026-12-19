@@ -565,3 +565,17 @@ def test_a_document_that_may_not_cite_the_job_description_says_where_it_can_be_c
     [result] = check_lines([Line("Globex runs Atlas.", ["job-description"])], profile(tmp_path))
 
     assert result.reasons[0] == "cites `job-description`, but only an application answer may cite `job-description`."
+
+
+def test_an_answer_line_can_not_mix_the_job_description_with_the_preferences(tmp_path):
+    [result] = check_lines([Line("Globex runs Atlas in Lisbon.", ["job-description", "preferences"])], profile(tmp_path),
+                           {"job-description": "Globex runs Atlas.", "preferences": "Lisbon"}, apart=("job-description", "preferences"))
+
+    assert result.status == "fail" and "together with `preferences`" in result.reasons[0]
+
+
+def test_a_valid_line_where_application_answers_would_not_print_it_fails(tmp_path):
+    line = {"text": "Led a team.", "cites": ["acme-team"]}
+    document = {"answers": [{"question": "Why?", "answer": [line], "note": line}], "summary": line}
+
+    assert {where for where, r in check_document(document, profile(tmp_path)) if r.status == "fail"} == {"answers[0].note", "summary"}

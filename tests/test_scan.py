@@ -569,3 +569,37 @@ def test_board_text_drops_invisible_and_direction_characters():
     board_json[0]["text"] = "Engi​neer‮ reversed⁦"
 
     assert read_board("https://jobs.lever.co/palantir", answering((200, json.dumps(board_json).encode()))).postings[0].role == "Engineer reversed"
+
+
+def test_a_change_to_one_posting_is_saved_when_the_ones_after_it_stay_the_same(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    rescan(root, "title_keywords: [data engineer]\n")
+
+    assert [e["filter"] for e in pipeline(root)] == ["skipped", "passed"]
+
+
+@pytest.mark.parametrize("preferences", ["blocked_companies:\n  - {name: Canonical, reason: Not now}\n", "max_years_required: 3\n"])
+def test_a_posting_passes_again_when_a_blocked_company_or_a_years_limit_is_lifted(tmp_path, preferences):
+    root = tracked(tmp_path, CANONICAL, preferences)
+    board = json.loads(saved("greenhouse-board.json")[1])
+    for job in board["jobs"]:
+        job["content"] = "<h3>Requirements</h3><ul><li>10+ years of professional experience</li></ul>"
+    answer = (200, json.dumps(board).encode())
+    scan(root, answering(answer), wait=lambda s: None, today=TODAY)
+    assert [e["filter"] for e in pipeline(root)] == ["skipped", "skipped"]
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("locations: [Remote]\n", encoding="utf-8")
+    report = scan(root, answering(answer), wait=lambda s: None, today=TODAY)
+
+    assert [e.filter for e in report.rechecked] == ["passed", "passed"]
+
+
+def test_plain_text_the_user_wrote_in_the_pipeline_is_kept(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    (root / "data" / "pipeline.yaml").write_text("- look at these later\n", encoding="utf-8")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == 2 and pipeline(root)[0] == "look at these later"
