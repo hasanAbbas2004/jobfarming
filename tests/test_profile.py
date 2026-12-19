@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from jobfarming.profile import ProfileInvalid, add_entry, load_profile, validate
+from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, load_profile, validate
 
 EXPERIENCE = """\
 - id: saynt
@@ -406,3 +406,138 @@ def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, messa
 
     assert [p.file for p in problems] == ["preferences.yaml"]
     assert problems[0].message.endswith(message)
+
+
+NEW_BULLET = {"id": "saynt-cost", "text": "Cut hosting cost 30%: moved to one region"}
+
+
+def test_a_bullet_is_added_after_the_last_one_of_its_role_and_nothing_else_changes(tmp_path):
+    later = "\n# An older role\n- id: acme\n  organization: Acme\n  start: 2020\n  end: 2023  # a guess\n  titles: [Analyst]\n"
+    folder = write_profile(tmp_path, experience=EXPERIENCE + later)
+
+    add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert (folder / "experience.yaml").read_text(encoding="utf-8") == (
+        EXPERIENCE + "    - id: saynt-cost\n      text: 'Cut hosting cost 30%: moved to one region'\n" + later)
+    assert [b.id for b in load_profile(tmp_path).get("saynt").bullets] == ["saynt-signup", "saynt-cost"]
+
+
+HEAD = "organization: Saynt AI\n  start: 2024-03\n  end: present\n  titles: [Founder]\n"
+OLD = "{id: saynt-signup, text: Cut signup}"
+
+
+@pytest.mark.parametrize("entry, had", [
+    (f"- id: saynt\n  {HEAD}", 0),
+    (f"- id: saynt\n  {HEAD}".rstrip("\n"), 0),  # no line break at the end of the file
+    (f"- id: saynt\n  bullets: []  # none yet\n  {HEAD}", 0),
+    (f"- id: saynt\n  {HEAD}  url:\n\n# the end\n", 0),
+    (f"- id: saynt\n  {HEAD}  bullets:\n  - {OLD}  # kept\n", 1),
+    (f"- id: saynt\n  {HEAD}  bullets: [{OLD}]\n", 1),
+    (f"- id: saynt\n  bullets:\n    - id: saynt-signup\n      text: |\n        Cut signup\n        a lot\n\n  {HEAD}", 1),
+    (f"- id: saynt\n  bullets:\n    - id: saynt-signup\n      text: Cut signup\n        a lot   # why\n    # more to come\n  {HEAD}", 1),
+    ("- {id: saynt, organization: Saynt AI, start: 2024-03, end: present, titles: [Founder]}\n", 0),
+    ("- {id: saynt, organization: Saynt AI, start: 2024-03, end: present, titles: [Founder], bullets: []}\n", 0),
+    (f"- {{id: saynt, organization: Saynt AI, start: 2024-03, end: present, titles: [Founder], bullets: [{OLD}]}}\n", 1),
+])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_bullet_can_be_added_however_the_role_is_written(tmp_path, entry, had, newline):
+    folder = write_profile(tmp_path)
+    path = folder / "experience.yaml"
+    path.write_bytes(("# My roles\n" + entry).replace("\n", newline).encode("utf-8"))
+    comments = path.read_text(encoding="utf-8").count("#")
+
+    add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    bullets = load_profile(tmp_path).get("saynt").bullets
+    assert len(bullets) == had + 1 and bullets[-1].model_dump() == NEW_BULLET
+    after = path.read_bytes().decode("utf-8")
+    assert after.count("#") == comments
+    assert after.count("\n") == after.count(newline)  # one kind of line break throughout
+
+
+def test_a_bullet_that_would_break_the_profile_is_refused_and_nothing_changes(tmp_path):
+    folder = valid_profile(tmp_path)
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_bullet(tmp_path, "saynt", {"id": "python", "text": "Used Python"})
+
+    assert "already used" in err.value.problems[0].message
+    assert (folder / "experience.yaml").read_text(encoding="utf-8") == EXPERIENCE
+
+
+def test_a_bullet_for_an_entry_that_cannot_hold_one_names_those_that_can(tmp_path):
+    valid_profile(tmp_path)
+
+    for entry_id in ("nobody", "python", "saynt-signup"):
+        with pytest.raises(ValueError, match="saynt"):
+            add_bullet(tmp_path, entry_id, NEW_BULLET)
+
+
+@pytest.mark.parametrize("experience, entry", [
+    ("- id: saynt\n  titles: [Founder\n", None),  # the file can't be read
+    (EXPERIENCE.split("  bullets:")[0] + "  bullets:\n", "saynt"),  # the role itself has a problem
+])
+def test_a_bullet_is_not_added_to_a_broken_role_and_the_problem_is_named(tmp_path, experience, entry):
+    folder = write_profile(tmp_path, experience=experience)
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert [(p.file, p.entry) for p in err.value.problems] == [("experience.yaml", entry)]
+    assert (folder / "experience.yaml").read_text(encoding="utf-8") == experience
+
+
+def test_a_bullet_for_a_role_whose_other_bullet_is_broken_names_that_bullet(tmp_path):
+    write_profile(tmp_path, experience=EXPERIENCE.replace("text: Cut", "txt: Cut"))
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert {p.entry for p in err.value.problems} == {"saynt-signup"}
+
+
+@pytest.mark.parametrize("stray", ["-\n", "- oops\n", "- [a, b]\n"])
+def test_a_bullet_can_be_added_beside_a_stray_line(tmp_path, stray):
+    folder = write_profile(tmp_path, experience=stray + EXPERIENCE)
+
+    add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert (folder / "experience.yaml").read_text(encoding="utf-8").startswith(stray + EXPERIENCE)
+
+
+@pytest.mark.parametrize("skills, after", [
+    ("  - id: py\n    name: Py\n", "  - id: py\n    name: Py\n  - id: sql\n    name: SQL\n"),
+    ("# Mine\n[{id: py, name: Py}]  # so far\n", "# Mine\n[{id: py, name: Py}, {id: sql, name: SQL}]  # so far\n"),
+    ("# My skills\n[]  # none yet\n# the end\n", "# My skills\n- id: sql\n  name: SQL\n  # none yet\n# the end\n"),
+    ("[]", "- id: sql\n  name: SQL\n"),
+])
+def test_an_entry_can_be_added_however_the_list_is_written_and_comments_stay(tmp_path, skills, after):
+    folder = write_profile(tmp_path)
+    (folder / "skills.yaml").write_text(skills, encoding="utf-8")
+
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert (folder / "skills.yaml").read_text(encoding="utf-8") == after
+
+
+def test_an_entry_that_cannot_be_added_to_a_valid_file_says_to_add_it_by_hand(tmp_path):
+    folder = write_profile(tmp_path)
+    (folder / "skills.yaml").write_text("- {id: py, name: Py}\n...\n", encoding="utf-8")  # the YAML document ends there
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert "by hand" in err.value.problems[0].message
+
+
+@pytest.mark.parametrize("add", [
+    lambda root: add_bullet(root, "saynt", {"id": "saynt-x"}),
+    lambda root: add_entry(root, "experience", {"id": "acme"}),
+])
+def test_a_refused_entry_is_never_written_even_for_a_moment(tmp_path, monkeypatch, add):
+    valid_profile(tmp_path)
+    # Another program can lock the file between two writes, so a bad entry must not need a second one to be taken out.
+    monkeypatch.setattr("jobfarming.profile.os.replace", lambda *_: pytest.fail("the file was replaced"))
+
+    with pytest.raises(ProfileInvalid):
+        add(tmp_path)

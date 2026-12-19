@@ -7,6 +7,7 @@ import pytest
 
 from jobfarming.cli import main
 from jobfarming.jobs import load_job
+from jobfarming.profile import load_profile
 
 
 def repo(tmp_path, monkeypatch, **profile_files):
@@ -1679,3 +1680,101 @@ def test_an_answer_may_use_the_first_word_of_a_description_saved_with_a_bom(tmp_
     (folder / "answers.json").write_text(answers({"text": "I like what Atlas does.", "cites": ["job-description"]}), encoding="utf-8")
 
     assert main(["trace", str(folder / "answers.json")]) == 0
+
+
+ACME = "- id: acme\n  organization: Acme\n  start: 2022-01\n  end: present\n  titles: [Analyst]\n  bullets:\n    - {id: acme-first, text: Cut costs 10%}\n"
+
+
+def log(root, entry, encoding="utf-8"):
+    file = root / "data" / "profile" / "_log.json"
+    file.write_text(entry if isinstance(entry, str) else json.dumps(entry), encoding=encoding)
+    return main(["log", "data/profile/_log.json"])
+
+
+def test_log_adds_a_bullet_to_a_role_and_shows_what_was_saved(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, {"under": "acme", "entry": {"id": "acme-signup", "text": "Cut signup time 40%"}}, encoding="utf-8-sig") == 0
+    assert capsys.readouterr().out == "[OK] Saved in experience.yaml, under `acme`:\n- id: acme-signup\n  text: Cut signup time 40%\n"
+    assert load_profile(root).get("acme-signup").text == "Cut signup time 40%"
+
+
+def test_log_adds_a_story_to_its_section(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    story = {"id": "outage", "kind": "key-decision", "role": "acme", "title": "Rolling back", "situation": "Errors rose.",
+             "action": "Rolled back first.", "result": "Service was back in 5 minutes."}
+    capsys.readouterr()
+
+    assert log(root, {"section": "stories", "entry": story}) == 0
+    assert capsys.readouterr().out.startswith("[OK] Saved in stories.yaml:\n- id: outage\n")
+    assert load_profile(root).get("outage").model_dump() == story
+
+
+@pytest.mark.parametrize("entry, says", [
+    ({"under": "acme", "entry": {"id": "acme-first", "text": "Again"}}, "already used"),
+    ({"under": "nobody", "entry": {"id": "x", "text": "Y"}}, "Use one of: acme"),
+    ({"section": "contact", "entry": {"id": "x"}}, "Use one of: summary, experience"),
+    ({"section": "stories", "entry": {"id": "x", "title": "Y"}}, "`situation`: this field is required"),
+    ({"section": "stories", "under": "acme", "entry": {"id": "x"}}, '"under"'),
+    ({"under": ["acme"], "entry": {"id": "x"}}, '"under"'),
+    ({"under": "acme", "entry": "Cut costs"}, '"under"'),
+    ({"under": "acme", "entry": {}}, "required"),
+    ("{not json", '"under"'),
+])
+def test_log_refuses_what_would_break_the_profile_and_changes_nothing(tmp_path, monkeypatch, capsys, entry, says):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, entry) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL]") and says in out, out
+    assert (root / "data" / "profile" / "experience.yaml").read_text(encoding="utf-8") == ACME
+    assert not (root / "data" / "profile" / "stories.yaml").exists()
+
+
+def test_log_saves_while_another_file_is_broken_and_says_so(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME, languages="- id: english\n")
+    capsys.readouterr()
+
+    assert log(root, {"under": "acme", "entry": {"id": "acme-signup", "text": "Cut signup time 40%"}}) == 0
+    assert "[NOTE] The profile has 2 problem(s) that were there before" in capsys.readouterr().out
+
+
+def test_log_with_no_file_says_so(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert main(["log", "nothing.json"]) == 1
+    assert capsys.readouterr().out.startswith("[FAIL] Can't read nothing.json")
+
+
+def test_thin_lists_each_thin_entry_and_says_when_there_are_none(tmp_path, monkeypatch, capsys):
+    full = "target_roles: [Analyst]\nlocations: [Remote]\nmin_salary: {amount: 1, currency: USD, period: year}\nwork_authorization: Any\n"
+    story = "- {id: s, kind: story, title: T, situation: S, action: A, result: Saved 3 days}\n"
+    root = repo(tmp_path, monkeypatch, experience=ACME, skills="- {id: excel, name: Excel}\n- {id: sql, name: SQL}\n", stories=story)
+    capsys.readouterr()
+
+    assert main(["thin"]) == 0
+    assert capsys.readouterr().out == (
+        "[THIN] skills.yaml: No proof. Which role, bullet or project shows each one? (excel, sql)\n"
+        "[THIN] preferences.yaml: Not set: target_roles, locations, min_salary, work_authorization. Jobs can't be judged against them.\n"
+        "2 thing(s) worth adding. None of them is an error.\n")
+
+    write = root / "data" / "profile"
+    (write / "skills.yaml").write_text("- {id: sql, name: SQL, proof: [acme]}\n", encoding="utf-8")
+    (write / "preferences.yaml").write_text(full, encoding="utf-8")
+    assert main(["thin"]) == 0
+    assert capsys.readouterr().out == "[OK] No thin entries.\n"
+
+
+def test_thin_with_no_profile_or_a_broken_one_says_what_to_do(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    capsys.readouterr()
+
+    assert main(["thin"]) == 0
+    assert "/jobfarming import" in capsys.readouterr().out
+
+    (root / "data" / "profile" / "skills.yaml").write_text("- {id: sql}\n", encoding="utf-8")
+    assert main(["thin"]) == 1
+    assert "jobfarming validate" in capsys.readouterr().out

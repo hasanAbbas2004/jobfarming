@@ -136,6 +136,22 @@ def _dates(text: str) -> tuple[dict[str, str], str]:
     return found, DATE.sub(PLACEHOLDER, text)
 
 
+YEAR_ALONE = re.compile(r"(?:19|20)\d\ds?")
+DAY = re.compile(  # the day of a full date: 4 March, 4th of March, March 4, 2024 and 2024-03-04
+    rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?={MONTH}\b)"
+    rf"|\b(?P<before>{MONTH})\s+\d{{1,2}}(?:st|nd|rd|th)?,?(?=\s+\d{{4}}\b)"
+    r"|(?<=\b\d{4}-\d\d)-\d\d\b",
+    re.IGNORECASE,
+)
+
+
+def has_count(text: str) -> bool:
+    """Whether the text holds a number that isn't part of a date: `40%`, `six` or `2,024`, but not `2024`, `1990s` or
+    `4 March 2024`."""
+    text = _dates(DAY.sub(lambda m: m["before"] or "", text))[1]
+    return NUMBER_WORD.search(text) is not None or any(not YEAR_ALONE.fullmatch(m.group(0)) for m in NUMBER.finditer(text))
+
+
 def _facts(text: str, title: bool = False) -> dict[str, str]:
     """The facts in a line: normalized form -> as written."""
     facts, text = _dates(text)

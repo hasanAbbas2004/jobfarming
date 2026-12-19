@@ -1,6 +1,6 @@
 ---
 name: jobfarming
-description: "jobfarming: build a traced career profile and turn it into tailored CVs, cover letters, application answers and technical interview prep for specific jobs. Use when the user types /jobfarming, or asks in this repo to set up jobfarming, check that it works, import their CV, add a job, track companies and scan their job boards for new postings, check fit, track where an application stands (\"I applied to Globex\", \"Acme rejected me\"), or prepare an application or interview."
+description: "jobfarming: build a traced career profile and turn it into tailored CVs, cover letters, application answers and technical interview prep for specific jobs. Use when the user types /jobfarming, or asks in this repo to set up jobfarming, check that it works, import their CV, log something they did at work (\"log this win\"), see what their profile is missing, add a job, track companies and scan their job boards for new postings, check fit, track where an application stands (\"I applied to Globex\", \"Acme rejected me\"), or prepare an application or interview."
 ---
 
 # /jobfarming
@@ -22,6 +22,8 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | `import` | Build the profile from the user's CV. Follow `prompts/import.md`. |
 | `check-import` | Run `uv run jobfarming check-import` and show each fact the profile has that the imported CV doesn't. Facts the user added themselves are fine; offer to fix any the import got wrong. |
 | `validate` | Run `uv run jobfarming validate` and show each problem with its file and entry. |
+| `log "..."` ("log this: cut signup time 40%", "I shipped the new billing today") | Save something that just happened at work as a new entry in the profile, asking one short question first if the result, the number or the role is missing. Follow `prompts/log.md`. |
+| `thin` or `gaps` ("what's missing from my profile?", "how do I make my profile stronger?") | Run `uv run jobfarming thin`. Show what it lists, the most recent roles first, and say it lists what to add, not errors. Then offer to fill one in: ask about one entry at a time, write only what the user answers (edit the entry in `data/profile/`, or add one as in `prompts/log.md`), never suggest a figure, and run `uv run jobfarming validate`. A bullet that honestly has no number can stay as it is. If the user means the gaps of one job ("what am I missing for Globex?"), show that job's fit report instead. |
 | `master-cv` | Write a general CV from the whole profile, trace-check every line and render it to PDF and HTML. Follow `prompts/master-cv.md`. |
 | `add-job` ("here's a job", a pasted job description, or a link to one posting) | Save the job and write its fit report: requirements with evidence or gaps, deal-breakers, verdict. Follow `prompts/add-job.md`. |
 | `add-company` ("track Globex", a link to a company's job board) and `scan` ("scan for jobs", "anything new?") | Track a company's job board, or scan every tracked board for new postings, summarise the best matches and add the ones the user picks. Follow `prompts/scan.md`. |
@@ -35,7 +37,7 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | `prep <job>` ("I have an interview at Globex", "help me prepare for Globex") | Write a prep document for the technical stage of one saved job: guidelines, what to prepare, revise and learn, and likely questions. Check it and render it in the job's folder. Follow `prompts/prep.md`. If the user says an interview was booked, record it with `status` first. |
 | Edit the profile ("change my title at Acme", "add Spanish") | Edit the files in `data/profile/` following `docs/profile-format.md`. Change only what was asked, never invent facts, then run `uv run jobfarming validate` and fix anything it reports. |
 
-More tasks arrive as they are built: log, thin entries, mock interview. If the user asks for one that isn't listed above, say it isn't available yet.
+One more task is being built: the mock interview. If the user asks for one that isn't listed above, say it isn't available yet.
 
 ## Rules that always apply
 
