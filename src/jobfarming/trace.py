@@ -280,6 +280,15 @@ def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None 
     return [_check(line, profile, extra_sources or {}, common, work, apart) for line in lines]
 
 
+def as_line(node) -> Line | None:
+    """A `{"text", "cites"}` object as a line, or None if it isn't exactly that."""
+    if not isinstance(node, dict) or set(node) != {"text", "cites"} or not isinstance(node["text"], str):
+        return None
+    if not isinstance(node["cites"], list) or not all(isinstance(c, str) for c in node["cites"]):
+        return None
+    return Line(node["text"], node["cites"])
+
+
 TITLE_FIELDS = {"headline", "title", "meta", "dates"}
 QUESTION_PLACE = re.compile(r"answers\[\d+\]\.question")
 

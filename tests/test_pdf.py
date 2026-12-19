@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from pypdf import PdfReader
@@ -110,3 +112,31 @@ def test_playwright_that_cant_start_is_reported_with_a_fix(tmp_path):
         assert done.returncode == 0, done.stderr
         assert "uv sync --reinstall-package playwright" in done.stdout
         assert "Traceback" not in done.stderr
+
+
+@pytest.mark.chromium
+def test_printing_runs_no_script_asks_for_nothing_and_tags_the_pdf():
+    asked = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        pdf = print_pdf(f'<p id="a">static</p><img src="http://127.0.0.1:{server.server_port}/x.png">'
+                        '<script>document.getElementById("a").textContent = "scripted"</script>')
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    reader = PdfReader(io.BytesIO(pdf))
+    assert asked == []
+    assert "static" in reader.pages[0].extract_text()
+    assert reader.trailer["/Root"]["/MarkInfo"]["/Marked"]

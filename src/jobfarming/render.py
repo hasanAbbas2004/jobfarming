@@ -190,3 +190,57 @@ def render_fit_report(report: dict, company: str, role: str, url: str | None = N
 </body>
 </html>
 """
+
+
+def render_prep(document: dict, company: str, role: str) -> str:
+    """A checked prep document as one HTML page to read in a browser. Lines from the profile are marked; the rest is
+    advice nothing was checked against, and the page says so."""
+    title = f"{escape(role)} at {escape(company)}"
+
+    def advice(texts: list) -> str:
+        return '<ul class="advice">\n' + "\n".join(f"<li>{escape(t)}</li>" for t in texts) + "\n</ul>"
+
+    def from_profile(line: dict) -> str:
+        cites = ", ".join(escape(c) for c in line["cites"])
+        return f'<p class="evidence"><span class="mark met">From your profile</span> {_text(line)} <span class="cites">({cites})</span></p>'
+
+    def cards(blocks: list[str]) -> str:
+        return '<ul class="requirements">\n' + "\n".join(f'<li class="requirement">{block}</li>' for block in blocks) + "\n</ul>"
+
+    revise = cards([f'{from_profile(i["evidence"])}\n<p><strong>Expect:</strong> {escape(i["expect"])}</p>' for i in document["revise"]])
+    learn = cards([f'<span class="mark gap">Gap</span> <strong>{escape(i["gap"])}</strong>\n<p>{escape(i["advice"])}</p>'
+                   for i in document["learn"]]) if document["learn"] else '<p class="none">The fit report has no gaps.</p>'
+    questions = cards([
+        f'<strong>{escape(q["question"])}</strong>\n<p>A good answer covers:</p>\n{advice(q["good_answer"])}'
+        + "".join(f"\n{from_profile(line)}" for line in q.get("evidence", []))
+        for q in document["questions"]
+    ])
+    sections = "\n".join(f"<section>\n<h2>{heading}</h2>\n{content}\n</section>" for heading, content in [
+        ("Guidelines", advice(document["guidelines"])),
+        ("Prepare beforehand", advice(document["prepare"])),
+        ("Revise from your profile", revise),
+        ("Learn", learn),
+        ("Likely questions", questions),
+    ])
+    css = (TEMPLATES / "fit.css").read_text(encoding="utf-8")
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Interview prep – {title}</title>
+<style>
+{css}</style>
+</head>
+<body>
+<main>
+<header>
+<p class="kicker">Interview prep: technical stage</p>
+<h1>{title}</h1>
+<p class="summary">Lines marked “From your profile” were checked against it. The rest is general advice that nothing was checked
+against: look up anything you would repeat as a fact.</p>
+</header>
+{sections}
+</main>
+</body>
+</html>
+"""

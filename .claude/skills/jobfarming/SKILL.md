@@ -32,9 +32,10 @@ jobfarming runs inside this repository. Run every command from the repo root wit
 | `cv <job>` ("a CV for the Globex job") | Write a CV tailored to one saved job, trace-check it and render it in the job's folder. Follow `prompts/cv.md`. |
 | `cover <job>` ("a cover letter for Globex") | Write a cover letter for one saved job, trace-check it and render it in the job's folder. Follow `prompts/cover.md`. |
 | `answers <job>` ("answer the Globex form", pasted form questions) | Answer the common application questions, and any the user pastes, for one saved job; trace-check them and write them as plain text. Follow `prompts/answers.md`. |
+| `prep <job>` ("I have an interview at Globex", "help me prepare for Globex") | Write a prep document for the technical stage of one saved job: guidelines, what to prepare, revise and learn, and likely questions. Check it and render it in the job's folder. Follow `prompts/prep.md`. If the user says an interview was booked, record it with `status` first. |
 | Edit the profile ("change my title at Acme", "add Spanish") | Edit the files in `data/profile/` following `docs/profile-format.md`. Change only what was asked, never invent facts, then run `uv run jobfarming validate` and fix anything it reports. |
 
-More tasks arrive as they are built: log, thin entries, interview prep, mock interview. If the user asks for one that isn't listed above, say it isn't available yet.
+More tasks arrive as they are built: log, thin entries, mock interview. If the user asks for one that isn't listed above, say it isn't available yet.
 
 ## Rules that always apply
 

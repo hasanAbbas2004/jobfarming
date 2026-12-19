@@ -1,7 +1,7 @@
 import re
 
 from jobfarming.profile import Contact, Link
-from jobfarming.render import render_answers, render_cover_letter, render_cv, render_fit_report
+from jobfarming.render import render_answers, render_cover_letter, render_cv, render_fit_report, render_prep
 
 CONTACT = Contact(
     name="Maya Lin",
@@ -209,3 +209,43 @@ def test_application_answers_are_plain_text_each_under_its_question_word_for_wor
         "(Max 200 words)\n"
         "\n"
         "I led six engineers.\n")
+
+
+PREP = {
+    "guidelines": ["Say the number <first>."],
+    "prepare": ["Read the customer stories."],
+    "revise": [{"evidence": {"text": "Raised renewals by 40% & more", "cites": ["acme-renewals"]}, "expect": "How you chose accounts."}],
+    "learn": [{"gap": "Outbound prospecting", "advice": "Practise an opening."}],
+    "questions": [{"question": "How do you open a cold call?", "good_answer": ["A reason that is about them."]},
+                  {"question": "How do you keep an account?", "good_answer": ["The real reason first."],
+                   "evidence": [{"text": "I raised renewals.", "cites": ["acme-renewals"]}]}],
+}
+
+
+def test_a_prep_document_shows_every_section_in_order_and_marks_what_comes_from_the_profile():
+    html = render_prep(PREP, company="A&B <Co>", role="Account Executive")
+
+    in_order = [
+        "Account Executive at A&amp;B &lt;Co&gt;", "general advice", "Guidelines", "Say the number &lt;first&gt;.", "Prepare beforehand",
+        "Read the customer stories.", "Revise from your profile", "Raised renewals by 40% &amp; more", "(acme-renewals)", "How you chose accounts.",
+        "Learn", "Outbound prospecting", "Practise an opening.", "Likely questions", "How do you open a cold call?", "A reason that is about them.",
+        "How do you keep an account?", "The real reason first.", "I raised renewals.",
+    ]
+    body = html[html.index("<main>"):]
+    places = [body.index(text) for text in in_order]
+    assert places == sorted(places)
+    assert "<Co>" not in html and "<first>" not in html
+    assert body.count('<span class="mark met">From your profile</span>') == 2
+
+
+def test_a_prep_document_with_no_gaps_says_there_is_nothing_to_learn():
+    assert "The fit report has no gaps." in render_prep({**PREP, "learn": []}, company="Acme", role="Dev")
+
+
+def test_a_prep_document_escapes_every_text():
+    text = "<b>x</b>"  # a gap's wording is copied from the job posting, which anyone may have written
+    line = {"text": text, "cites": [text]}
+    document = {"guidelines": [text], "prepare": [text], "revise": [{"evidence": line, "expect": text}],
+                "learn": [{"gap": text, "advice": text}], "questions": [{"question": text, "good_answer": [text], "evidence": [line]}]}
+
+    assert "<b>" not in render_prep(document, company=text, role=text)
