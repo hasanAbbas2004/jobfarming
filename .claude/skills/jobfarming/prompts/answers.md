@@ -6,7 +6,7 @@ Answer the questions on a job's application form from the user's profile, check 
 
 ## 1. Pick the job
 
-As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/`, get it a checked fit report if it has none, and if the verdict is Skip, say why and ask whether to go ahead anyway.
+As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/`, get it a checked fit report if it has none, and if the verdict is Skip, say why and ask whether to go ahead anyway, unless they already said yes for this job.
 
 ## 2. Check the profile
 
@@ -48,7 +48,7 @@ Leave these out, and tell the user to answer them themselves: questions about he
   - `job-description`: what the description says about the company, the team or the work. A line that cites it is about the **job**, so it can't also cite the profile. It may say what draws the user to the job only if they told you; it must never say or suggest that the user has done, used or known anything in it. Use only what the description says, never what you know about the company from elsewhere.
   - `preferences`: only the user's locations, work authorization and minimum salary. A line that cites it can't also cite the profile. Use it only for a question that asks exactly that. Before answering a salary question, ask the user what figure to give: the minimum is the least they'd accept, not what to ask for.
 - **Don't invent a motive.** "I've admired Globex for years" and "what draws me is the ownership" are claims about the user. Nothing in the profile or the job says what the user feels, so **never write what draws, excites or interests them unless they told you**. If they skipped the question, say what the job is, in one line, and what they have done that matches it, in another: the match is the reason.
-- **Answer the question asked, first sentence first.** 60 to 150 words each unless the form sets a limit; shorter is fine. For "describe a time" questions: the situation, what the user did, the result.
+- **Answer the question asked, first sentence first.** 60 to 150 words each unless the form sets a limit; shorter is fine, even under 60. If two questions would tell the same story, use another entry for one of them, or a different part of it. For "describe a time" questions: the situation, what the user did, the result.
 - **Never cover a gap.** If a question asks about something the fit report marks as a gap, don't imply the user has it. Leave the question out and tell the user (section 6).
 - **Tense** as in section 4 of `prompts/master-cv.md`: anything finished is in the past tense.
 

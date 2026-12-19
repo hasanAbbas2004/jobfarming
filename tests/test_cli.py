@@ -893,7 +893,7 @@ def test_filters_with_none_set_or_none_failed_says_the_job_passes(tmp_path, monk
     capsys.readouterr()
 
     assert main(["filters", "globex-backend-engineer"]) == 0
-    assert capsys.readouterr().out == "[OK] The job passes your search filters.\n"
+    assert capsys.readouterr().out == "[OK] The job passes your search filters. Deal-breakers such as location and pay are judged in the fit report.\n"
 
 
 def test_filters_says_what_it_cant_read_and_how_to_fix_it(tmp_path, monkeypatch, capsys):

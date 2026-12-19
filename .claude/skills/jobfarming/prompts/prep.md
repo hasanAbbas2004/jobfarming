@@ -8,7 +8,7 @@ Write what the user should prepare, revise, learn and practise before the techni
 
 ## 1. Pick the job
 
-As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/` and get it a checked fit report if it has none. If the verdict is Skip, say why and ask whether to go ahead anyway, unless the user already has an interview there.
+As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/` and get it a checked fit report if it has none. If the verdict is Skip, say why and ask whether to go ahead anyway, unless the user already has an interview there or already said yes for this job.
 
 ## 2. Check the profile
 
@@ -26,7 +26,7 @@ Every file in `data/profile/`, the job's `fit.json` and `description.txt`, and i
   "prepare": ["Read two of the company's customer stories, and note who buys and why."],
   "revise": [
     {"evidence": {"text": "Raised renewals by 40% at Acme Corp by calling every account a quarter early", "cites": ["acme", "acme-renewals"]},
-     "expect": "How you chose which accounts to call first, and how you measured the 40%."}
+     "expect": "How you chose which accounts to call first, and how the figure was measured."}
   ],
   "learn": [
     {"gap": "Outbound prospecting", "advice": "Learn the parts of a cold call opening, and practise one aloud for this company's buyers. If asked, say plainly that your experience is with existing accounts."}

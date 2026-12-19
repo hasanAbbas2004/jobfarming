@@ -565,7 +565,7 @@ def _filters(root: Path, job: str) -> int:
         else:
             print(f"[WARN] {hit.reason}")
     if not hits:
-        print("[OK] The job passes your search filters.")
+        print("[OK] The job passes your search filters. Deal-breakers such as location and pay are judged in the fit report.")
     return 0
 
 
