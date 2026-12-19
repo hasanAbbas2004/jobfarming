@@ -24,6 +24,8 @@ Every file in `data/profile/` (stories are often the best source for "describe a
 
 Leave these out, and tell the user to answer them themselves: questions about health, disability, ethnicity, gender, religion, age, criminal record or anything similar; legal declarations and consent boxes; and any question the profile can't answer (section 6).
 
+**Ask for their reason.** "Why this company?" and "Why this role?" need something only the user knows. Unless they already said it, or the answers are already there, ask once, in one short message: "What draws you to <company>, and to this role? A few words each is enough, or say skip." Then write, whatever they reply.
+
 ## 5. Write `data/jobs/<folder>/answers.json`
 
 ```json
@@ -32,7 +34,7 @@ Leave these out, and tell the user to answer them themselves: questions about he
     {
       "question": "Why this company?",
       "answer": [
-        {"text": "Globex is rebuilding invoicing for small banks, and that is the kind of product I want to work on.", "cites": ["job", "job-description"]},
+        {"text": "Globex is rebuilding invoicing for small banks, and that is close to the invoicing work I do now.", "cites": ["job", "job-description"]},
         {"text": "At Acme Corp I rebuilt the invoicing service in Python and cut billing errors by 40%.", "cites": ["acme", "acme-billing"]}
       ]
     }
@@ -43,9 +45,9 @@ Leave these out, and tell the user to answer them themselves: questions about he
 - **Each line is one paragraph,** `{"text", "cites"}`. Facts are locked as in section 4 of `prompts/master-cv.md`: every number, date, name, title, tool and organization must be in what the line cites; a skill backs a claim about work only with an entry in its `proof`. Every line cites something, even a plain "Yes": unlike in a cover letter, a line with no cites fails.
 - **What a line may cite besides profile entries:**
   - `job`: the company's name and the job title, nothing else.
-  - `job-description`: what the description says about the company, the team or the work. A line that cites it is about the **job**, so it can't also cite the profile. It may say what draws the user to the job; it must never say or suggest that the user has done, used or known anything in it. Use only what the description says, never what you know about the company from elsewhere.
+  - `job-description`: what the description says about the company, the team or the work. A line that cites it is about the **job**, so it can't also cite the profile. It may say what draws the user to the job only if they told you; it must never say or suggest that the user has done, used or known anything in it. Use only what the description says, never what you know about the company from elsewhere.
   - `preferences`: only the user's locations, work authorization and minimum salary. A line that cites it can't also cite the profile. Use it only for a question that asks exactly that. Before answering a salary question, ask the user what figure to give: the minimum is the least they'd accept, not what to ask for.
-- **Don't invent a motive.** "I've admired Globex for years" is a claim about the user. Tie the reason to what the description says and what the profile shows the user has done.
+- **Don't invent a motive.** "I've admired Globex for years" and "what draws me is the ownership" are claims about the user. Nothing in the profile or the job says what the user feels, so **never write what draws, excites or interests them unless they told you**. If they skipped the question, say what the job is, in one line, and what they have done that matches it, in another: the match is the reason.
 - **Answer the question asked, first sentence first.** 60 to 150 words each unless the form sets a limit; shorter is fine. For "describe a time" questions: the situation, what the user did, the result.
 - **Never cover a gap.** If a question asks about something the fit report marks as a gap, don't imply the user has it. Leave the question out and tell the user (section 6).
 - **Tense** as in section 4 of `prompts/master-cv.md`: anything finished is in the past tense.
@@ -60,4 +62,4 @@ Run `uv run jobfarming render data/jobs/<folder>/answers.json`. It writes `answe
 
 ## 8. Hand over
 
-Tell the user where the answers are (`data/jobs/<folder>/answers.txt`), which questions were left out and why, and anything in `answers-needs-your-input.txt`. Ask them to read every answer before pasting it, above all the lines about why they want this job: only they know if that is true. Offer to answer more questions if they paste them. jobfarming never fills in or submits a form.
+Tell the user where the answers are (`data/jobs/<folder>/answers.txt`), which questions were left out and why, and anything in `answers-needs-your-input.txt`. Ask them to read every answer before pasting it, above all the lines about why they want this job, and say so if they gave you no reason of their own: those answers are stronger with one. Offer to answer more questions if they paste them. jobfarming never fills in or submits a form.
