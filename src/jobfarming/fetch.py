@@ -66,6 +66,8 @@ def _urlopen(url: str, data: bytes | None = None, *, max_bytes: int = MAX_BYTES,
             return e.code, e.read(100_000)  # an error is short; Workday's says why a posting is gone
         except (OSError, http.client.HTTPException):
             return e.code, b""
+    except UnicodeError as e:  # a part of the host name is too long, or empty
+        raise OSError("the address isn't valid") from e
     except urllib.error.URLError as e:
         if isinstance(e.reason, TimeoutError):  # urllib wraps a timeout while connecting: raise it as one, like a read timeout
             raise e.reason from e
@@ -192,8 +194,7 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
     title, company = read.title, read.company
     if not isinstance(title, str) or not title.strip() or not read.text.strip():
         return _Blank(f"{name} gave this posting no title or description.")
-    company = company.strip() if isinstance(company, str) and company.strip() else None
-    return Fetched(title.strip(), company, with_meta(read.text, read.meta), name, listed=read.listed)
+    return Fetched(one_line(title), one_line(company) or None, with_meta(read.text, read.meta), name, listed=read.listed)
 
 
 def _page_gone(url: str, opener: Opener) -> bool:

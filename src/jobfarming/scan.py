@@ -87,6 +87,8 @@ def _read_companies(path: Path) -> tuple[list | None, str]:
         companies = YAML().load(text) if text.strip() else None
     except YAMLError as e:
         raise ScanError(_yaml_problem("data/companies.yaml", e, ENTRY_FIX)) from e
+    except ValueError as e:
+        raise ScanError(_bad_date("data/companies.yaml", e)) from e
     if companies is not None and not isinstance(companies, list):
         raise ScanError(f"data/companies.yaml should be a list of companies. {ENTRY_FIX}")
     return companies, text
@@ -113,6 +115,11 @@ def _company(entry) -> tuple[str, str, str | None]:
     return name, link, None
 
 
+def _bad_date(file: str, error: ValueError) -> str:
+    """ruamel reads `2024-02-30` as a date that can't be built."""
+    return f"{file} has a date that doesn't exist ({error}). Write dates as 2026-12-15, then run this again."
+
+
 def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
     """What is wrong in a YAML file the user edits by hand, and where to look."""
     mark = getattr(error, "problem_mark", None)
@@ -131,6 +138,8 @@ def _load_pipeline(path: Path) -> CommentedSeq:
         entries = YAML().load(text) if text.strip() else None
     except YAMLError as e:
         raise ScanError(_yaml_problem("data/pipeline.yaml", e, f"Fix it, {start_over}")) from e
+    except ValueError as e:
+        raise ScanError(_bad_date("data/pipeline.yaml", e)) from e
     if entries is None:
         return CommentedSeq()
     if not isinstance(entries, list):

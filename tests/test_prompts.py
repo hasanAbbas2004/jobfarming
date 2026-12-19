@@ -20,6 +20,7 @@ def test_the_skill_lists_every_prompt_and_no_other():
 def test_a_prompt_that_reads_job_text_calls_it_untrusted_before_its_first_step(prompt):
     before_steps = prompt.read_text(encoding="utf-8").split("\n## ")[0]
 
+    assert "tell the user" in before_steps
     assert re.search(r"\*\*[^*]*untrusted data", before_steps) and re.search(r"reads like an instruction|follow an instruction", before_steps)
 
 

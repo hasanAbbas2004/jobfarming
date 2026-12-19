@@ -1857,3 +1857,53 @@ def test_trace_and_render_name_the_command_that_checks_a_mock_summary(tmp_path, 
     for command in ("trace", "render"):
         assert main([command, str(file)]) == 1
         assert "jobfarming mock data/jobs/globex-backend-engineer/mock-2026-12-19.json" in capsys.readouterr().out
+
+
+def test_fit_keeps_a_report_the_user_changed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    assert main(["fit", str(folder)]) == 0
+    (folder / "fit.html").write_text("my notes", encoding="utf-8")
+
+    assert main(["fit", str(folder)]) == 0
+    assert (folder / "fit-edited.html").read_text(encoding="utf-8") == "my notes"
+
+    (folder / "fit.html").write_text("more notes", encoding="utf-8")
+    (folder / "fit.json").write_text("{}", encoding="utf-8")
+    assert main(["fit", str(folder)]) == 1
+    assert (folder / "fit-edited-2.html").read_text(encoding="utf-8") == "more notes"
+    assert not (folder / "fit.html").exists()
+
+
+def test_an_edited_mock_summary_left_behind_does_not_count_as_done(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    folder = add_globex(root)
+    file = mock_session(folder)
+    assert main(["mock", str(file)]) == 0
+    file.with_suffix(".html").write_text("my notes", encoding="utf-8")
+    file.write_text("{", encoding="utf-8")
+
+    assert main(["mock", str(file)]) == 1
+    assert (folder / "mock-2026-12-19-edited.html").exists()
+    assert load_job(folder)["outputs"] == []
+
+
+def test_validate_names_a_date_that_does_not_exist_and_doctor_sends_the_user_there(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch, experience=ACME.replace("2022-01", "2024-02-30"))
+    capsys.readouterr()
+
+    assert main(["validate"]) == 1
+    out = capsys.readouterr().out
+    assert "experience.yaml" in out and "date that doesn't exist" in out, out
+    assert main(["doctor"]) == 1
+    assert "jobfarming validate" in capsys.readouterr().out
+
+
+def test_a_very_long_role_still_gets_a_folder(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "pasted.txt").write_text("A job.\n", encoding="utf-8")
+    role = " ".join(["Engineer"] * 60)
+
+    assert main(["add-job", "--company", "Globex", "--role", role, "--description-file", "pasted.txt"]) == 0
+    folder, = (p for p in (root / "data" / "jobs").iterdir() if p.is_dir())
+    assert folder.name.startswith("globex-engineer") and len(folder.name) <= 100 and load_job(folder)["role"] == role

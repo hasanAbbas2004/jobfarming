@@ -34,7 +34,7 @@ Leave these out, and tell the user to answer them themselves: questions about he
     {
       "question": "Why this company?",
       "answer": [
-        {"text": "Globex is rebuilding invoicing for small banks, and that is close to the invoicing work I do now.", "cites": ["job", "job-description"]},
+        {"text": "Globex is rebuilding invoicing for small banks.", "cites": ["job", "job-description"]},
         {"text": "At Acme Corp I rebuilt the invoicing service in Python and cut billing errors by 40%.", "cites": ["acme", "acme-billing"]}
       ]
     }

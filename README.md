@@ -100,8 +100,8 @@ Each check prints `[ok]` or `[FAIL]` with the fix. The command exits with an err
 **What leaves your machine.**
 
 - Your profile leaves only through your own Claude Code session: what Claude reads to do a task goes to Anthropic, under your account's terms. jobfarming has no server, no account and no tracking, and makes no AI calls of its own.
-- When you add a job by link, or check whether it is still open, the job system it is on is asked for that posting and receives nothing about you. For a link on any other site, Claude fetches the page.
-- A scan asks each tracked company's job system for its open jobs, and sends nothing about you or what you are looking for.
+- When you add a job by link, or check whether it is still open, the job system it is on is asked for that posting and receives nothing about you. For a link on any other site, or when the job system can't give the posting, Claude fetches the page.
+- Tracking a company or scanning asks its job system for its open jobs, and sends nothing about you or what you are looking for.
 - Setup downloads the Python packages and Chromium. PDFs are printed on your machine, offline.
 
 **Nothing is sent for you.** jobfarming never submits an application, fills in a form or sends a message. You read what it wrote and deliver it yourself.

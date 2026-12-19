@@ -349,3 +349,17 @@ def test_a_state_file_that_cant_be_written_is_left_as_it_was_with_no_leftovers(t
 
     assert (job.folder / "state.yaml").read_bytes() == before
     assert sorted(p.name for p in job.folder.iterdir()) == ["description.txt", "state.yaml"]
+
+
+@pytest.mark.parametrize("first, second, same", [
+    ("https://careers.globex.com/#/jobs/1", "https://careers.globex.com/#/jobs/2", False),
+    ("https://careers.globex.com/#!/jobs/1", "https://careers.globex.com/#!/jobs/1", True),
+    ("https://careers.globex.com/vacancy?ref=101", "https://careers.globex.com/vacancy?ref=102", False),
+    ("https://careers.globex.com/jobs/1?ref=linkedin&source=feed", "https://careers.globex.com/jobs/1#apply", True),
+])
+def test_two_links_name_the_same_posting_only_if_nothing_that_tells_jobs_apart_differs(tmp_path, first, second, same):
+    add_job(tmp_path, "Globex", "Engineer", "One job.", url=first)
+
+    other = add_job(tmp_path, "Globex", "Accountant", "Another job.", url=second)
+
+    assert other.created is not same

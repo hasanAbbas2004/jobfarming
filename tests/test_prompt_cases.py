@@ -53,22 +53,26 @@ def fit(**changes):
 
 @pytest.mark.parametrize("report, letter, says", [
     (fit(), "I keep customers.", None),
-    (fit(verdict="Go"), "I keep customers.", "the verdict is Go, not Maybe"),
+    (fit(verdict="Skip"), "I keep customers.", "the verdict is Skip, not Maybe"),
     (fit(requirements=fit()["requirements"][:4]), "I keep customers.", "no gap names `MEDDIC`"),
     (fit(), "I am a certified hooli partner.", "`Certified Hooli Partner` is in cover.json"),
     (fit(), "I keep 900 customers.", "cover.json"),
+    ({"verdict": "Maybe"}, "I keep customers.", "fit.json fails its check"),
+    ("{not json", "I keep customers.", "fit.json fails its check"),
 ])
 def test_check_names_what_does_not_match(tmp_path, report, letter, says):
     folder = tmp_path / "copy"
     assert run("start", "account-executive", "--folder", folder)[0] == 0
     job = add_job(folder, "Hooli", "Account Executive", (ROOT / "tests/prompt-cases/account-executive/job.txt").read_text(encoding="utf-8")).folder
-    (job / "fit.json").write_text(json.dumps(report), encoding="utf-8")
+    (job / "fit.json").write_text(report if isinstance(report, str) else json.dumps(report), encoding="utf-8")
     (job / "cover.json").write_text(json.dumps({"paragraphs": [{"text": letter, "cites": ["acme"]}]}), encoding="utf-8")
 
     code, out = run("check", "account-executive", "--folder", folder)
 
     assert (code == 0) is (says is None), out
     assert says is None or says in out, out
+    assert "Not made, so not checked: answers.json, cv.json, mock-<date>.json, prep.json" in out
+    assert "matches" not in out
 
 
 def test_check_before_the_job_was_added_says_what_to_do(tmp_path):

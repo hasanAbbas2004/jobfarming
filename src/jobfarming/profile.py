@@ -203,6 +203,9 @@ def _read(path: Path, problems: list[Problem], draft: str | None = None):
     except OSError as e:
         problems.append(Problem(path.name, None, f"This file can't be read ({e.strerror})."))
         return None
+    except ValueError as e:  # ruamel reads `2024-02-30` as a date that can't be built
+        problems.append(Problem(path.name, None, f"This file has a date that doesn't exist ({e}). Write dates as 2024-02, or just 2024."))
+        return None
     except YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark else ""

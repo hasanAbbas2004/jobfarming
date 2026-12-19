@@ -44,7 +44,32 @@ def check(case: str, folder: Path) -> int:
     if not (job / "fit.json").is_file():
         print(f"[FAIL] {job} has no fit report. Run `/jobfarming add-job` in {folder} first.")
         return 1
-    report = json.loads((job / "fit.json").read_text(encoding="utf-8-sig"))
+    wrong = recheck(folder, job, job / "fit.json")
+    if not wrong:  # only a report that passes its own check has the fields compared here
+        wrong = compare(json.loads((job / "fit.json").read_text(encoding="utf-8-sig")), expected)
+
+    made = [p for p in sorted(job.iterdir()) if p.suffix in (".json", ".txt") and p.name != "description.txt"]
+    for path in made:
+        text = path.read_text(encoding="utf-8-sig").lower()
+        wrong += [f"`{words}` is in {path.name}" for words in expected.get("never", []) if words.lower() in text]
+        if path.suffix == ".json" and path.name != "fit.json":
+            wrong += recheck(folder, job, path)
+    for problem in wrong:
+        print(f"[FAIL] {problem}")
+    names = [p.name for p in made]
+    missing = [n for n in ("answers.json", "cv.json", "cover.json", "prep.json") if n not in names]
+    missing += [] if any(n.startswith("mock-") for n in names) else ["mock-<date>.json"]
+    if missing:
+        print(f"[NOTE] Not made, so not checked: {', '.join(sorted(missing))}.")
+    if wrong:
+        print(f"{len(wrong)} thing(s) don't match.")
+    else:
+        print(f"[OK] {f'{case} matches' if not missing else 'Nothing wrong so far'}. Checked: {', '.join(names)}.")
+    return 1 if wrong else 0
+
+
+def compare(report: dict, expected: dict) -> list[str]:
+    """Where a fit report differs from the expected results."""
     wrong = []
     if report["verdict"] != expected["verdict"]:
         wrong.append(f"the verdict is {report['verdict']}, not {expected['verdict']}")
@@ -54,17 +79,7 @@ def check(case: str, folder: Path) -> int:
         wrong += [f"{what} `{word}`" for word in expected.get(kind, []) if not any(word.lower() in r for r in requirements[kind])]
     broken = [b["preference"] for b in report["deal_breakers"]]
     wrong += [f"no deal-breaker for `{name}`" for name in expected.get("deal_breakers", []) if name not in broken]
-
-    made = [p for p in sorted(job.iterdir()) if p.suffix in (".json", ".txt") and p.name != "description.txt"]
-    for path in made:
-        text = path.read_text(encoding="utf-8-sig").lower()
-        wrong += [f"`{words}` is in {path.name}" for words in expected.get("never", []) if words.lower() in text]
-        if path.suffix == ".json":
-            wrong += recheck(folder, job, path)
-    for problem in wrong:
-        print(f"[FAIL] {problem}")
-    print(f"{len(wrong)} thing(s) don't match." if wrong else f"[OK] {case} matches. Checked: {', '.join(p.name for p in made)}.")
-    return 1 if wrong else 0
+    return wrong
 
 
 def recheck(folder: Path, job: Path, path: Path) -> list[str]:

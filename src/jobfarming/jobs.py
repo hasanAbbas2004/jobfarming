@@ -35,9 +35,9 @@ def jobs_folder(root: Path) -> Path:
 
 
 def slug_for(company: str, role: str) -> str:
-    """A folder name from company and role: lowercase ASCII words joined by hyphens."""
+    """A folder name from company and role: lowercase ASCII words joined by hyphens, short enough for any disk."""
     text = unicodedata.normalize("NFKD", f"{company} {role}").encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:100].rstrip("-")
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
@@ -134,7 +134,12 @@ def _saved_url(folder: Path):
         return None
 
 
-_TRACKING = re.compile(r"utm_.*|gh_src|ref|source|src|lever-(source|origin)|trk|trackingid", re.IGNORECASE)
+_TRACKING = re.compile(r"utm_.*|gh_src|lever-(source|origin)|trk|trackingid", re.IGNORECASE)
+_MAYBE_TRACKING = re.compile(r"ref|source|src", re.IGNORECASE)  # `ref=linkedin` is tracking, `ref=101` names the job
+
+
+def _tells_jobs_apart(key: str, value: str) -> bool:
+    return not _TRACKING.fullmatch(key) and not (_MAYBE_TRACKING.fullmatch(key) and not re.search(r"\d", value))
 
 
 def posting_key(url) -> str:
@@ -158,8 +163,9 @@ def posting_key(url) -> str:
     gh_jid = dict(query).get("gh_jid", "")
     if re.fullmatch(r"[0-9]+", gh_jid):
         return greenhouse_key(gh_jid)
-    kept = sorted((k, v) for k, v in query if not _TRACKING.fullmatch(k))
-    return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "")
+    kept = sorted((k, v) for k, v in query if _tells_jobs_apart(k, v))
+    route = f"#{parts.fragment}" if parts.fragment.startswith(("/", "!")) else ""  # a one-page site's address for the job
+    return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "") + route
 
 
 def _free_or_interrupted_save(folder: Path, description: str) -> bool:

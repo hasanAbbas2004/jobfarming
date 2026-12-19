@@ -432,6 +432,10 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
     except JobError as e:
         print(f"[FAIL] {e}")
         return 1
+    except OSError as e:
+        print(f"[FAIL] Can't save the job in {e.filename or root / 'data' / 'jobs'} ({e.strerror}). Check that the folder can be written to "
+              "and the disk isn't full, then run this again.")
+        return 1
     if job.created:
         print(f"Saved the job in {job.folder}")
         return 0
@@ -617,11 +621,12 @@ def _fit(root: Path, job: str) -> int:
             print(f"[FAIL] Not rendered{removed}: fix the problems above in fit.json, then run this again.")
         else:
             reasons = {h.preference: h.reason for h in hits}
-            out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url"), reasons), encoding="utf-8")
+            page = render_fit_report(report, state["company"], state["role"], state.get("url"), reasons)
+            _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
             passed = True
         record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
         if not passed:
-            out.unlink(missing_ok=True)  # an old report would no longer match fit.json
+            _clear(out)  # an old report would no longer match fit.json
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
@@ -810,7 +815,7 @@ def _mock(root: Path, file: str) -> int:
             _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
         else:
             _clear(out)
-        record_output(folder, "mock", done=any(folder.glob("mock-*.html")))
+        record_output(folder, "mock", done=any(MOCK_FILE.fullmatch(p.with_suffix(".json").name) for p in folder.glob("mock-*.html")))
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
