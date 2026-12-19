@@ -1,5 +1,6 @@
 """Profile store: load, validate and add to the user's profile in data/profile/."""
 
+import copy
 import io
 import os
 import re
@@ -394,8 +395,8 @@ def _comments(root: Path) -> list[str]:
     return [m.group(1).strip() for text in texts for m in COMMENT.finditer(text) if m.group(1).strip()]
 
 
-def add_entry(root: Path, section: str, data: dict) -> None:
-    """Append one entry to a list section, keeping the file's existing text and comments.
+def add_entry(root: Path, section: str, data: dict) -> str:
+    """Append one entry to a list section, keeping the file's existing text and comments. Returns the section.
 
     Raises ProfileInvalid, and leaves the file untouched, if the entry adds any problem.
     """
@@ -409,9 +410,14 @@ def add_entry(root: Path, section: str, data: dict) -> None:
         raise ProfileInvalid(file_level)
     old_bytes = path.read_bytes() if path.exists() else None
     old_text = old_bytes.decode("utf-8") if old_bytes is not None else None
-
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write(path, _with_entry_appended(old_text, data).encode("utf-8"))
+    _write_if_valid(root, path, _with_entry_appended(old_text, data), old_bytes, before, today)
+    return section
+
+
+def _write_if_valid(root: Path, path: Path, new_text: str, old_bytes: bytes | None, before: list[Problem], today: date) -> None:
+    """Write a profile file, and put the old one back if that adds a problem to those there were `before`."""
+    _write(path, new_text.encode("utf-8"))
 
     # Count problems rather than test membership: a second identical problem is still a new one.
     added = list((Counter(validate(root, today)) - Counter(before)).elements())
@@ -423,7 +429,32 @@ def add_entry(root: Path, section: str, data: dict) -> None:
         raise ProfileInvalid(added)
 
 
-def _entry_yaml(data: dict, one_line: bool = False) -> str:
+def add_bullet(root: Path, entry_id: str, bullet: dict) -> str:
+    """Add a bullet (`id`, `text`) after the last one of a role, project or education entry, changing nothing else in
+    its file. Returns the entry's section. Raises ValueError if no such entry holds bullets, and ProfileInvalid, with the file left untouched, if
+    the bullet adds any problem."""
+    today = date.today()
+    sections, _, before = _parse(root, today)
+    holders = [name for name, model in SECTIONS.items() if "bullets" in model.model_fields]
+    section = next((name for name in holders for e in sections.get(name, []) if e.id == entry_id), None)
+    if section is None:
+        files = {f"{name}.yaml" for name in holders}
+        why = [p for p in before if p.file in files and p.entry in (None, entry_id)]
+        if why:  # it may be there, but its file or the entry itself can't be read
+            raise ProfileInvalid(why)
+        ids = [e.id for name in holders for e in sections.get(name, [])]
+        raise ValueError(f"No role, project or education entry has the ID `{entry_id}`. Use one of: {', '.join(ids) or 'none yet'}.")
+    path = profile_folder(root) / f"{section}.yaml"
+    old_bytes = path.read_bytes()
+    new_text = _with_bullet_added(old_bytes.decode("utf-8"), entry_id, bullet)
+    if new_text is None:
+        raise ProfileInvalid([Problem(path.name, entry_id, "A bullet can't be added to this entry without changing how it is written. "
+                                      "Add it by hand, as docs/profile-format.md shows.")])
+    _write_if_valid(root, path, new_text, old_bytes, before, today)
+    return section
+
+
+def entry_yaml(data: dict, one_line: bool = False) -> str:
     """One entry as YAML, in the layout docs/profile-format.md uses (or as one `{...}` line), never wrapping long text."""
     yaml = YAML(typ="rt")
     yaml.indent(mapping=2, sequence=4, offset=2)
@@ -439,14 +470,78 @@ def _entry_yaml(data: dict, one_line: bool = False) -> str:
 def _with_entry_appended(old_text: str | None, data: dict) -> str:
     """The file's text with one entry added at the end. Existing text, comments included, is kept as written."""
     if not old_text:
-        return _entry_yaml(data)
+        return entry_yaml(data)
     entries = YAML(typ="rt").load(old_text)
     if entries == []:  # an explicit empty list, `[]`: appending a block after it would break
-        return _entry_yaml(data)
+        return entry_yaml(data)
     # Match the file: if every entry is written on one line as `- {...}`, so is the new one.
     one_line = bool(entries) and all(isinstance(e, CommentedMap) and e.fa.flow_style() for e in entries)
     separator = "" if old_text.endswith("\n") else "\n"
-    return old_text + separator + _entry_yaml(data, one_line)
+    return old_text + separator + entry_yaml(data, one_line)
+
+
+def _with_bullet_added(old_text: str, entry_id: str, bullet: dict) -> str | None:
+    """The file's text with a bullet added to one entry, every other character kept as written; None if the entry is
+    written in a way this can't extend (the result is always read back and compared)."""
+    text = old_text.replace("\r\n", "\n")
+
+    def value(node, key: str):
+        return next((v for k, v in node.value if k.value == key), None)
+
+    entry = next(node for node in YAML(typ="rt").compose(text).value if getattr(value(node, "id"), "value", None) == entry_id)
+    column = entry.start_mark.column
+    key = next((k for k, _ in entry.value if k.value == "bullets"), None)
+    bullets = value(entry, "bullets")
+    has_some = bool(bullets is not None and bullets.value and isinstance(bullets.value, list))
+    one_line = entry_yaml(bullet, one_line=True).removeprefix("- ").rstrip("\n")
+
+    def insert(at: int, new: str, until: int | None = None) -> str:
+        return text[:at] + new + text[at if until is None else until:]
+
+    def as_lines(after: int, indent: int, heading: str = "", one_line_each: bool = False) -> str:
+        """The bullet on lines of its own, under the line holding the character before `after`."""
+        new = heading + textwrap.indent(entry_yaml(bullet, one_line_each), " " * indent)
+        end = after if text[after - 1] == "\n" else text.find("\n", after) + 1
+        return insert(end, new) if end else text + "\n" + new
+
+    if has_some and bullets.flow_style:
+        new_text = insert(bullets.value[-1].end_mark.index, f", {one_line}")
+    elif has_some:
+        each = all(b.flow_style for b in bullets.value)
+        new_text = as_lines(_end(bullets), bullets.start_mark.column, one_line_each=each)
+    elif entry.flow_style:
+        if key is None:
+            new_text = insert(entry.value[-1][1].end_mark.index, f", bullets: [{one_line}]")
+        else:
+            new_text = insert(key.end_mark.index, f": [{one_line}]", until=bullets.end_mark.index)
+    elif key is None:
+        new_text = as_lines(_end(entry), column + 2, heading=" " * column + "bullets:\n")
+    else:
+        colon = text.index(":", key.end_mark.index) + 1
+        text = insert(colon, "", until=bullets.end_mark.index)  # drop the `[]`
+        new_text = as_lines(colon, column + 2)
+
+    expected = copy.deepcopy(YAML(typ="rt").load(old_text))
+    extended = next(e for e in expected if e.get("id") == entry_id)
+    extended["bullets"] = [*(extended.get("bullets") or []), bullet]
+    try:
+        if YAML(typ="rt").load(new_text) != expected:
+            return None
+    except YAMLError:
+        return None
+    return new_text.replace("\n", "\r\n") if "\r\n" in old_text else new_text
+
+
+def _end(node) -> int:
+    """Where a YAML node's own text ends. A block's end mark is past the comments and blank lines after it."""
+    if not isinstance(node.value, list) or node.flow_style or not node.value:
+        return node.end_mark.index
+    last = node.value[-1]
+    if isinstance(last, tuple):  # a field: an empty value has no text of its own
+        key, last = last
+        if last.value == "" and last.start_mark.index == last.end_mark.index:
+            return key.end_mark.index
+    return _end(last)
 
 
 def _write(path: Path, content: bytes) -> None:

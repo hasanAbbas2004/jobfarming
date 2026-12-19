@@ -61,6 +61,14 @@ def _numbers(text: str) -> dict[str, str]:
     return found
 
 
+def has_count(text: str) -> bool:
+    """Whether the text holds a number that isn't just a year: `40%`, `six` or `2,024`, but not `2024`."""
+    return any(not YEAR_ALONE.fullmatch(written) for written in _numbers(text).values())
+
+
+YEAR_ALONE = re.compile(r"(?:19|20)\d\d")
+
+
 # "one" is left out: it is too often not a count ("one of the first", "one-page").
 # Each word stands alone: "forty-two" reads as 40 and 2, so it never matches 42; write the digits.
 NUMBER_WORDS = dict(zip(

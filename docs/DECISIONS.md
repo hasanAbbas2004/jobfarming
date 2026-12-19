@@ -12,10 +12,10 @@
   - preferences: target roles, locations, minimum salary, work authorization, deal-breakers
 
   Users keep adding to it while they work, so they have plenty to draw on when they apply later.
-- **Quick capture:** `/jobfarming log "..."` files a new achievement or story into the right section with an id, asking a follow-up question if a fact is missing.
+- **Quick capture:** `/jobfarming log "..."` files a new achievement or story into the right section with an id, asking a follow-up question if a fact is missing. Decided 2026-12-19 (#4): it saves first and then shows the entry, rather than waiting for an OK. If the user has no number, it is saved without one and listed as thin.
 - The master CV uses the same template, renderer and tracing as the tailored CVs.
 - **CV import:** Claude reads the user's CV file and writes the profile directly (lean option). The CV's text is saved to `data/profile/source/cv.txt`, and `jobfarming check-import` lists every fact in the profile that isn't in it, using the trace checker's fact rules (brought forward from future work after testing a real import).
-- The profile shows its **thin entries** (entries lacking detail). When an output needs a fact the profile doesn't have, Claude asks the user for the missing fact instead of inventing it.
+- The profile shows its **thin entries** (entries lacking detail) with `/jobfarming thin`: a suggestion, never an error, since some work honestly has no number. When an output needs a fact the profile doesn't have, Claude asks the user for the missing fact instead of inventing it.
 
 ## Architecture
 - **The LLM is Claude Code.** jobfarming makes no API calls of its own.

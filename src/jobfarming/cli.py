@@ -30,12 +30,15 @@ def _report(root: Path) -> int:
     return 1 if failed else 0
 
 
+NO_PROFILE = "No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV."
+
+
 def _validate(root: Path) -> int:
     # Imported here, not at the top: it needs the dependencies, and `doctor` must still run without them.
     from jobfarming.profile import load_profile, profile_folder, validate
 
     if not any(profile_folder(root).glob("*.yaml")):
-        print("No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
+        print(NO_PROFILE)
         return 0
     problems = validate(root)
     for p in problems:
@@ -318,7 +321,7 @@ def _check_import(root: Path) -> int:
     from jobfarming.trace import check_source
 
     if not any(profile_folder(root).glob("*.yaml")):
-        print("No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
+        print(NO_PROFILE)
         return 0
     source = profile_folder(root) / "source"
     files = sorted(source.glob("*.txt"))  # every imported CV: cv.txt, cv-2.txt, ...
@@ -702,6 +705,64 @@ def _prep(root: Path, job: str) -> int:
     return 0 if passed else 1
 
 
+LOG_SHAPE = ('a JSON object: {"under": the ID of a role, project or education entry, "entry": {"id": ..., "text": ...}} for a bullet, or '
+             '{"section": "stories", "entry": {...}} for an entry of its own, with its fields as docs/profile-format.md shows')
+
+
+def _log(root: Path, file: str) -> int:
+    from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, entry_yaml, validate
+
+    path = _user_path(root, file)
+    try:
+        logged = _json_object(path.read_bytes())
+    except OSError as e:
+        print(f"[FAIL] Can't read {file} ({e.strerror}). Write the entry to a file first, as {LOG_SHAPE}.")
+        return 1
+    place = [logged.get(key) for key in ("under", "section") if key in logged] if logged else []
+    if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
+        print(f"[FAIL] {file} should hold {LOG_SHAPE}.")
+        return 1
+    under = "under" in logged
+    try:
+        section = (add_bullet if under else add_entry)(root, place[0], logged["entry"])
+    except ProfileInvalid as e:
+        for p in e.problems:
+            where = f"{p.file} > {p.entry}" if p.entry else p.file
+            print(f"[FAIL] {where}: {p.message}")
+        print("Nothing was saved.")
+        return 1
+    except ValueError as e:
+        print(f"[FAIL] {e} Nothing was saved.")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or 'the profile'} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
+    print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
+    if problems := validate(root):
+        print(f"[NOTE] The profile has {len(problems)} problem(s) that were there before. Run `uv run jobfarming validate` to see them.")
+    return 0
+
+
+def _thin(root: Path) -> int:
+    from jobfarming.profile import ProfileInvalid, load_profile, profile_folder
+    from jobfarming.thin import thin_entries
+
+    if not any(profile_folder(root).glob("*.yaml")):
+        print(NO_PROFILE)
+        return 0
+    try:
+        found = thin_entries(load_profile(root))
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+        return 1
+    for thin in found:
+        about = f" ({', '.join(thin.entries)})" if thin.entries else ""
+        print(f"[THIN] {thin.file}: {thin.message}{about}")
+    print(f"{len(found)} thing(s) worth adding. None of them is an error." if found else "[OK] No thin entries.")
+    return 0
+
+
 def _add_company(root: Path, link: str, name: str | None) -> int:
     from jobfarming.scan import BoardFailure, ScanError, add_company
 
@@ -817,6 +878,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("setup", help="Create the data area, download Chromium (it prints the PDFs), then run the health check.")
     sub.add_parser("doctor", help="Check that everything is ready to use.")
     sub.add_parser("validate", help="Check the profile and list every problem with its file and entry.")
+    log = sub.add_parser("log", help="Add one entry to the profile, or one bullet to a role, project or education entry. Refuses if it would break the profile.")
+    log.add_argument("file", help="A JSON file holding the entry and where it goes.")
+    sub.add_parser("thin", help="List the parts of the profile that lack detail: bullets with no number, skills with no proof, no stories, missing preferences.")
     trace = sub.add_parser("trace", help="Check that every line in a generated JSON document is backed by the entries it cites.")
     trace.add_argument("file")
     render = sub.add_parser("render", help="Render a document (JSON) next to it: a CV or cover letter as PDF and HTML, application answers as text. Refuses if any line fails the trace check.")
@@ -874,6 +938,10 @@ def main(argv: list[str] | None = None) -> int:
             print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again.")
     if args.command == "validate":
         return _validate(root)
+    if args.command == "log":
+        return _log(root, args.file)
+    if args.command == "thin":
+        return _thin(root)
     if args.command == "trace":
         return _trace(root, args.file)
     if args.command == "render":
