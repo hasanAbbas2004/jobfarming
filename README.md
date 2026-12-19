@@ -4,7 +4,7 @@ Need a job? Well, I can't help with that, but a tailored resume, interview pract
 
 jobfarming runs inside [Claude Code](https://claude.com/claude-code). You build one career profile, and it turns that profile into material for each job you choose. Every line it writes traces back to your profile, so it never invents facts about you. It never sends or submits anything: you stay in control of what goes out.
 
-> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV, cover letter and application answers for it. Interview prep is coming. See the [PRD](docs/PRD.md).
+> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV, cover letter, application answers and interview prep for it. Mock interviews are coming. See the [PRD](docs/PRD.md).
 
 ## Before you start
 
@@ -44,6 +44,7 @@ In Claude Code, in this folder:
 3. **Get a tailored CV.** Type `/jobfarming cv <company>`. The CV is written to `data/jobs/<company-role>/` as `cv.pdf`, ready to upload, and `cv.html`.
 4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.pdf` and `cover.html` in the same folder.
 5. **Answer the form.** Type `/jobfarming answers <company>` and paste the form's questions. Common ones ("Why this company?", "Why this role?", a relevant achievement) are always answered. The answers go to `answers.txt` in the same folder, ready to copy, with the length of each.
+6. **Prepare for the interview.** Type `/jobfarming prep <company>`. You get `prep.html` in the same folder: how to approach the technical stage (questions about the work itself, whatever your profession), what to prepare, what to revise from your profile, what to learn (every gap in the fit report) and likely questions with notes on good answers. Lines about you are checked against your profile and marked; the rest is general advice that nothing was checked against, so look up anything you would repeat as a fact.
 
 If you change an `.html` file by hand, open it in a browser and use Print, then Save as PDF. Making the document again never loses your version: it is moved to a file ending in `-edited`. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
 
@@ -56,6 +57,7 @@ The fact check catches numbers, dates and names (capitalised words, and words mi
 - a claim built only from ordinary words ("expert in distributed systems")
 - a cover letter that ties the job's company or title to your past ("I ran operations at Northgate", when Northgate is only the employer you're writing to): a cover letter may name the company and title it's for, so the check can't tell the two apart. A CV can't name them at all.
 - an application answer that claims something from the job description as yours ("I ran Kubernetes", when only the job mentions it): an answer may use what the description says about the job, and only the wording shows whose fact it is
+- advice in a prep document: only its lines marked "From your profile" are checked
 
 The prompts forbid these, but read your CV, cover letter and answers before you send them.
 

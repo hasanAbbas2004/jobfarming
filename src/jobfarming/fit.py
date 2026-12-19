@@ -3,7 +3,7 @@ import re
 
 from jobfarming.filters import company_key, passes_filters
 from jobfarming.profile import Profile
-from jobfarming.trace import Line, Result, check_lines, quoted_in, unbacked
+from jobfarming.trace import Line, Result, as_line, check_lines, quoted_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
@@ -36,7 +36,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
         if has_evidence == is_gap:
             fail(where, item, 'give a requirement either `evidence` (a line citing profile entries) or `"gap": true`, not both or neither.')
         elif has_evidence:
-            line = _line(item["evidence"])
+            line = as_line(item["evidence"])
             if line is None:
                 fail(f"{where}.evidence", item["evidence"], 'evidence is a line: {"text": ..., "cites": [profile entry IDs]}.')
             else:
@@ -78,7 +78,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
     elif must_have_gaps and verdict == "Go":
         fail("verdict", verdict, "a Go has no must-have gaps, and this job has some. Set the verdict to Maybe or Skip.")
 
-    line = _line(report.get("reason"))
+    line = as_line(report.get("reason"))
     if line is None:
         fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [profile entry IDs]}.')
     elif not line.cites:
@@ -96,12 +96,3 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
 def _checked(line: Line, profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False) -> Result:
     [result] = check_lines([line], profile, extra_sources, common, work)
     return result
-
-
-def _line(node) -> Line | None:
-    if not isinstance(node, dict) or set(node) != {"text", "cites"} or not isinstance(node["text"], str):
-        return None
-    if not isinstance(node["cites"], list) or not all(isinstance(c, str) for c in node["cites"]):
-        return None
-    return Line(node["text"], node["cites"])
-

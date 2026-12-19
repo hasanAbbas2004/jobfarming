@@ -1483,3 +1483,85 @@ def test_setup_downloads_chromium_and_without_it_ends_with_the_fix_and_the_data_
     assert (tmp_path / "data" / "jobs").is_dir()
     assert "[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again." in out
     assert "[FAIL] Chromium (prints PDFs): Chromium isn't installed." in out
+
+
+GOOD_PREP = {
+    "guidelines": ["Think out loud."],
+    "prepare": ["Set up an editor you know."],
+    "revise": [{"evidence": {"text": "Python", "cites": ["python"]}, "expect": "Where you used it."}],
+    "learn": [],
+    "questions": [{"question": "What is a generator?", "good_answer": ["Values made one at a time."]}],
+}
+
+
+def write_prep(folder, document=GOOD_PREP):
+    (folder / "prep.json").write_text(document if isinstance(document, str) else json.dumps(document), encoding="utf-8")
+
+
+def test_prep_writes_the_page_and_notes_it_in_the_job(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    capsys.readouterr()
+
+    assert main(["prep", "globex-backend-engineer"]) == 0
+    assert capsys.readouterr().out == f"Written to {folder / 'prep.html'}\n"
+    page = (folder / "prep.html").read_text(encoding="utf-8")
+    assert "Backend Engineer at Globex" in page and "What is a generator?" in page
+    assert load_job(folder)["outputs"] == ["prep"]
+
+
+def test_prep_that_fails_the_check_removes_the_old_page_but_keeps_one_the_user_changed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    assert main(["prep", str(folder)]) == 0
+    write_prep(folder, {**GOOD_PREP, "learn": [{"gap": "Kafka", "advice": "Read about it."}]})
+    capsys.readouterr()
+
+    assert main(["prep", str(folder)]) == 1
+    out = capsys.readouterr().out
+    assert "learn[0].gap" in out and "[FAIL] Not rendered" in out
+    assert not (folder / "prep.html").exists() and load_job(folder)["outputs"] == []
+
+    write_prep(folder)
+    assert main(["prep", str(folder)]) == 0
+    (folder / "prep.html").write_text("my notes", encoding="utf-8")
+    assert main(["prep", str(folder)]) == 0
+    assert (folder / "prep-edited.html").read_text(encoding="utf-8") == "my notes"
+
+
+@pytest.mark.parametrize("fit, prep, says", [
+    (None, GOOD_PREP, "has no fit report yet"),
+    ("{not json", GOOD_PREP, "jobfarming fit globex-backend-engineer"),
+    ({**GOOD_REPORT, "requirements": [{"requirement": "Python", "evidence": {"text": "Python and Kafka", "cites": ["python"]}}]}, GOOD_PREP,
+     "jobfarming fit globex-backend-engineer"),
+    (GOOD_REPORT, None, "prep.json doesn't exist"),
+    (GOOD_REPORT, "{not json", "as JSON"),
+    (GOOD_REPORT, "[]", "one JSON object"),
+])
+def test_prep_says_what_is_missing_or_broken_and_writes_nothing(tmp_path, monkeypatch, capsys, fit, prep, says):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root)
+    if fit is not None:
+        (folder / "fit.json").write_text(fit if isinstance(fit, str) else json.dumps(fit), encoding="utf-8")
+    if prep is not None:
+        write_prep(folder, prep)
+    capsys.readouterr()
+
+    assert main(["prep", "globex-backend-engineer"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL]") and says in out, out
+    assert not (folder / "prep.html").exists()
+
+
+@pytest.mark.parametrize("name", ["fit", "prep"])
+def test_trace_and_render_name_the_command_that_checks_a_fit_report_or_a_prep_document(tmp_path, monkeypatch, capsys, name):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    capsys.readouterr()
+
+    for command in ("trace", "render"):
+        assert main([command, str(folder / f"{name}.json")]) == 1
+        assert f"jobfarming {name} globex-backend-engineer" in capsys.readouterr().out
