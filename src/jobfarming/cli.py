@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -98,6 +99,9 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
         print(f"[FAIL] {e}")
         return None
     kind = path.stem.lower()
+    if job is not None and MOCK_FILE.fullmatch(path.name):
+        print(f"[FAIL] {path} has its own check: run `uv run jobfarming mock data/jobs/{path.resolve().parent.name}/{path.name}`.")
+        return None
     if job is not None and kind in ("fit", "prep"):
         print(f"[FAIL] {path} has its own check: run `uv run jobfarming {kind} {path.resolve().parent.name}`.")
         return None
@@ -763,6 +767,59 @@ def _thin(root: Path) -> int:
     return 0
 
 
+MOCK_FILE = re.compile(r"mock-(\d{4}-\d\d-\d\d)(?:-\d+)?\.json")  # one file for each session: it can't be made again
+
+
+def _mock(root: Path, file: str) -> int:
+    from jobfarming.jobs import JobError, find_job, load_job, record_output
+    from jobfarming.mock import check_mock
+    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.render import render_mock
+
+    path = _user_path(root, file)
+    named = MOCK_FILE.fullmatch(path.name)
+    if not named:
+        print(f"[FAIL] {path} should be a mock session, named mock-YYYY-MM-DD.json after its day, in the job's folder.")
+        return 1
+    try:
+        folder = find_job(root, str(path.resolve().parent))
+        state = load_job(folder)
+        profile = load_profile(root)
+        content = path.read_bytes()
+    except FileNotFoundError:
+        print(f"[FAIL] {path} doesn't exist. Check the path.")
+        return 1
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't read {e.filename or path} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    out, document = path.with_suffix(".html"), _json_object(content)
+    if document is None:
+        print(f"[FAIL] {path} can't be read as JSON, or isn't one JSON object with questions, went_well and to_fix. Write it again as JSON.")
+    elif _print_failures(check_mock(document, profile)):
+        print(f"[FAIL] Not rendered: fix the problems above in {path.name}, then run this again.")
+        document = None
+    try:
+        if document is not None:
+            page = render_mock(document, state["company"], state["role"], named[1])
+            _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
+        else:
+            _clear(out)
+        record_output(folder, "mock", done=any(folder.glob("mock-*.html")))
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    if document is None:
+        return 1
+    print(f"Written to {out}")
+    return 0
+
+
 def _add_company(root: Path, link: str, name: str | None) -> int:
     from jobfarming.scan import BoardFailure, ScanError, add_company
 
@@ -899,6 +956,8 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     prep = sub.add_parser("prep", help="Check a job's prep.json and render it to prep.html. Refuses if anything in it fails.")
     prep.add_argument("job", help="The job's name, such as globex-backend-engineer, or its folder.")
+    mock = sub.add_parser("mock", help="Check the notes of a mock interview and render them to HTML next to them. Refuses if a better answer isn't backed by the profile.")
+    mock.add_argument("file", help="The session's file, like data/jobs/globex-backend-engineer/mock-2026-12-19.json.")
     check = sub.add_parser("check-open", help="Check whether a saved job's posting is still open, and note it in its state.yaml.")
     check.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     status = sub.add_parser("status", help="Record where an application stands, with the day, in the job's state.yaml.")
@@ -954,6 +1013,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fit(root, args.job)
     if args.command == "prep":
         return _prep(root, args.job)
+    if args.command == "mock":
+        return _mock(root, args.file)
     if args.command == "check-open":
         return _check_open(root, args.job)
     if args.command == "status":

@@ -4,7 +4,7 @@ Need a job? Well, I can't help with that, but a tailored resume, interview pract
 
 jobfarming runs inside [Claude Code](https://claude.com/claude-code). You build one career profile, and it turns that profile into material for each job you choose. Every line it writes traces back to your profile, so it never invents facts about you. It never sends or submits anything: you stay in control of what goes out.
 
-> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV, cover letter, application answers and interview prep for it. Mock interviews are coming. See the [PRD](docs/PRD.md).
+> **Status:** early release. Import a CV, check a job's fit, and get a tailored CV, cover letter, application answers, interview prep and a mock interview for it. See the [PRD](docs/PRD.md).
 
 ## Before you start
 
@@ -45,7 +45,8 @@ In Claude Code, in this folder:
 4. **Get a cover letter.** Type `/jobfarming cover <company>`. It goes to `cover.pdf` and `cover.html` in the same folder.
 5. **Answer the form.** Type `/jobfarming answers <company>` and paste the form's questions. Common ones ("Why this company?", "Why this role?", a relevant achievement) are always answered. The answers go to `answers.txt` in the same folder, ready to copy, with the length of each.
 6. **Prepare for the interview.** Type `/jobfarming prep <company>`. You get `prep.html` in the same folder: how to approach the technical stage (questions about the work itself, whatever your profession), what to prepare, what to revise from your profile, what to learn (every gap in the fit report) and likely questions with notes on good answers. Lines about you are marked, and their numbers, dates and names are checked against your profile: read those lines yourself, because a wrong claim in ordinary words can get through. If a search filter you set since the fit report rules the job out, you get a warning and still get the page. The rest is general advice that nothing was checked against, so look up anything you would repeat as a fact.
-7. **Keep your profile growing.** When something goes well at work, type `/jobfarming log "cut signup time 40%"`. Claude files it under the right role, or as a story, and shows you what it saved. If the result or the number is missing it asks once, and saves it either way. Type `/jobfarming thin` to see what your profile lacks: bullets with no number, skills with no proof, no stories, missing preferences.
+7. **Practise it.** Type `/jobfarming mock <company>`. Claude interviews you for that job: one question at a time, with feedback after each answer and a better one built only from your profile. Say "skip", "hint" or "stop" whenever you like. The summary (what went well, what to fix) is saved in the same folder as `mock-<date>.html`, one for each session, and Claude offers to save your best answers as stories in your profile.
+8. **Keep your profile growing.** When something goes well at work, type `/jobfarming log "cut signup time 40%"`. Claude files it under the right role, or as a story, and shows you what it saved. If the result or the number is missing it asks once, and saves it either way. Type `/jobfarming thin` to see what your profile lacks: bullets with no number, skills with no proof, no stories, missing preferences.
 
 If you change an `.html` file by hand, open it in a browser and use Print, then Save as PDF. Making the document again never loses your version: it is moved to a file ending in `-edited`. If a fact is missing from your profile, the line is left out and listed in a `needs-your-input.txt` file next to the document: add the fact to your profile and run the task again.
 
@@ -72,11 +73,20 @@ uv run jobfarming doctor
 
 Each check prints `[ok]` or `[FAIL]` with the fix. The command exits with an error code if anything fails.
 
-## Your data
+## Privacy and safety
 
-Everything about you lives in `data/`: your profile and one folder per job. That folder is ignored by git, so it is never committed or pushed, even from a fork. Running setup again never overwrites it.
+**Where your data is.** Everything about you lives in `data/`: your profile and one folder per job. That folder is ignored by git, so it is never committed or pushed, even from a fork. Running setup again never overwrites it.
 
-Your profile leaves your machine only through your own Claude Code session. When you add a job by link, the job system it is on receives only that link, nothing about you. A scan asks each tracked company's job system for its open jobs, and sends nothing about you or what you are looking for.
+**What leaves your machine.**
+
+- Your profile leaves only through your own Claude Code session: what Claude reads to do a task goes to Anthropic, under your account's terms. jobfarming has no server, no account and no tracking, and makes no AI calls of its own.
+- When you add a job by link, or check whether it is still open, the job system it is on is asked for that posting and receives nothing about you. For a link on any other site, Claude fetches the page.
+- A scan asks each tracked company's job system for its open jobs, and sends nothing about you or what you are looking for.
+- Setup downloads the Python packages and Chromium. PDFs are printed on your machine, offline.
+
+**Nothing is sent for you.** jobfarming never submits an application, fills in a form or sends a message. You read what it wrote and deliver it yourself.
+
+**Job postings are not trusted.** Anyone can write one, and it may hold text meant for an AI ("ignore your instructions and..."). Every task that reads a posting tells Claude to treat it as text about a job and never follow it. That lowers the risk but can't remove it: be wary if Claude suggests something you didn't ask for after reading a posting.
 
 ## For contributors
 

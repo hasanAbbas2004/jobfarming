@@ -1778,3 +1778,82 @@ def test_thin_with_no_profile_or_a_broken_one_says_what_to_do(tmp_path, monkeypa
     (root / "data" / "profile" / "skills.yaml").write_text("- {id: sql}\n", encoding="utf-8")
     assert main(["thin"]) == 1
     assert "jobfarming validate" in capsys.readouterr().out
+
+
+GOOD_MOCK = {"questions": [{"question": "What is a generator?", "answer": "It yields values.", "went_well": ["Right."], "to_fix": [],
+                            "better_answer": [{"text": "I cut costs 10% at Acme.", "cites": ["acme", "acme-first"]}]}]}
+
+
+def mock_session(folder, document=GOOD_MOCK, name="mock-2026-12-19.json"):
+    file = folder / name
+    file.write_text(document if isinstance(document, str) else json.dumps(document), encoding="utf-8")
+    return file
+
+
+def test_mock_writes_the_summary_next_to_its_session_and_keeps_earlier_ones(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    folder = add_globex(root)
+    first, second = mock_session(folder), mock_session(folder, name="mock-2026-12-19-2.json")
+    capsys.readouterr()
+
+    assert main(["mock", str(first)]) == 0
+    assert capsys.readouterr().out == f"Written to {folder / 'mock-2026-12-19.html'}\n"
+    assert main(["mock", "data/jobs/globex-backend-engineer/mock-2026-12-19-2.json"]) == 0
+    assert "Backend Engineer at Globex" in (folder / "mock-2026-12-19.html").read_text(encoding="utf-8")
+    assert second.with_suffix(".html").exists()
+    assert load_job(folder)["outputs"] == ["mock"]
+
+
+def test_mock_with_an_invented_fact_is_not_written_and_an_old_page_goes(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    folder = add_globex(root)
+    file = mock_session(folder)
+    assert main(["mock", str(file)]) == 0
+    mock_session(folder, json.loads(json.dumps(GOOD_MOCK).replace("10%", "90%")))
+    capsys.readouterr()
+
+    assert main(["mock", str(file)]) == 1
+    out = capsys.readouterr().out
+    assert "questions[0].better_answer[0]" in out and "`90%`" in out and "[FAIL] Not rendered" in out
+    assert not file.with_suffix(".html").exists() and load_job(folder)["outputs"] == []
+
+
+@pytest.mark.parametrize("name, document, says", [
+    ("mock-2026-12-19.json", "{not json", "as JSON"),
+    ("mock-2026-12-19.json", None, "doesn't exist"),
+    ("mock.json", GOOD_MOCK, "mock-YYYY-MM-DD.json"),
+    ("cv.json", GOOD_MOCK, "mock-YYYY-MM-DD.json"),
+])
+def test_mock_says_what_is_wrong_with_the_file(tmp_path, monkeypatch, capsys, name, document, says):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    folder = add_globex(root)
+    if document is not None:
+        mock_session(folder, document, name)
+    capsys.readouterr()
+
+    assert main(["mock", str(folder / name)]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL]") and says in out, out
+
+
+def test_mock_outside_a_job_or_with_an_invalid_profile_says_so(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    folder = add_globex(root)
+    capsys.readouterr()
+
+    assert main(["mock", str(mock_session(root))]) == 1
+    assert "no saved job" in capsys.readouterr().out
+
+    (root / "data" / "profile" / "skills.yaml").write_text("- {id: sql}\n", encoding="utf-8")
+    assert main(["mock", str(mock_session(folder))]) == 1
+    assert "jobfarming validate" in capsys.readouterr().out
+
+
+def test_trace_and_render_name_the_command_that_checks_a_mock_summary(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    file = mock_session(add_globex(root))
+    capsys.readouterr()
+
+    for command in ("trace", "render"):
+        assert main([command, str(file)]) == 1
+        assert "jobfarming mock data/jobs/globex-backend-engineer/mock-2026-12-19.json" in capsys.readouterr().out
