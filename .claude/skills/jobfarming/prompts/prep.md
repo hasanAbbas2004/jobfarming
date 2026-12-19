@@ -61,6 +61,8 @@ Run `uv run jobfarming prep <folder>`. For each `[FAIL]`:
 
 If it says the fit report doesn't pass its check, run `uv run jobfarming fit <folder>`, fix that as in `prompts/add-job.md` step 6, then run `prep` again.
 
+A `[WARN]` means a search filter the user set since the fit report rules this job out. The page is still written: tell the user, and ask whether they still want the job. Don't change the fit report unasked.
+
 It writes `prep.html`. A version the user changed is kept as `prep-edited.html`.
 
 ## 6. Hand over
@@ -68,5 +70,6 @@ It writes `prep.html`. A version the user changed is kept as `prep-edited.html`.
 Tell the user, briefly:
 - where it is: `data/jobs/<folder>/prep.html`
 - the two or three things most worth their time first, and how many gaps are in "Learn"
-- anything in `prep-needs-your-input.txt`
+- anything in `prep-needs-your-input.txt`, and any `[WARN]`
+- that they should read the lines marked "From your profile" themselves: only numbers, dates and names were checked
 - that the advice is general and wasn't checked against any source: they should look up anything they plan to state as a fact

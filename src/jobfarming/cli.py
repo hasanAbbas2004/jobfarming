@@ -636,6 +636,7 @@ def _json_object(content: bytes | None) -> dict | None:
 
 
 def _prep(root: Path, job: str) -> int:
+    from jobfarming.filters import passes_filters
     from jobfarming.fit import check_requirements
     from jobfarming.jobs import JobError, find_job, load_job, record_output
     from jobfarming.prep import check_prep
@@ -691,6 +692,12 @@ def _prep(root: Path, job: str) -> int:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
     if passed:
+        # Only a warning: the user may already have the interview. One the fit report lists, they have seen.
+        breakers = report.get("deal_breakers")
+        listed = [b.get("preference") for b in breakers if isinstance(b, dict)] if isinstance(breakers, list) else []
+        for hit in passes_filters({**state, "description": description}, profile.preferences)[1]:
+            if hit.forces_skip and hit.preference not in listed:
+                print(f"[WARN] Your search filters now rule this job out, and its fit report doesn't say so: {hit.reason}")
         print(f"Written to {out}")
     return 0 if passed else 1
 

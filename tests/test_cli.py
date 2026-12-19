@@ -1583,6 +1583,24 @@ def test_prep_accepts_a_fit_report_that_fit_accepts_and_still_does_when_the_filt
     assert main(["prep", str(folder)]) == 0
 
 
+def test_prep_warns_when_a_search_filter_set_since_the_fit_report_rules_the_job_out_and_still_writes_the_page(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    (root / "data" / "profile" / "preferences.yaml").write_text(BLOCKED + "title_keywords: [product]\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["prep", str(folder)]) == 0
+    assert capsys.readouterr().out == (
+        "[WARN] Your search filters now rule this job out, and its fit report doesn't say so: You blocked Globex: Not for me.\n"
+        f"Written to {folder / 'prep.html'}\n")
+
+    known = {**GOOD_REPORT, "verdict": "Skip", "deal_breakers": [{"preference": "blocked_companies", "job_says": "Globex"}]}
+    (folder / "fit.json").write_text(json.dumps(known), encoding="utf-8")
+    assert main(["prep", str(folder)]) == 0
+    assert "[WARN]" not in capsys.readouterr().out  # the user saw it in the fit report
+
+
 @pytest.mark.parametrize("broken", ["fit.json", "prep.json", "profile"])
 def test_prep_that_refuses_removes_a_page_that_may_be_out_of_date(tmp_path, monkeypatch, capsys, broken):
     root = repo(tmp_path, monkeypatch, skills=PYTHON)

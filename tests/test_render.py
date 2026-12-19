@@ -238,6 +238,13 @@ def test_a_prep_document_shows_every_section_in_order_and_marks_what_comes_from_
     assert body.count('<span class="mark met">From your profile</span>') == 2
 
 
+def test_a_prep_document_says_what_the_check_covers_and_asks_the_user_to_read_the_lines_about_them():
+    page = " ".join(render_prep(PREP, company="Acme", role="Dev").split())
+
+    assert "only their numbers, dates and names were checked" in page
+    assert "Read those lines yourself" in page
+
+
 def test_a_prep_document_with_no_gaps_says_there_is_nothing_to_learn():
     assert "The fit report has no gaps." in render_prep({**PREP, "learn": []}, company="Acme", role="Dev")
 

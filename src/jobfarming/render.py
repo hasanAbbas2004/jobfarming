@@ -236,8 +236,9 @@ def render_prep(document: dict, company: str, role: str) -> str:
 <header>
 <p class="kicker">Interview prep: technical stage</p>
 <h1>{title}</h1>
-<p class="summary">Lines marked “From your profile” were checked against it. The rest is general advice that nothing was checked
-against: look up anything you would repeat as a fact.</p>
+<p class="summary">Lines marked “From your profile” are about you, but only their numbers, dates and names were checked against it.
+A claim in ordinary words can still be wrong. Read those lines yourself, and drop any you couldn’t defend.</p>
+<p class="summary">The rest is general advice that nothing was checked against: look up anything you would repeat as a fact.</p>
 </header>
 {sections}
 </main>
