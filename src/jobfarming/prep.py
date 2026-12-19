@@ -3,6 +3,7 @@
 It holds two kinds of text. What it says about the user is a line citing the profile, checked like any other. The rest is
 advice about the interview and the field, which no profile entry can back: plain strings, shown on the page as unchecked."""
 
+from jobfarming.fit import gaps
 from jobfarming.profile import Profile
 from jobfarming.trace import Line, Result, as_line, check_lines
 
@@ -41,12 +42,18 @@ def check_prep(document: dict, fit_report: dict, profile: Profile) -> list[tuple
             if key not in allowed:
                 fail(f"{prefix}{key}", node[key], f"would not be shown: the fields here are {', '.join(f'`{a}`' for a in allowed)}.")
 
-    def evidence(where: str, node):
+    skills = {s.id: s.name.lower() for s in profile.sections.get("skills", [])}
+
+    def names_skills_only(line: Line) -> bool:
+        """`Jira, ClickUp`: skills the user lists, with no claim of having used them."""
+        return {t.strip().lower() for t in line.text.split(",")} <= {skills[c] for c in line.cites if c in skills}
+
+    def evidence(where: str, node, may_list_skills: bool = False):
         line = as_line(node)
-        if line is None:
-            fail(where, node, 'must be a line: {"text": ..., "cites": [profile entry IDs]}.')
-        else:
-            found.append((where, check_lines([line], profile)[0]))
+        if line is None or not line.text.strip():
+            fail(where, node, 'must be a line with text: {"text": ..., "cites": [profile entry IDs]}.')
+        else:  # it is about work done, so a skill backs it only with an entry in its proof
+            found.append((where, check_lines([line], profile, work=not (may_list_skills and names_skills_only(line)))[0]))
 
     unknown_fields(document, SECTIONS)
     for section in ("guidelines", "prepare"):
@@ -54,20 +61,20 @@ def check_prep(document: dict, fit_report: dict, profile: Profile) -> list[tuple
             advice(f"{section}[{n}]", text)
 
     for where, item in items("revise", '{"evidence": {"text", "cites"}, "expect": ...}', ("evidence", "expect")):
-        evidence(f"{where}.evidence", item.get("evidence"))
+        evidence(f"{where}.evidence", item.get("evidence"), may_list_skills=True)
         advice(f"{where}.expect", item.get("expect"))
 
-    gaps = [r["requirement"] for r in fit_report["requirements"] if r.get("gap") is True]
+    to_learn = gaps(fit_report)
     listed = []
     for where, item in items("learn", '{"gap": ..., "advice": ...}', ("gap", "advice"), may_be_empty=True):
         gap = item.get("gap")
-        if gap not in gaps:
+        if gap not in to_learn:
             fail(f"{where}.gap", gap, "isn't a gap in the fit report. Copy a gap's `requirement` from fit.json word for word, or leave this out.")
         elif gap in listed:
             fail(f"{where}.gap", gap, "is listed twice. Keep one.")
         listed.append(gap)
         advice(f"{where}.advice", item.get("advice"))
-    for gap in dict.fromkeys(gaps):
+    for gap in dict.fromkeys(to_learn):
         if gap not in listed and isinstance(document.get("learn"), list):
             fail("learn", gap, f"leaves out a gap of the fit report: `{gap}`. Add it, with advice.")
 

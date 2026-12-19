@@ -624,10 +624,19 @@ def _fit(root: Path, job: str) -> int:
     return 0
 
 
-def _prep(root: Path, job: str) -> int:
+def _json_object(content: bytes | None) -> dict | None:
+    """The JSON object in a file's content, or None if it holds anything else."""
     import json
 
-    from jobfarming.fit import check_fit
+    try:
+        value = json.loads((content or b"").decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _prep(root: Path, job: str) -> int:
+    from jobfarming.fit import check_requirements
     from jobfarming.jobs import JobError, find_job, load_job, record_output
     from jobfarming.prep import check_prep
     from jobfarming.profile import ProfileInvalid, load_profile
@@ -640,6 +649,9 @@ def _prep(root: Path, job: str) -> int:
         description = (folder / "description.txt").read_text(encoding="utf-8")
         report_bytes = (folder / "fit.json").read_bytes() if (folder / "fit.json").exists() else None
         prep_bytes = (folder / "prep.json").read_bytes() if (folder / "prep.json").exists() else None
+    except FileNotFoundError as e:
+        print(f"[FAIL] {e.filename} doesn't exist. Save the job's description there again as text, then run this again.")
+        return 1
     except JobError as e:
         print(f"[FAIL] {e}")
         return 1
@@ -649,39 +661,31 @@ def _prep(root: Path, job: str) -> int:
     except (OSError, UnicodeDecodeError) as e:
         print(f"[FAIL] Can't read the job's files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as UTF-8 text.")
         return 1
+    out, document = folder / "prep.html", None
+    report = _json_object(report_bytes)
     if report_bytes is None:
         print("[FAIL] This job has no fit report yet, and the prep document is built on its gaps. Write its fit.json, and check it with "
               f"`uv run jobfarming fit {folder.name}`.")
-        return 1
-    try:
-        report = json.loads(report_bytes.decode("utf-8-sig"))
-        fits = isinstance(report, dict) and all(r.status != "fail" for _, r in check_fit(report, profile, description))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        fits = False
-    if not fits:  # the profile or fit.json changed since, or it was never checked
+    elif report is None or any(r.status == "fail" for _, r in check_requirements(report, profile, description)):
+        # the profile or fit.json changed since, or it was never checked
         print(f"[FAIL] This job's fit report doesn't pass its check, so its gaps can't be relied on. Run `uv run jobfarming fit {folder.name}`, "
               "fix what it lists, then run this again.")
-        return 1
-    if prep_bytes is None:
+    elif prep_bytes is None:
         print(f"[FAIL] {folder / 'prep.json'} doesn't exist. In Claude Code, type `/jobfarming prep {folder.name}` to have it written.")
-        return 1
-    out, passed = folder / "prep.html", False
-    try:
-        document = json.loads(prep_bytes.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        print(f"[FAIL] {folder / 'prep.json'} can't be read as JSON ({e}). Write it again as JSON.")
     else:
-        if not isinstance(document, dict):
-            print("[FAIL] prep.json should be one JSON object with guidelines, prepare, revise, learn and questions.")
+        document = _json_object(prep_bytes)
+        if document is None:
+            print(f"[FAIL] {folder / 'prep.json'} can't be read as JSON, or isn't one JSON object with guidelines, prepare, revise, learn and "
+                  "questions. Write it again as JSON.")
         elif _print_failures(check_prep(document, report, profile)):
             print("[FAIL] Not rendered: fix the problems above in prep.json, then run this again.")
-        else:
-            passed = True
+            document = None
+    passed = document is not None
     try:
         if passed:
             _write_output(out, render_prep(document, state["company"], state["role"]).replace("\n", os.linesep).encode("utf-8"))
         else:
-            _clear(out)  # an old page would no longer match prep.json
+            _clear(out)  # an old page may no longer match the profile, the fit report or prep.json
         record_output(folder, "prep", done=passed)
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")

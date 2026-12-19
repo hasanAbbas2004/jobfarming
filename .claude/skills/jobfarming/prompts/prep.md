@@ -55,7 +55,7 @@ There are two kinds of text, and they never mix:
 ## 5. Check and render
 
 Run `uv run jobfarming prep <folder>`. For each `[FAIL]`:
-- an `evidence` line: rewrite it from its cited entries, at most **2 rewrites**, then remove the line (and in `revise`, its item). Never edit the profile to make it pass.
+- an `evidence` line: rewrite it from its cited entries, at most **2 rewrites**, then remove the line (and in `revise`, its item) and record it in `data/jobs/<folder>/prep-needs-your-input.txt`: one line per missing fact, naming the profile entry to update, as in section 5 of `prompts/master-cv.md`. Delete an old one if nothing was removed. Never edit the profile to make a line pass.
 - `learn`: copy the gap's wording from `fit.json`, add the one left out, or drop what isn't a gap.
 - anything else: fix the shape as it says.
 
@@ -68,4 +68,5 @@ It writes `prep.html`. A version the user changed is kept as `prep-edited.html`.
 Tell the user, briefly:
 - where it is: `data/jobs/<folder>/prep.html`
 - the two or three things most worth their time first, and how many gaps are in "Learn"
+- anything in `prep-needs-your-input.txt`
 - that the advice is general and wasn't checked against any source: they should look up anything they plan to state as a fact

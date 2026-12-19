@@ -113,3 +113,17 @@ def test_a_part_that_is_missing_empty_or_misshapen_is_named_with_its_fix(profile
 
 def test_every_section_is_needed(profile):
     assert [place for place, _ in failures(check_prep({}, FIT, profile))] == ["guidelines", "prepare", "revise", "learn", "questions"]
+
+
+def test_a_skill_without_proof_may_be_revised_by_name_but_never_claimed_as_used(profile):
+    named = prep(revise=[{"evidence": {"text": "Salesforce", "cites": ["salesforce"]}, "expect": "What you used it for."}])
+    assert failures(check_prep(named, FIT, profile)) == []
+
+    claimed = prep(revise=[{"evidence": {"text": "I ran our Salesforce pipeline.", "cites": ["salesforce"]}, "expect": "How?"}])
+    claimed["questions"][0]["evidence"] = [{"text": "I ran our Salesforce pipeline.", "cites": ["salesforce"]}]
+    assert [place for place, _ in failures(check_prep(claimed, FIT, profile))] == ["revise[0].evidence", "questions[0].evidence[0]"]
+
+
+def test_a_blank_line_about_the_user_fails(profile):
+    blank = prep(revise=[{"evidence": {"text": " ", "cites": ["acme"]}, "expect": "How?"}])
+    assert [place for place, _ in failures(check_prep(blank, FIT, profile))] == ["revise[0].evidence"]

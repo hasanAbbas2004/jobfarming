@@ -1565,3 +1565,47 @@ def test_trace_and_render_name_the_command_that_checks_a_fit_report_or_a_prep_do
     for command in ("trace", "render"):
         assert main([command, str(folder / f"{name}.json")]) == 1
         assert f"jobfarming {name} globex-backend-engineer" in capsys.readouterr().out
+
+
+BLOCKED = "blocked_companies:\n  - {name: Globex, reason: Not for me}\n"
+
+
+def test_prep_accepts_a_fit_report_that_fit_accepts_and_still_does_when_the_filter_is_gone(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences=BLOCKED)
+    folder = add_globex(root, {**GOOD_REPORT, "verdict": "Skip", "deal_breakers": [{"preference": "blocked_companies", "job_says": "Globex"}]})
+    (folder / "description.txt").write_text("Backend Engineer. Python.\n", encoding="utf-8")  # never names the company
+    write_prep(folder)
+
+    assert main(["fit", str(folder)]) == 0
+    assert main(["prep", str(folder)]) == 0
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("locations: [Remote]\n", encoding="utf-8")
+    assert main(["prep", str(folder)]) == 0
+
+
+@pytest.mark.parametrize("broken", ["fit.json", "prep.json", "profile"])
+def test_prep_that_refuses_removes_a_page_that_may_be_out_of_date(tmp_path, monkeypatch, capsys, broken):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    assert main(["prep", str(folder)]) == 0
+
+    if broken == "profile":
+        (root / "data" / "profile" / "skills.yaml").write_text("- {id: go, name: Go}\n", encoding="utf-8")
+    else:
+        (folder / broken).unlink()
+
+    assert main(["prep", str(folder)]) == 1
+    assert not (folder / "prep.html").exists()
+    assert load_job(folder)["outputs"] == []
+
+
+def test_prep_says_how_to_bring_back_a_missing_job_description(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    (folder / "description.txt").unlink()
+    capsys.readouterr()
+
+    assert main(["prep", str(folder)]) == 1
+    assert capsys.readouterr().out == (f"[FAIL] {folder / 'description.txt'} doesn't exist. Save the job's description there again as text, "
+                                       "then run this again.\n")
