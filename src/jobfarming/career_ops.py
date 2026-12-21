@@ -3,6 +3,7 @@ tracker becomes a job, with its status; the companies it scans are tracked, and 
 to the pipeline. Profile facts and search settings are never taken from career-ops' files."""
 
 import re
+import shutil
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date
@@ -127,11 +128,10 @@ def _inside(folder: Path, base: Path, link: str) -> Path | None:
     return path if path.is_relative_to(folder.resolve()) and path.is_file() else None
 
 
-def _report(folder: Path, tracker: Path, report_cell: str) -> str:
-    """The text of the row's report, or nothing if it has none."""
+def _report(folder: Path, tracker: Path, report_cell: str) -> Path | None:
+    """The row's report file, if it has one."""
     link = _LINK.search(report_cell)
-    report = link and _inside(folder, tracker.parent, link.group(1))
-    return (_text(report) or "") if report else ""
+    return (link and _inside(folder, tracker.parent, link.group(1))) or None
 
 
 def _description(folder: Path, report: str) -> str:
@@ -292,6 +292,8 @@ class ImportReport:
     inbox_left: list[str] = field(default_factory=list)  # links of waiting postings without a company or role, to add by hand
     career_ops_filters: dict[str, list[str]] = field(default_factory=dict)  # for the user to set, never copied
     notes: list[str] = field(default_factory=list)  # a part that couldn't be brought over, with the fix
+    kept: list[tuple[str, str]] = field(default_factory=list)  # (job, file in its folder) copied from career-ops
+    kept_left: list[tuple[str, str]] = field(default_factory=list)  # (file or folder in career-ops, why it wasn't copied)
 
 
 def import_career_ops(root: Path, path: Path, today: date | None = None) -> ImportReport:
@@ -303,15 +305,19 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         folder = folder.parent  # its data/ folder, given for the install: its reports are beside it, not in it
     tracker = _tracker(folder)
     ledger = _ledger(tracker)
-    report, imported_rows = ImportReport(), {}  # each job imported now, with its row
+    report, imported_rows, reports, report_of = ImportReport(), {}, [], {}  # each job imported now, with its row; each
+    # (report, job) to copy; the row each job's report comes from
     for row in _rows(_must_read(tracker)):
         num = row.get("num", "").strip()
+        report_file = _report(folder, tracker, row.get("report", ""))
+        not_imported = (str(report_file), f"its row ({num}) wasn't imported, so it is kept only here") if report_file else None
         blank = next((what for what in ("company", "role") if not row[what].strip()), None)
         if blank:
             report.skipped.append(Skipped(num, row["company"], row["role"],
                                           f"it has no {blank}, and a job needs one: add it in the tracker, then import again"))
+            report.kept_left += [not_imported] if not_imported else []
             continue
-        report_text = _report(folder, tracker, row.get("report", ""))
+        report_text = (_text(report_file) or "") if report_file else ""
         text, url = _description(folder, report_text), _link(row, report_text)
         status = _status(row["status"])
         unknown = None if status else row["status"]
@@ -322,7 +328,14 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, fill_link=False)
         except JobError as e:
             report.skipped.append(Skipped(num, row["company"], row["role"], str(e)))
+            report.kept_left += [not_imported] if not_imported else []
             continue
+        if report_file and job.slug in report_of:
+            report.kept_left.append((str(report_file), f"its row ({num}) is the same job as row {report_of[job.slug]}, whose report "
+                                                       f"{job.slug} keeps, so it is kept only here"))
+        elif report_file:
+            reports.append((report_file, job))
+            report_of[job.slug] = num
         if job.slug in imported_rows:
             same = f"the same job as row {imported_rows[job.slug]} (the same company and role), imported as {job.slug}"
             report.skipped.append(Skipped(num, row["company"], row["role"], same if load_job(job.folder).get("status") == status
@@ -343,6 +356,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         imported_rows[job.slug] = num
         report.imported.append(Imported(num, job.slug, row["company"], row["role"], status,
                                         not text, unknown))
+    _keep_files(root, folder, reports, report)
     _import_search(root, folder, report, today)  # after the jobs, so a posting already imported as one isn't in the pipeline too
     return report
 
@@ -473,3 +487,89 @@ def _inbox(folder: Path, root: Path, today: date, report: ImportReport) -> list:
         postings.append(Found(found.group(1), company, role, location, today.isoformat(), "skipped" if hits else "passed",
                               " ".join(h.reason for h in hits) or None))
     return postings
+
+
+# The statuses of a job the user applied to.
+_APPLIED = {"Applied", "Responded", "Assessment", "Interview", "Offer", "Hired", "Rejected"}
+
+
+def _words(name: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", name.casefold())
+
+
+def _sent_to(folder_name: str, jobs: list) -> tuple[list, list]:
+    """The saved jobs a folder in career-ops' output/applied/ is for: those of the company it is named after (its name,
+    or at least the first two words of the company's), narrowed to the ones applied to when there are several. Also the
+    jobs whose company's name only starts with the folder's one word, which it may be for (Scale, for Scale AI)."""
+    words = _words(folder_name)
+    starts = [job for job in jobs if job.company and words and _words(job.company)[:len(words)] == words]
+    named = [job for job in starts if _words(job.company) == words] or (starts if len(words) > 1 else [])
+    applied = [job for job in named if job.status in _APPLIED]
+    return (applied if len(named) > 1 and applied else named), ([] if named else starts)
+
+
+def _copy(source: Path, target: Path) -> bool | None:
+    """Copy a file byte for byte, never over another: True if copied, None if the same file is already there, False if
+    a different one is. A copy that fails partway is removed, so the next import makes it again."""
+    if target.exists():
+        return None if target.is_file() and target.read_bytes() == source.read_bytes() else False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as data, target.open("xb") as copy:
+        try:
+            shutil.copyfileobj(data, copy)
+        except BaseException:
+            copy.close()
+            target.unlink(missing_ok=True)
+            raise
+    return True
+
+
+def _keep(source: Path, job_folder: Path, name: str, report: ImportReport) -> None:
+    """Copy one file into a job's folder, and say in the report what became of it. A file that can't be copied is
+    listed with the fix, and the import goes on."""
+    try:
+        copied = _copy(source, job_folder / name)
+    except OSError as e:
+        report.kept_left.append((str(source), f"it couldn't be copied into {job_folder.name} ({e.strerror}): free some space or "
+                                              "close the file, then import again"))
+        return
+    if copied:
+        report.kept.append((job_folder.name, name))
+    elif copied is False:
+        report.kept_left.append((str(source), f"{job_folder.name} already has a different {name}, which is kept"))
+
+
+def _keep_files(root: Path, folder: Path, reports: list, report: ImportReport) -> None:
+    """Copy into each job's folder its report (career-ops-report.md) and what was sent for it, from career-ops'
+    output/applied/<Company>/ (into sent/). A file already there is never replaced; what can't be matched to one job
+    is listed with where it is."""
+    from jobfarming.jobs import list_jobs
+
+    for source, job in reports:
+        _keep(source, job.folder, "career-ops-report.md", report)
+    applied = folder / "output" / "applied"
+    if not applied.is_dir():
+        return
+    jobs = list_jobs(root)
+    for path in sorted(applied.iterdir()):
+        if not path.is_dir():
+            if path.is_file():
+                report.kept_left.append((str(path), "it isn't in a company's folder, so it can't be matched to a job"))
+            continue
+        matches, maybe = _sent_to(path.name, jobs)
+        if len(matches) != 1:
+            if matches:
+                why = f"it matches {len(matches)} jobs ({', '.join(job.slug for job in matches)}), so which one is left to you"
+            elif maybe:
+                why = (f"its name is only the first word of {', '.join(job.slug for job in maybe)}'s company, so whether it is "
+                       f"for {'that job' if len(maybe) == 1 else 'one of them'} is left to you")
+            else:
+                why = "no saved job is for that company"
+            report.kept_left.append((str(path), why))
+            continue
+        inside = folder.resolve()
+        for file in sorted(f for f in path.rglob("*") if f.is_file()):
+            if not file.resolve().is_relative_to(inside):
+                report.kept_left.append((str(file), "it links outside the career-ops folder, so it wasn't read"))
+                continue
+            _keep(file, jobs_folder(root) / matches[0].slug, "sent/" + file.relative_to(path).as_posix(), report)

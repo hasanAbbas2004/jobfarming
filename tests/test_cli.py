@@ -2002,3 +2002,22 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     assert ("[NOTE] career-ops' search filters weren't copied, since they're your settings: title keywords: Product Manager, AI; "
             "titles to leave out: Clinical. Set yours in data/profile/preferences.yaml (title_keywords).") in out
     assert out[-1] == "Imported 5 applications from career-ops."
+
+
+def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_left_where_they_are(tmp_path, monkeypatch, capsys):
+    from test_career_ops import sent
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    sent(source, "Acme", {"cv.pdf": b"cv"})
+    sent(source, "Wayne", {"cv.pdf": b"cv"})
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert ("[KEPT] 4 files from career-ops copied into job folders: acme-backend-engineer (career-ops-report.md, sent/cv.pdf), "
+            "globex-data-engineer (career-ops-report.md), initech-platform-engineer (career-ops-report.md).") in out
+    assert (f"[LEFT] {source / 'output' / 'applied' / 'Wayne'}: no saved job is for that company. Copy it into the job's "
+            "folder by hand, or keep it somewhere else before career-ops is removed.") in out
