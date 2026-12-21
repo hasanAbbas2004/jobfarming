@@ -1,0 +1,14 @@
+# Programming
+- id: python
+  name: Python
+  proof: [initech-payments, umbrella-reports]
+- id: postgresql
+  name: PostgreSQL
+  proof: [initech-payments]
+# Infrastructure
+- id: docker
+  name: Docker
+  proof: [initech-deploys]
+- id: terraform
+  name: Terraform
+  proof: []

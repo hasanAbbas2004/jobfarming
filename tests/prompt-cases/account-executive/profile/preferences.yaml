@@ -1,0 +1,4 @@
+target_roles: [Account Executive, Account Manager]
+locations: [Madrid, Remote in Spain]
+min_salary: {amount: 35000, currency: EUR, period: year}
+work_authorization: Citizen of Spain

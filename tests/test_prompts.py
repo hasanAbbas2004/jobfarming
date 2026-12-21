@@ -1,0 +1,49 @@
+"""The skill's own rules that a prompt edit could drop without anyone noticing."""
+
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+SKILL = Path(__file__).parents[1] / ".claude" / "skills" / "jobfarming"
+PROMPTS = sorted((SKILL / "prompts").glob("*.md"))
+JOB_TEXT = re.compile(r"description\.txt|job description|pipeline\.yaml", re.IGNORECASE)
+
+
+def test_the_skill_lists_every_prompt_and_no_other():
+    named = set(re.findall(r"prompts/([\w-]+\.md)", (SKILL / "SKILL.md").read_text(encoding="utf-8")))
+
+    assert named == {p.name for p in PROMPTS}
+
+
+@pytest.mark.parametrize("prompt", [p for p in PROMPTS if JOB_TEXT.search(p.read_text(encoding="utf-8"))], ids=lambda p: p.stem)
+def test_a_prompt_that_reads_job_text_calls_it_untrusted_before_its_first_step(prompt):
+    before_steps = prompt.read_text(encoding="utf-8").split("\n## ")[0]
+
+    assert "tell the user" in before_steps
+    assert re.search(r"\*\*[^*]*untrusted data", before_steps) and re.search(r"reads like an instruction|follow an instruction", before_steps)
+
+
+def test_the_skill_says_job_text_is_untrusted_and_nothing_is_ever_sent():
+    rules = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("## Rules that always apply")[1]
+
+    assert "untrusted data" in rules
+    assert "never submits an application or sends a message" in rules
+
+
+def test_the_word_import_command_reads_the_header_the_body_and_the_links(tmp_path):
+    docx = tmp_path / "cv.docx"
+    with zipfile.ZipFile(docx, "w") as z:
+        z.writestr("word/document.xml", "<w:p>Analyst &amp; lead</w:p>")
+        z.writestr("word/header1.xml", "<w:p>+44 20 7946 0000</w:p>")
+        z.writestr("word/headers-notes.xml", "<w:p>not the CV</w:p>")
+        z.writestr("word/_rels/header1.xml.rels", '<R Target="mailto:maya@example.com"/>')
+    prompt = (SKILL / "prompts" / "import.md").read_text(encoding="utf-8")
+    code = re.search(r'`uv run python -c "(.*)" "<path>"`', prompt)[1]
+
+    out = subprocess.run([sys.executable, "-c", code, str(docx)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    assert out.split("\n") == ["+44 20 7946 0000", "", "Analyst & lead", "", "Links: mailto:maya@example.com", ""]

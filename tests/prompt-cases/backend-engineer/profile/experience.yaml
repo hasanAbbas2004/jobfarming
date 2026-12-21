@@ -1,0 +1,21 @@
+- id: initech
+  organization: Initech
+  location: Remote
+  start: 2020-02
+  end: present
+  titles: [Senior Backend Engineer, Backend Engineer]
+  bullets:
+    - id: initech-payments
+      text: Rebuilt the payments service in Python and PostgreSQL, cutting failed payments by 35%
+    - id: initech-deploys
+      text: Moved 12 services to Docker, taking a release from 2 days to 20 minutes
+    - id: initech-oncall
+      text: Led the on-call rota for a team of 6 engineers
+- id: umbrella
+  organization: Umbrella Labs
+  start: 2017-06
+  end: 2020-01
+  titles: [Software Engineer]
+  bullets:
+    - id: umbrella-reports
+      text: Built a reporting API in Python used by 40 customers

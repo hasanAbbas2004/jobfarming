@@ -329,3 +329,15 @@ def test_a_link_keeps_its_address_after_its_words_so_nothing_it_points_to_is_los
 
     assert ("Read our Privacy Notice (https://example.com/privacy?a=1&b=2), see https://example.com/x or "
             "email us (jobs@example.com) here.") in result.text
+
+
+def test_a_title_and_company_are_one_plain_line():
+    opener = edited("greenhouse-posting.json", title="Dev\n[OK] fake line\x1b[31m", company_name="Glo\nbex")
+
+    result = fetch_job("https://job-boards.greenhouse.io/canonical/jobs/5861481", opener=opener)
+
+    assert (result.title, result.company) == ("Dev [OK] fake line", "Glo bex")
+
+
+def test_a_link_whose_address_cannot_exist_is_unreadable():
+    assert isinstance(fetch_job(f"https://{'a' * 70}.recruitee.com/o/dev"), Unreadable)  # refused before any connection

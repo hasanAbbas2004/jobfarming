@@ -21,3 +21,13 @@ ul { margin: 0; padding: 0; list-style: none; }
 .none, .summary { margin: 0 0 10px; color: #555; }
 .advice { padding-left: 20px; list-style: disc; }
 .advice li { margin: 4px 0; }
+/* Printed: a card stays whole, a heading stays with what follows, and its edge shows without background colours. */
+@page { size: A4; margin: 14mm 16mm; }
+@media print {
+  body { background: #fff; font-size: 11pt; }
+  main { max-width: none; padding: 0; }
+  h2, p:has(+ ul) { break-after: avoid; }
+  .requirement, .verdict, li { break-inside: avoid; }
+  .requirement, .verdict { border: 1px solid #ccc; }
+  .mark { border: 1px solid #999; }
+}

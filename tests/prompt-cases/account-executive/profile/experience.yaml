@@ -1,0 +1,13 @@
+- id: acme
+  organization: Acme Corp
+  location: Madrid, Spain
+  start: 2021-03
+  end: present
+  titles: [Account Manager]
+  bullets:
+    - id: acme-renewals
+      text: Raised renewals from 70% to 88% by calling every account a quarter before its end date
+    - id: acme-upsell
+      text: Sold 300,000 EUR of upgrades to existing accounts in 2024
+    - id: acme-forecast
+      text: Kept the team's forecast in Salesforce for 60 accounts

@@ -192,56 +192,83 @@ def render_fit_report(report: dict, company: str, role: str, url: str | None = N
 """
 
 
-def render_prep(document: dict, company: str, role: str) -> str:
-    """A checked prep document as one HTML page to read in a browser. Lines from the profile are marked; the rest is
-    advice nothing was checked against, and the page says so."""
-    title = f"{escape(role)} at {escape(company)}"
+def _advice(texts: list) -> str:
+    return '<ul class="advice">\n' + "\n".join(f"<li>{escape(t)}</li>" for t in texts) + "\n</ul>"
 
-    def advice(texts: list) -> str:
-        return '<ul class="advice">\n' + "\n".join(f"<li>{escape(t)}</li>" for t in texts) + "\n</ul>"
 
-    def from_profile(line: dict) -> str:
-        cites = ", ".join(escape(c) for c in line["cites"])
-        return f'<p class="evidence"><span class="mark met">From your profile</span> {_text(line)} <span class="cites">({cites})</span></p>'
+def _from_profile(line: dict, mark: str = "From your profile") -> str:
+    cites = ", ".join(escape(c) for c in line["cites"])
+    return f'<p class="evidence"><span class="mark met">{mark}</span> {_text(line)} <span class="cites">({cites})</span></p>'
 
-    def cards(blocks: list[str]) -> str:
-        return '<ul class="requirements">\n' + "\n".join(f'<li class="requirement">{block}</li>' for block in blocks) + "\n</ul>"
 
-    revise = cards([f'{from_profile(i["evidence"])}\n<p><strong>Expect:</strong> {escape(i["expect"])}</p>' for i in document["revise"]])
-    learn = cards([f'<span class="mark gap">Gap</span> <strong>{escape(i["gap"])}</strong>\n<p>{escape(i["advice"])}</p>'
-                   for i in document["learn"]]) if document["learn"] else '<p class="none">The fit report has no gaps.</p>'
-    questions = cards([
-        f'<strong>{escape(q["question"])}</strong>\n<p>A good answer covers:</p>\n{advice(q["good_answer"])}'
-        + "".join(f"\n{from_profile(line)}" for line in q.get("evidence", []))
-        for q in document["questions"]
-    ])
-    sections = "\n".join(f"<section>\n<h2>{heading}</h2>\n{content}\n</section>" for heading, content in [
-        ("Guidelines", advice(document["guidelines"])),
-        ("Prepare beforehand", advice(document["prepare"])),
-        ("Revise from your profile", revise),
-        ("Learn", learn),
-        ("Likely questions", questions),
-    ])
+def _cards(blocks: list[str]) -> str:
+    return '<ul class="requirements">\n' + "\n".join(f'<li class="requirement">{block}</li>' for block in blocks) + "\n</ul>"
+
+
+def _coaching_page(name: str, kicker: str, title: str, summary: list[str], sections: list[tuple[str, str]]) -> str:
+    """One HTML page to read in a browser: a prep document or a mock summary. Everything given is already escaped."""
     css = (TEMPLATES / "fit.css").read_text(encoding="utf-8")
+    intro = "\n".join(f'<p class="summary">{text}</p>' for text in summary)
+    body = "\n".join(f"<section>\n<h2>{heading}</h2>\n{content}\n</section>" for heading, content in sections)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Interview prep – {title}</title>
+<title>{name} – {title}</title>
 <style>
 {css}</style>
 </head>
 <body>
 <main>
 <header>
-<p class="kicker">Interview prep: technical stage</p>
+<p class="kicker">{kicker}</p>
 <h1>{title}</h1>
-<p class="summary">Lines marked “From your profile” are about you, but only their numbers, dates and names were checked against it.
-A claim in ordinary words can still be wrong. Read those lines yourself, and drop any you couldn’t defend.</p>
-<p class="summary">The rest is general advice that nothing was checked against: look up anything you would repeat as a fact.</p>
+{intro}
 </header>
-{sections}
+{body}
 </main>
 </body>
 </html>
 """
+
+
+def render_prep(document: dict, company: str, role: str) -> str:
+    """A checked prep document as one HTML page to read in a browser. Lines from the profile are marked; the rest is
+    advice nothing was checked against, and the page says so."""
+    revise = _cards([f'{_from_profile(i["evidence"])}\n<p><strong>Expect:</strong> {escape(i["expect"])}</p>' for i in document["revise"]])
+    learn = _cards([f'<span class="mark gap">Gap</span> <strong>{escape(i["gap"])}</strong>\n<p>{escape(i["advice"])}</p>'
+                    for i in document["learn"]]) if document["learn"] else '<p class="none">The fit report has no gaps.</p>'
+    questions = _cards([
+        f'<strong>{escape(q["question"])}</strong>\n<p>A good answer covers:</p>\n{_advice(q["good_answer"])}'
+        + "".join(f"\n{_from_profile(line)}" for line in q.get("evidence", []))
+        for q in document["questions"]
+    ])
+    return _coaching_page("Interview prep", "Interview prep: technical stage", f"{escape(role)} at {escape(company)}", [
+        "Lines marked “From your profile” are about you, but only their numbers, dates and names were checked against it.\n"
+        "A claim in ordinary words can still be wrong. Read those lines yourself, and drop any you couldn’t defend.",
+        "The rest is general advice that nothing was checked against: look up anything you would repeat as a fact.",
+    ], [
+        ("Guidelines", _advice(document["guidelines"])),
+        ("Prepare beforehand", _advice(document["prepare"])),
+        ("Revise from your profile", revise),
+        ("Learn", learn),
+        ("Likely questions", questions),
+    ])
+
+
+def render_mock(document: dict, company: str, role: str, day: str) -> str:
+    """A checked mock summary as one HTML page: what to fix first, then each question with the user's answer and feedback."""
+    def notes(label: str, texts: list) -> str:
+        return f"\n<p><strong>{label}</strong></p>\n{_advice(texts)}" if texts else ""
+
+    questions = _cards([
+        f'<strong>{escape(q["question"])}</strong>\n<p><strong>Your answer:</strong> {escape(q["answer"])}</p>'
+        + notes("Went well", q["went_well"]) + notes("To fix", q["to_fix"])
+        + "".join(f"\n{_from_profile(line, 'Better answer')}" for line in q.get("better_answer", []))
+        for q in document["questions"]
+    ])
+    overall = [(heading, _advice(document[key])) for key, heading in (("to_fix", "What to fix"), ("went_well", "What went well")) if document.get(key)]
+    return _coaching_page("Mock interview", f"Mock interview: technical stage, {escape(day)}", f"{escape(role)} at {escape(company)}", [
+        "Better answers use only your profile, but only their numbers, dates and names were checked against it.\n"
+        "Say only what you could defend. The feedback is advice that nothing was checked against.",
+    ], [*overall, ("Questions", questions)])

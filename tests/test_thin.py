@@ -60,6 +60,10 @@ def test_a_role_lists_its_bullets_with_no_number(tmp_path):
     ("Shipped it on March 4, 2024", False),
     ("Shipped it on 2024-03-04", False),
     ("Shipped 14 services in March 2024", True),
+    ("Sold 4500 seats", True),
+    ("Since March 12 clients joined", True),
+    ("Shipped it on 4 of March 2024", False),
+    ("shipped it on 4 march 2024", False),
 ])
 def test_a_year_or_a_digit_in_a_name_is_not_a_number(tmp_path, text, has_number):
     found = thin(tmp_path, experience=role(text.replace(",", "")) if "," not in text else role(f"'{text}'"),
@@ -104,3 +108,9 @@ def test_a_profile_with_no_preferences_file_lists_all_of_them(tmp_path):
 
     assert [t.message for t in thin_entries(load_profile(tmp_path))] == [
         "Not set: target_roles, locations, min_salary, work_authorization. Jobs can't be judged against them."]
+
+
+def test_a_story_with_numbers_only_before_its_result_is_thin(tmp_path):
+    story = "- {id: rescue, kind: story, title: A rescue, situation: 3 clients were leaving., action: I called 5 times., result: They renewed.}\n"
+
+    assert [(f, ids) for f, ids, _ in thin(tmp_path, stories=story)] == [("stories.yaml", ["rescue"])]

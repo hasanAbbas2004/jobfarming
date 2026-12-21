@@ -368,8 +368,8 @@ def test_a_wrong_company_entry_is_reported_with_its_fix_and_the_others_are_scann
 
 
 @pytest.mark.parametrize("text, message", [
-    (None, "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
-    ("", "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
+    (None, "No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`."),
+    ("", "No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`."),
     ("name: Acme\n", "data/companies.yaml should be a list of companies. " + ENTRY_FIX),
     ("- {name: Acme\n", "data/companies.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
      "that line too. " + ENTRY_FIX),
@@ -603,3 +603,13 @@ def test_plain_text_the_user_wrote_in_the_pipeline_is_kept(tmp_path):
     report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
 
     assert len(report.added) == 2 and pipeline(root)[0] == "look at these later"
+
+
+@pytest.mark.parametrize("file", ["companies.yaml", "pipeline.yaml"])
+def test_a_date_that_does_not_exist_is_reported_with_its_file(tmp_path, file):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "companies.yaml").write_text("- {name: Acme, board: https://jobs.lever.co/acme}\n", encoding="utf-8")
+    (tmp_path / "data" / file).write_text("- {name: Acme, added: 2024-02-30}\n", encoding="utf-8")
+
+    with pytest.raises(ScanError, match=rf"{file}.*date that doesn't exist"):
+        scan(tmp_path, opener=lambda *_: (200, b"[]"), wait=lambda _: None)

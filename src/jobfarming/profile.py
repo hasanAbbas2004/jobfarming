@@ -203,6 +203,9 @@ def _read(path: Path, problems: list[Problem], draft: str | None = None):
     except OSError as e:
         problems.append(Problem(path.name, None, f"This file can't be read ({e.strerror})."))
         return None
+    except ValueError as e:  # ruamel reads `2024-02-30` as a date that can't be built
+        problems.append(Problem(path.name, None, f"This file has a date that doesn't exist ({e}). Write dates as 2024-02, or just 2024."))
+        return None
     except YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark else ""
@@ -215,7 +218,8 @@ def _read(path: Path, problems: list[Problem], draft: str | None = None):
                 None,
                 f"This file is not valid YAML{where}: {getattr(e, 'problem', e)}. Check the indentation of that line and the "
                 "one before it (entries line up under each other; each `- id:` starts at the same column), and that "
-                "every opened bracket or quote is closed.",
+                "every opened bracket or quote is closed. Text with a colon or a `#` in it needs quotes around it: "
+                "`text: \"Mentor: trained 4 people\"`.",
             )
         )
         return None
@@ -247,6 +251,8 @@ def _plain(err) -> str:
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
     if err["loc"] and err["loc"][0] == "max_years_required":
         return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+    if err["loc"] and err["loc"][0] == "min_salary" and last == "amount":
+        return "write the whole amount in digits, like `amount: 50000`."
     if err["type"] == "list_type":
         return f"write a list, like `{err['loc'][0]}: [first, second]`."
     if err["type"] == "missing":
@@ -480,6 +486,9 @@ def _with_entry_appended(old_text: str | None, data: dict) -> str | None:
     the file is written in a way this can't extend."""
     if not old_text:
         return entry_yaml(data)
+    if "\r\n" in old_text:  # a file written on Windows keeps its line breaks
+        new_text = _with_entry_appended(old_text.replace("\r\n", "\n"), data)
+        return new_text and new_text.replace("\n", "\r\n")
     entries = YAML(typ="rt").compose(old_text)
     if entries is None or not isinstance(entries.value, list):  # only comments
         new_text = _on_new_line(old_text) + entry_yaml(data)

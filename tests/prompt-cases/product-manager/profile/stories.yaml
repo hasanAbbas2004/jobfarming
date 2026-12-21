@@ -1,0 +1,7 @@
+- id: tracking-scope
+  kind: key-decision
+  role: vandelay
+  title: Cutting the scope of parcel tracking
+  situation: Warehouses wanted live maps, which would have taken 8 months.
+  action: Shipped a status page with text updates first, after 12 interviews showed drivers only needed the next stop.
+  result: It launched in 10 weeks and support calls fell by 45%.

@@ -86,7 +86,7 @@ def test_a_broken_state_file_is_reported_with_its_fix_and_a_missing_outputs_list
     assert YAML(typ="safe").load((job.folder / "state.yaml").read_text(encoding="utf-8"))["outputs"] == ["fit-report"]
 
     (job.folder / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
-    with pytest.raises(JobError, match="add the job again"):
+    with pytest.raises(JobError, match="Your documents in the folder are fine"):
         record_output(job.folder, "fit-report")
 
 
@@ -242,7 +242,7 @@ def test_the_job_list_has_every_job_and_works_out_a_status_for_old_ones_without_
     assert (a.company, a.role, a.verdict, a.status, a.changed) == ("Acme Corp", "Backend Engineer", None, "Applied", "2026-12-05")
     assert (g.verdict, g.status, g.changed) == ("Go", "Evaluated", "2026-11-20")
     assert (i.verdict, i.status, i.changed) == (None, None, "2026-12-09")
-    assert u.problem.startswith("Can't read") and u.status is None
+    assert u.problem.endswith("Your documents in the folder are fine.") and u.status is None
     assert {p: p.read_bytes() for p in states} == states
 
 
@@ -349,3 +349,17 @@ def test_a_state_file_that_cant_be_written_is_left_as_it_was_with_no_leftovers(t
 
     assert (job.folder / "state.yaml").read_bytes() == before
     assert sorted(p.name for p in job.folder.iterdir()) == ["description.txt", "state.yaml"]
+
+
+@pytest.mark.parametrize("first, second, same", [
+    ("https://careers.globex.com/#/jobs/1", "https://careers.globex.com/#/jobs/2", False),
+    ("https://careers.globex.com/#!/jobs/1", "https://careers.globex.com/#!/jobs/1", True),
+    ("https://careers.globex.com/vacancy?ref=101", "https://careers.globex.com/vacancy?ref=102", False),
+    ("https://careers.globex.com/jobs/1?ref=linkedin&source=feed", "https://careers.globex.com/jobs/1#apply", True),
+])
+def test_two_links_name_the_same_posting_only_if_nothing_that_tells_jobs_apart_differs(tmp_path, first, second, same):
+    add_job(tmp_path, "Globex", "Engineer", "One job.", url=first)
+
+    other = add_job(tmp_path, "Globex", "Accountant", "Another job.", url=second)
+
+    assert other.created is not same

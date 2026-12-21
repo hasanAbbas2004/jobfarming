@@ -147,6 +147,10 @@ _Avoid_: interview guide, study plan
 An interactive practice session for a job's technical stage, ending in a mock summary.
 _Avoid_: practice session, simulation
 
+**Mock summary**:
+The output of one mock interview: each question with the user's answer, what went well, what to fix and, where the profile backs one, a better answer.
+_Avoid_: transcript, scorecard
+
 ### Trust
 
 **Line**:

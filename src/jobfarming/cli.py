@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -60,25 +61,35 @@ def _user_path(root: Path, file: str) -> Path:
     return path
 
 
+def _parse_json(text: str):
+    """What the JSON text holds. Raises ValueError if it isn't JSON, or holds half an emoji, which no file can be written with."""
+    import json
+
+    value = json.loads(text)
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise ValueError(f"it holds a broken character, {ascii(e.object[e.start:e.end])}, such as half an emoji") from None
+    return value
+
+
 def _load_checked(root: Path, file: str, rendering: bool = False):
     """The document in `file` and its trace results, or None after printing what's wrong and how to fix it.
     With `rendering`, a document that itself is broken also loses the files rendered from it before."""
-    import json
-
     from jobfarming.jobs import JobError, load_job
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.trace import check_document
 
     path = _user_path(root, file)
     try:
-        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        document = _parse_json(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         print(f"[FAIL] {path} doesn't exist. Check the path.")
         return None
     except OSError as e:
         print(f"[FAIL] {path} can't be read ({e.strerror}). Close it if it's open in another program, then run this again.")
         return None
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+    except ValueError as e:
         print(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.")
         if rendering:
             _discard_outputs(root, path)
@@ -98,6 +109,9 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
         print(f"[FAIL] {e}")
         return None
     kind = path.stem.lower()
+    if job is not None and MOCK_FILE.fullmatch(path.name):
+        print(f"[FAIL] {path} has its own check: run `uv run jobfarming mock data/jobs/{path.resolve().parent.name}/{path.name}`.")
+        return None
     if job is not None and kind in ("fit", "prep"):
         print(f"[FAIL] {path} has its own check: run `uv run jobfarming {kind} {path.resolve().parent.name}`.")
         return None
@@ -356,15 +370,13 @@ NAMES_EXAMPLE = '{"company": "Globex", "role": "Data Engineer"}'
 
 def _names(root: Path, names_file: str | None) -> dict | str:
     """Company and role from a names file (the skill writes it, so names from a posting never reach a shell), or the error."""
-    import json
-
     if names_file is None:
         return {}
     path = _user_path(root, names_file)
     fix = f"[FAIL] The names file should be JSON like {NAMES_EXAMPLE} (either may be left out): fix {path}."
     try:
-        names = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError):
+        names = _parse_json(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
         return fix
     if not isinstance(names, dict) or set(names) - {"company", "role"} or not all(isinstance(v, str) for v in names.values()):
         return fix
@@ -427,6 +439,10 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
             record_check(job.folder, True)  # its job system just served it: open today
     except JobError as e:
         print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't save the job in {e.filename or root / 'data' / 'jobs'} ({e.strerror}). Check that the folder can be written to "
+              "and the disk isn't full, then run this again.")
         return 1
     if job.created:
         print(f"Saved the job in {job.folder}")
@@ -561,12 +577,11 @@ def _filters(root: Path, job: str) -> int:
         else:
             print(f"[WARN] {hit.reason}")
     if not hits:
-        print("[OK] The job passes your search filters.")
+        print("[OK] The job passes your search filters. Deal-breakers such as location and pay are judged in the fit report.")
     return 0
 
 
 def _fit(root: Path, job: str) -> int:
-    import json
 
     from jobfarming.filters import passes_filters
     from jobfarming.fit import check_fit
@@ -598,8 +613,8 @@ def _fit(root: Path, job: str) -> int:
             print(f"[WARN] {hit.reason}")
     report, unreadable, passed = None, None, False
     try:
-        report = json.loads(report_bytes.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        report = _parse_json(report_bytes.decode("utf-8-sig"))
+    except ValueError as e:
         unreadable = e
     out = folder / "fit.html"
     had_report = out.exists()
@@ -613,11 +628,12 @@ def _fit(root: Path, job: str) -> int:
             print(f"[FAIL] Not rendered{removed}: fix the problems above in fit.json, then run this again.")
         else:
             reasons = {h.preference: h.reason for h in hits}
-            out.write_text(render_fit_report(report, state["company"], state["role"], state.get("url"), reasons), encoding="utf-8")
+            page = render_fit_report(report, state["company"], state["role"], state.get("url"), reasons)
+            _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
             passed = True
         record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
         if not passed:
-            out.unlink(missing_ok=True)  # an old report would no longer match fit.json
+            _clear(out)  # an old report would no longer match fit.json
     except OSError as e:
         print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
         return 1
@@ -629,11 +645,9 @@ def _fit(root: Path, job: str) -> int:
 
 def _json_object(content: bytes | None) -> dict | None:
     """The JSON object in a file's content, or None if it holds anything else."""
-    import json
-
     try:
-        value = json.loads((content or b"").decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        value = _parse_json((content or b"").decode("utf-8-sig"))
+    except ValueError:
         return None
     return value if isinstance(value, dict) else None
 
@@ -763,6 +777,66 @@ def _thin(root: Path) -> int:
     return 0
 
 
+MOCK_FILE = re.compile(r"mock-(\d{4}-\d\d-\d\d)(?:-\d+)?\.json")  # one file for each session: it can't be made again
+
+
+def _mock(root: Path, file: str) -> int:
+    from datetime import date
+
+    from jobfarming.jobs import JobError, find_job, load_job, record_output
+    from jobfarming.mock import check_mock
+    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.render import render_mock
+
+    path = _user_path(root, file)
+    named = MOCK_FILE.fullmatch(path.name)
+    if not named:
+        print(f"[FAIL] {path} should be a mock session, named mock-YYYY-MM-DD.json after its day, in the job's folder.")
+        return 1
+    try:
+        date.fromisoformat(named[1])
+    except ValueError:
+        print(f"[FAIL] {named[1]} isn't a real date. Rename {path} after the day of the session, as mock-YYYY-MM-DD.json.")
+        return 1
+    try:
+        folder = find_job(root, str(path.resolve().parent))
+        state = load_job(folder)
+        profile = load_profile(root)
+        content = path.read_bytes()
+    except FileNotFoundError:
+        print(f"[FAIL] {path} doesn't exist. Check the path.")
+        return 1
+    except JobError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't read {e.filename or path} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    out, document = path.with_suffix(".html"), _json_object(content)
+    if document is None:
+        print(f"[FAIL] {path} can't be read as JSON, or isn't one JSON object with questions, went_well and to_fix. Write it again as JSON.")
+    elif _print_failures(check_mock(document, profile)):
+        print(f"[FAIL] Not rendered: fix the problems above in {path.name}, then run this again.")
+        document = None
+    try:
+        if document is not None:
+            page = render_mock(document, state["company"], state["role"], named[1])
+            _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
+        else:
+            _clear(out)
+        record_output(folder, "mock", done=any(MOCK_FILE.fullmatch(p.with_suffix(".json").name) for p in folder.glob("mock-*.html")))
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    if document is None:
+        return 1
+    print(f"Written to {out}")
+    return 0
+
+
 def _add_company(root: Path, link: str, name: str | None) -> int:
     from jobfarming.scan import BoardFailure, ScanError, add_company
 
@@ -783,7 +857,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
         return 0
     count = f"{tracked.postings} open posting{'s' if tracked.postings != 1 else ''}"
     then = ("If the company is hiring, its jobs may have moved to another job system: check its careers page, and track that "
-            "board instead." if tracked.postings == 0 else "Run `jobfarming scan` to add the new ones to your pipeline.")
+            "board instead." if tracked.postings == 0 else "Run `uv run jobfarming scan` to add the new ones to your pipeline.")
     print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. {then}")
     return 0
 
@@ -853,7 +927,7 @@ def _import_career_ops(root: Path, path: str) -> int:
             print(f"[NOTE] {name} has no posting text: paste it into data/jobs/{job.slug}/description.txt before its fit report.")
         if job.unknown_status:
             print(f"[NOTE] {name} was `{one_line(job.unknown_status)}` in career-ops, which jobfarming has no status for, so it "
-                  f"is {job.status}: set it with `jobfarming status {job.slug} <status>`.")
+                  f"is {job.status}: set it with `uv run jobfarming status {job.slug} <status>`.")
     for row in report.skipped:
         print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
     summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
@@ -899,6 +973,8 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     prep = sub.add_parser("prep", help="Check a job's prep.json and render it to prep.html. Refuses if anything in it fails.")
     prep.add_argument("job", help="The job's name, such as globex-backend-engineer, or its folder.")
+    mock = sub.add_parser("mock", help="Check the notes of a mock interview and render them to HTML next to them. Refuses if a better answer isn't backed by the profile.")
+    mock.add_argument("file", help="The session's file, like data/jobs/globex-backend-engineer/mock-2026-12-19.json.")
     check = sub.add_parser("check-open", help="Check whether a saved job's posting is still open, and note it in its state.yaml.")
     check.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     status = sub.add_parser("status", help="Record where an application stands, with the day, in the job's state.yaml.")
@@ -954,6 +1030,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fit(root, args.job)
     if args.command == "prep":
         return _prep(root, args.job)
+    if args.command == "mock":
+        return _mock(root, args.file)
     if args.command == "check-open":
         return _check_open(root, args.job)
     if args.command == "status":
