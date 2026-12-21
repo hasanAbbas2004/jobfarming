@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, load_profile, validate
+from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_writing_rule, load_profile, validate
 
 EXPERIENCE = """\
 - id: saynt
@@ -384,6 +384,7 @@ def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path
     assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
 
 
+WRITING_RULE = "write each rule as a line of text, like `- Keep the summary to two or three sentences`."
 YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
 
 
@@ -397,6 +398,9 @@ YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3
     ("remote_regions: EMEA\n", "write a list, like `remote_regions: [first, second]`."),
     ("blocked_companies:\n  - {name: Initech}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
     ("blocked_companies:\n  - {name: '', reason: x}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+    ("writing_rules: Keep it short\n", "write a list, like `writing_rules: [first, second]`."),
+    ("writing_rules:\n  - {short: yes}\n", WRITING_RULE),
+    ("writing_rules:\n  - ''\n", WRITING_RULE),
 ])
 def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
     valid_profile(tmp_path)
@@ -644,3 +648,74 @@ def test_a_refused_bullet_names_only_the_files_that_could_hold_its_entry(tmp_pat
         add_bullet(tmp_path, "saynt", NEW_BULLET)
 
     assert {p.file for p in err.value.problems} == {"experience.yaml"}
+
+
+def test_writing_rules_in_preferences_load_as_written(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="""\
+        writing_rules:
+          - Keep the summary to two or three sentences
+          - "Never call me a founder: I was the technical lead"
+        """)
+
+    assert load_profile(tmp_path).preferences.writing_rules == [
+        "Keep the summary to two or three sentences", "Never call me a founder: I was the technical lead"]
+
+
+PREFERENCES = """\
+# What I want from a job
+target_roles: [Product Manager]
+writing_rules:
+  - Keep the summary short   # career-ops had this too
+# Search filters
+title_keywords: [product]
+"""
+
+
+@pytest.mark.parametrize("before, after", [
+    (PREFERENCES, PREFERENCES.replace("too\n", 'too\n  - "Cover letters: three short paragraphs"\n')),
+    ("target_roles: [Product Manager]  # first\n",
+     'target_roles: [Product Manager]  # first\nwriting_rules:\n  - "Cover letters: three short paragraphs"\n'),
+    ("writing_rules: [Keep it short]\n", 'writing_rules: [Keep it short, "Cover letters: three short paragraphs"]\n'),
+    ("writing_rules: []\n", 'writing_rules: ["Cover letters: three short paragraphs"]\n'),
+    (PREFERENCES.replace("\n", "\r\n"),
+     PREFERENCES.replace("too\n", 'too\n  - "Cover letters: three short paragraphs"\n').replace("\n", "\r\n")),
+])
+def test_a_writing_rule_is_added_after_the_others_and_every_other_character_is_kept(tmp_path, before, after):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path) / "preferences.yaml"
+    path.write_bytes(before.encode("utf-8"))
+
+    add_writing_rule(tmp_path, "Cover letters: three short paragraphs")
+
+    assert path.read_bytes().decode("utf-8") == after
+
+
+def test_a_writing_rule_makes_the_preferences_file_when_there_is_none(tmp_path):
+    valid_profile(tmp_path)
+
+    add_writing_rule(tmp_path, "Never use the word passionate")
+
+    assert load_profile(tmp_path).preferences.writing_rules == ["Never use the word passionate"]
+
+
+@pytest.mark.parametrize("rule", ["", "   ", "two\nlines"])
+def test_an_empty_or_multi_line_writing_rule_is_refused_and_nothing_is_written(tmp_path, rule):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="one line of text"):
+        add_writing_rule(tmp_path, rule)
+
+    assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+def test_a_writing_rule_isnt_added_to_preferences_written_in_a_way_it_cant_extend(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences="writing_rules:\n") / "preferences.yaml"
+
+    with pytest.raises(ProfileInvalid) as e:
+        add_writing_rule(tmp_path, "Keep it short")
+
+    assert "can't be added to automatically" in e.value.problems[0].message
+    assert path.read_text(encoding="utf-8") == "writing_rules:\n"

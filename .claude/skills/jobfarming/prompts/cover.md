@@ -16,6 +16,8 @@ Run `uv run jobfarming validate`. If it reports problems, show them and stop.
 
 Every file in `data/profile/` (the only source of facts), the job's `fit.json` and its `description.txt`.
 
+**The user's writing rules.** Follow every rule in `writing_rules` in `data/profile/preferences.yaml`, if it has any (such as "Keep the summary to two sentences" or "Never call me a founder"). A rule can decide what to leave out, what to put first and how to word it. It never adds a fact: the facts rule always wins. If a rule can't be kept (it needs a fact the profile doesn't have, or two rules clash), keep the facts, and when you hand over, name the rule and say why it wasn't kept.
+
 ## 4. Write `data/jobs/<folder>/cover.json`
 
 ```json

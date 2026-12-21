@@ -720,7 +720,8 @@ def _prep(root: Path, job: str) -> int:
 
 
 LOG_SHAPE = ('a JSON object: {"under": the ID of a role, project or education entry, "entry": {"id": ..., "text": ...}} for a bullet, or '
-             '{"section": "stories", "entry": {...}} for an entry of its own, with its fields as docs/profile-format.md shows')
+             '{"section": "stories", "entry": {...}} for an entry of its own, with its fields as docs/profile-format.md shows, '
+             'or {"writing_rule": "one line"} for a rule every CV, cover letter and answer follows')
 
 
 def _log(root: Path, file: str) -> int:
@@ -732,6 +733,8 @@ def _log(root: Path, file: str) -> int:
     except OSError as e:
         print(f"[FAIL] Can't read {file} ({e.strerror}). Write the entry to a file first, as {LOG_SHAPE}.")
         return 1
+    if logged and "writing_rule" in logged:
+        return _log_rule(root, file, logged)
     place = [logged.get(key) for key in ("under", "section") if key in logged] if logged else []
     if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
         print(f"[FAIL] {file} should hold {LOG_SHAPE}.")
@@ -755,6 +758,32 @@ def _log(root: Path, file: str) -> int:
     print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
     if problems := validate(root):
         print(f"[NOTE] The profile has {len(problems)} problem(s) that were there before. Run `uv run jobfarming validate` to see them.")
+    return 0
+
+
+def _log_rule(root: Path, file: str, logged: dict) -> int:
+    from jobfarming.fetch import one_line
+    from jobfarming.profile import ProfileInvalid, add_writing_rule
+
+    rule = logged["writing_rule"]
+    if len(logged) != 1 or not isinstance(rule, str):
+        print(f"[FAIL] {file} should hold {LOG_SHAPE}.")
+        return 1
+    try:
+        add_writing_rule(root, rule)
+    except ProfileInvalid as e:
+        for p in e.problems:
+            print(f"[FAIL] {p.file}: {p.message}")
+        print("Nothing was saved.")
+        return 1
+    except ValueError as e:
+        print(f"[FAIL] {e} Nothing was saved.")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or 'the profile'} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    print(f"[OK] Saved in preferences.yaml, under `writing_rules`: {one_line(rule)}\n"
+          "Every CV, cover letter and application answer from now on follows it.")
     return 0
 
 

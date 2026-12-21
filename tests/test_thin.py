@@ -114,3 +114,10 @@ def test_a_story_with_numbers_only_before_its_result_is_thin(tmp_path):
     story = "- {id: rescue, kind: story, title: A rescue, situation: 3 clients were leaving., action: I called 5 times., result: They renewed.}\n"
 
     assert [(f, ids) for f, ids, _ in thin(tmp_path, stories=story)] == [("stories.yaml", ["rescue"])]
+
+
+def test_writing_rules_are_optional_and_never_listed_as_missing(tmp_path):
+    found = thin(tmp_path, preferences=STRONG["preferences"])
+
+    assert not any("writing_rules" in t.message for t in thin_entries(load_profile(tmp_path)))
+    assert all(t.file != "preferences.yaml" for t in found)

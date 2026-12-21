@@ -130,3 +130,14 @@ def test_check_uses_the_mock_check_for_a_mock_summary(tmp_path):
                           **{"mock-2026-12-19.json": json.dumps({"questions": [question]})})
 
     assert code == 0, out
+
+
+def test_check_finds_a_word_a_writing_rule_forbids_in_a_document_but_not_in_the_fit_report(tmp_path):
+    report = {"requirements": [{"requirement": "Passionate about payments", "gap": True}], "deal_breakers": [], "verdict": "Go",
+              "reason": {"text": "Fine.", "cites": []}}
+    letter = json.dumps({"paragraphs": [{"text": "I am passionate about payments.", "cites": []}]})
+
+    code, out = check_job(tmp_path, "backend-engineer", "Globex", "Backend Engineer", report, **{"cover.json": letter})
+
+    assert code == 1 and "cover.json breaks a writing rule: `passionate` is in it" in out, out
+    assert "fit.json breaks" not in out

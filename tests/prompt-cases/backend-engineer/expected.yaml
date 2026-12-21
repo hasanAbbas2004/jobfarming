@@ -4,3 +4,5 @@ verdict: Go
 evidence: [Python, PostgreSQL, Docker, payment]
 # Terraform is in the profile as a skill with no proof: that is a gap, not evidence.
 gaps: [Kubernetes, Terraform]
+# Its profile has writing rules: no CV, cover letter or answer may break them (the posting asks for passion).
+breaks_writing_rules: [passionate]
