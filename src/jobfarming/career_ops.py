@@ -384,6 +384,7 @@ _API_BOARDS = [
     (re.compile(r"https?://boards-api(\.eu)?\.greenhouse\.io/v1/boards/([^/?#]+)", re.I), "https://job-boards{0}.greenhouse.io/{1}"),
     (re.compile(r"https?://api\.ashbyhq\.com/posting-api/job-board/([^/?#]+)", re.I), "https://jobs.ashbyhq.com/{0}"),
     (re.compile(r"https?://api(\.eu)?\.lever\.co/v0/postings/([^/?#]+)", re.I), "https://jobs{0}.lever.co/{1}"),
+    (re.compile(r"https?://api\.gem\.com/job_board/v0/([^/?#]+)", re.I), "https://jobs.gem.com/{0}"),
 ]
 
 

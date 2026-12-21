@@ -649,6 +649,8 @@ tracked_companies:
   - {name: Euro, careers_url: https://euro.example/jobs, api: https://boards-api.eu.greenhouse.io/v1/boards/euro/jobs}
   - {name: Asher, careers_url: https://asher.example, api: https://api.ashbyhq.com/posting-api/job-board/asher}
   - {name: Leverly, careers_url: https://leverly.example, api: https://api.lever.co/v0/postings/leverly?mode=json}
+  - {name: Gemmy, careers_url: https://gemmy.example/careers, api: https://api.gem.com/job_board/v0/gemmy/job_posts/}
+  - {name: Breezer, careers_url: https://breezer.breezy.hr}
   - {name: Nobody, careers_url: https://jobs.lever.co/}
 """
     report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
@@ -658,6 +660,8 @@ tracked_companies:
         {"name": "Euro", "board": "https://job-boards.eu.greenhouse.io/euro"},
         {"name": "Asher", "board": "https://jobs.ashbyhq.com/asher"},
         {"name": "Leverly", "board": "https://jobs.lever.co/leverly"},
+        {"name": "Gemmy", "board": "https://jobs.gem.com/gemmy"},
+        {"name": "Breezer", "board": "https://breezer.breezy.hr"},
     ]
     assert report.companies_left == [("Nobody", "its link, https://jobs.lever.co/, doesn't name a company's board: track it with "
                                                 "`uv run jobfarming add-company <board link>`")]

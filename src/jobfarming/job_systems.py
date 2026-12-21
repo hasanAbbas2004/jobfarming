@@ -609,28 +609,31 @@ WORK_MODELS = {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}
 
 
 class _BreezyPage(HTMLParser):
-    """The parts of a Breezy HR posting's page that hold the posting: its title, the facts under it and its description,
-    which is kept as markup for html_to_text. Scripts and styles are skipped."""
+    """The parts of a Breezy HR posting's page that hold the posting: its title, the facts under it (each a list of the
+    texts in its item, such as a location and its work model) and its description, kept as markup for html_to_text.
+    Scripts, styles and hidden markup are skipped; text is read with its entities decoded, and escaped again in the
+    description's markup."""
 
-    _VOID = {"br", "hr", "img", "input", "meta", "link", "source", "wbr"}
+    _HIDDEN = {"script", "style", "noscript", "template"}
 
     def __init__(self):
-        super().__init__(convert_charrefs=False)
+        super().__init__(convert_charrefs=True)
         self.title, self.og_title, self.facts, self.description = None, None, {}, None
-        self._skip, self._in_banner, self._fact, self._in_h1 = 0, 0, None, False
+        self._skip, self._in_banner, self._in_h1 = 0, 0, False
+        self._fact, self._span = None, None  # the fact item being read, and the text of its current part
         self._depth, self._parts = 0, []  # inside the description: open divs, and its markup so far
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         classes = (attrs.get("class") or "").split()
-        if tag in ("script", "style"):
+        if tag in self._HIDDEN:
             self._skip += 1
         if self._skip:
             return
         if tag == "meta" and attrs.get("property") == "og:title":
             self.og_title = attrs.get("content")
         if self._depth:
-            self._parts.append(f"<{tag}>")
+            self._parts.append(self.get_starttag_text())
             self._depth += tag == "div"
             return
         if tag == "div" and "description" in classes and self.description is None:
@@ -643,9 +646,11 @@ class _BreezyPage(HTMLParser):
                 self._in_h1, self.title = True, ""
             elif tag == "li":
                 self._fact = next((name for name in ("location", "department", "type") if name in classes), None)
+            elif tag == "span" and self._fact and "spacer" not in classes:
+                self._span = ""
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style") and self._skip:
+        if tag in self._HIDDEN and self._skip:
             self._skip -= 1
             return
         if self._skip:
@@ -660,6 +665,10 @@ class _BreezyPage(HTMLParser):
         if self._in_banner:
             if tag == "h1":
                 self._in_h1 = False
+            elif tag == "span" and self._span is not None:
+                if text := " ".join(self._span.split()):
+                    self.facts.setdefault(self._fact, []).append(text)
+                self._span = None
             elif tag == "li":
                 self._fact = None
             elif tag == "div":
@@ -669,17 +678,11 @@ class _BreezyPage(HTMLParser):
         if self._skip:
             return
         if self._depth:
-            self._parts.append(data)
+            self._parts.append(html.escape(data, quote=False))
         elif self._in_h1:
             self.title += data
-        elif self._fact and data.strip() and self._fact not in self.facts:
-            self.facts[self._fact] = data.strip()
-
-    def handle_entityref(self, name):
-        self.handle_data(f"&{name};")
-
-    def handle_charref(self, name):
-        self.handle_data(f"&#{name};")
+        elif self._span is not None:
+            self._span += data
 
 
 class Breezy(Subdomain):
@@ -706,25 +709,29 @@ class Breezy(Subdomain):
     def read(self, data, job_id, now):
         page = _BreezyPage()
         page.feed(data)
-        title = html.unescape(page.title or "").strip()
+        title = " ".join((page.title or "").split())
         if not title or page.description is None:
             return Unreadable("This page isn't a Breezy HR posting.")
         company = None
         if page.og_title and page.og_title.startswith(f"{title} at "):
             company = page.og_title[len(title) + 4:]
-        facts = {name: html.unescape(value) for name, value in page.facts.items()}
-        meta = {"Location": facts.get("location"), "Team": facts.get("department"), "Type": facts.get("type")}
+        facts = page.facts
+        location = facts.get("location") or []
+        meta = {"Location": location[0] if location else None, "Team": (facts.get("department") or [None])[0],
+                "Type": (facts.get("type") or [None])[0], "Work model": location[1] if len(location) > 1 else None}
         return Read(title, company, html_to_text(page.description), meta)
 
     def items(self, data):
         return data
 
     def listed(self, at, item, now):
-        friendly = item["friendly_id"]
-        url = f"{at.link}/p/{friendly}" if safe(friendly) and friendly.startswith(str(item["id"])) else None
-        company = (item.get("company") or {}).get("name")
-        location = (item.get("location") or {}).get("name")
-        return to_posting(url, Read(item["name"], company, "", {"Location": location})) if url else None
+        job_id, friendly = str(item["id"]), str(item.get("friendly_id") or "")
+        if not re.fullmatch(r"[0-9a-f]{6,32}", job_id):
+            return None
+        url = f"{at.link}/p/{friendly}" if safe(friendly) and friendly.startswith(f"{job_id}-") else f"{at.link}/p/{job_id}"
+        place = item.get("location") or {}
+        meta = {"Location": place.get("name"), "Work model": "Remote" if place.get("is_remote") is True else None}
+        return to_posting(url, Read(item["name"], (item.get("company") or {}).get("name"), "", meta))
 
 
 class Gem(JobSystem):
@@ -745,7 +752,12 @@ class Gem(JobSystem):
         return BoardAt(f"https://{host}/{name}", f"{self.api}/{name}/job_posts/", name)
 
     def refused(self, status, body):
-        return self.gone(status) if status in (404, 410) else None
+        """Gone only when Gem says the posting is: a 404 for the board means it was renamed, which says nothing of the job."""
+        try:
+            message = str(json.loads(body.decode("utf-8")).get("message") or "")
+        except (ValueError, AttributeError):
+            return None
+        return self.gone(status) if status in (404, 410) and message.startswith("Job post ") else None
 
     def read(self, posting, job_id, now):
         teams = [d.get("name") for d in posting.get("departments") or [] if isinstance(d, dict) and d.get("name")]

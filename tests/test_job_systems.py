@@ -534,10 +534,30 @@ def test_a_breezy_posting_is_read_from_its_page():
 
     assert opener.asked == ["https://globex.breezy.hr/p/5a1b2c3d4e5f"]  # its id alone: no other text from the link is sent
     assert (job.title, job.company, job.source) == ("Backend Engineer", "Globex", "Breezy HR")
-    assert job.text.startswith("Location: Lisbon, Portugal\nTeam: Engineering\nType: Full-Time\n\n")
+    assert job.text.startswith("Location: Lisbon, Portugal\nTeam: Engineering\nType: Full-Time\nWork model: Remote (within locations)\n\n")
     for line in ("About us", "Globex moves parcels.", "Nested block.", "- 5+ years of experience with Python", "- Clear writing"):
         assert line in job.text.splitlines()
     assert "not this" not in job.text and "Apply" not in job.text
+
+
+def breezy_page(banner: str, description: str, og_title: str) -> tuple[int, bytes]:
+    return 200, (f'<html><head><meta property="og:title" content="{og_title}"></head><body><div class="banner">{banner}</div>'
+                 f'<div class="description">{description}</div></body></html>').encode()
+
+
+def test_a_breezy_page_keeps_every_character_of_its_title_facts_and_text():
+    banner = ('<h1>R&D Engineer</h1><ul class="meta"><li class="department"><span>R&amp;D</span></li></ul><ul class="meta">'
+              '<li class="location"><i></i><span>S&atilde;o Paulo, BR</span><span class="spacer"> - </span><span>Remote OK</span></li></ul>')
+    text = ('<p>Join our R&D team at AT&T. Under &lt;2 years is fine.</p><p>Write to <a href="mailto:jobs@acme.example">us</a>.</p>'
+            '<noscript>hidden</noscript><template>hidden</template>')
+
+    job = fetch_job(BREEZY_JOB, answering(breezy_page(banner, text, "R&amp;D Engineer at Acme &amp; Sons")))
+
+    assert (job.title, job.company) == ("R&D Engineer", "Acme & Sons")
+    assert job.text.startswith("Location: São Paulo, BR\nTeam: R&D\nWork model: Remote OK\n\n")
+    assert "Join our R&D team at AT&T. Under <2 years is fine." in job.text
+    assert "Write to us (jobs@acme.example)." in job.text
+    assert "hidden" not in job.text
 
 
 def test_a_breezy_posting_is_closed_only_when_breezy_no_longer_has_it():
@@ -576,7 +596,7 @@ def test_a_gem_posting():
 
 def test_a_gem_posting_is_closed_only_when_gem_no_longer_has_it():
     assert check_open(GEM_JOB, answering(saved("gem-posting.json"))) == Open()
-    assert isinstance(check_open(GEM_JOB, answering((404, b'{"error":"not found"}'))), Closed)
+    assert isinstance(check_open(GEM_JOB, answering((404, b'{"message":"Job post with ID 4003629005 not found"}'))), Closed)
     assert isinstance(check_open(GEM_JOB, answering((500, b""))), Unreadable)
 
 
@@ -606,6 +626,24 @@ def test_gem_ids_that_differ_only_in_case_are_different_postings():
     opener = answering(saved("gem-posting.json"))
     fetch_job("https://jobs.gem.com/globex/am9icG9zdDpAbC", opener)
     assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/am9icG9zdDpAbC"]
+
+
+def test_a_gem_posting_on_a_board_gem_no_longer_has_is_not_called_closed():
+    renamed = (404, b'{"message":"Job board with vanity URL path globex not found"}')
+    assert isinstance(check_open(GEM_JOB, answering(renamed)), Unreadable)
+    assert isinstance(check_open(GEM_JOB, answering((404, b'{"message":"Job post with ID 4003629005 not found"}'))), Closed)
+
+
+def test_a_breezy_board_posting_with_an_odd_slug_is_linked_by_its_id_and_one_without_an_id_is_left_out():
+    board = json.loads((FIXTURES / "breezy-board.json").read_text(encoding="utf-8"))
+    board[0]["friendly_id"] = "5a1b2c3d4e5f-ingénieur backend"
+    board[1]["id"] = ""
+    board[1]["friendly_id"] = "anything-at-all"
+
+    found = read_board("https://globex.breezy.hr", answering((200, json.dumps(board).encode())))
+
+    assert [p.url for p in found.postings] == ["https://globex.breezy.hr/p/5a1b2c3d4e5f"]
+    assert "Work model: Remote" in found.postings[0].description
 
 
 @pytest.mark.parametrize("link", [

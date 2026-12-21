@@ -56,7 +56,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Where you stand.** When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no"). It is recorded with the day. Ask "where do my applications stand?" for one line per job with its verdict and status.
 
-**Is it still open?** Ask "is the Globex job still open?". It says closed only when the job system says so for certain. Otherwise the answer is unknown, which is common for a Lever or SmartRecruiters job that was taken down, and for a Teamtailor job when the company shows its jobs on its own domain: open its link to be sure.
+**Is it still open?** Ask "is the Globex job still open?". It says closed only when the job system says so for certain. Otherwise the answer is unknown, which is common for a Lever or SmartRecruiters job that was taken down, and for a Teamtailor job when the company shows its jobs on its own domain. A Breezy HR job also reads as closed if the company changes its Breezy address, since Breezy answers both the same way: open its link to be sure.
 
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
