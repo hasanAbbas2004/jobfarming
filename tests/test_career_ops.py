@@ -2,6 +2,7 @@
 
 The career-ops folder is a made-up sample (tests/fixtures/career-ops/), copied into a temp folder for each test."""
 
+import os
 import shutil
 from datetime import date
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from jobfarming.career_ops import CareerOpsError, import_career_ops
-from jobfarming.jobs import add_job, jobs_folder, load_job
+from jobfarming.jobs import add_job, jobs_folder, load_job, set_status
 
 SAMPLE = Path(__file__).parent / "fixtures" / "career-ops"
 TODAY = date(2026, 12, 17)
@@ -129,7 +130,7 @@ def test_a_second_import_creates_nothing_new_changes_nothing_and_says_why_each_r
     assert snapshot(root) == before
 
 
-def test_a_job_the_user_already_saved_is_left_as_it_is(root, career_ops):
+def test_a_job_the_user_already_saved_keeps_its_own_files_as_they_are(root, career_ops):
     add_job(root, "Acme", "Backend Engineer", "The posting as the user saved it.\n", today=date(2026, 10, 1))
     before = snapshot(root)
 
@@ -138,7 +139,9 @@ def test_a_job_the_user_already_saved_is_left_as_it_is(root, career_ops):
     assert [(job.row, job.reason) for job in report.skipped] == [(
         "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
              "run `uv run jobfarming status acme-backend-engineer Applied` to match")]
-    assert {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name} == before
+    after = {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name}
+    assert {path: after.get(path) for path in before} == before  # only career-ops' files are added: the report and what was sent
+    assert {path.name for path in after.keys() - before.keys()} == {"career-ops-report.md"}
 
 
 def test_a_job_keeps_the_posting_link_its_report_names(root, career_ops):
@@ -685,3 +688,199 @@ def test_a_companies_or_pipeline_file_that_cant_be_written_is_noted_and_the_impo
     assert len(report.imported) == 5
     assert [note.split(":")[0] for note in report.notes] == ["No company was brought over", "The postings in career-ops' inbox weren't brought over"]
     assert all("companies.yaml" in note or "pipeline.yaml" in note for note in report.notes)
+
+
+def sent(career_ops: Path, company: str, files: dict[str, bytes]) -> None:
+    folder = career_ops / "output" / "applied" / company
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+
+
+def test_what_was_sent_and_each_jobs_report_are_copied_into_its_folder_byte_for_byte(root, career_ops):
+    sent(career_ops, "Acme", {"Hasan-CV.pdf": b"%PDF-1.4 cv\x00\xff", "application-answers.md": b"Why Acme?\r\n"})
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    acme = jobs_folder(root) / "acme-backend-engineer"
+    assert (acme / "sent" / "Hasan-CV.pdf").read_bytes() == b"%PDF-1.4 cv\x00\xff"
+    assert (acme / "sent" / "application-answers.md").read_bytes() == b"Why Acme?\r\n"
+    assert (acme / "career-ops-report.md").read_bytes() == (career_ops / "reports" / "001-acme-2026-11-01.md").read_bytes()
+    assert (jobs_folder(root) / "initech-platform-engineer" / "career-ops-report.md").is_file()
+    assert not (jobs_folder(root) / "umbrella-ml-engineer" / "career-ops-report.md").exists()  # its row has no report
+    assert sorted(report.kept) == [
+        ("acme-backend-engineer", "career-ops-report.md"),
+        ("acme-backend-engineer", "sent/Hasan-CV.pdf"),
+        ("acme-backend-engineer", "sent/application-answers.md"),
+        ("globex-data-engineer", "career-ops-report.md"),
+        ("initech-platform-engineer", "career-ops-report.md"),
+    ]
+
+
+def test_a_second_import_copies_nothing_and_a_different_file_already_there_is_kept_and_listed(root, career_ops):
+    sent(career_ops, "Acme", {"cv.pdf": b"sent"})
+    import_career_ops(root, career_ops, today=TODAY)
+    acme = jobs_folder(root) / "acme-backend-engineer"
+    (acme / "sent" / "cv.pdf").write_bytes(b"the user's own copy")
+    before = snapshot(root)
+    folder_before = {p: p.read_bytes() for p in career_ops.rglob("*") if p.is_file()}
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert snapshot(root) == before
+    assert report.kept == []
+    assert report.kept_left == [(str(career_ops / "output" / "applied" / "Acme" / "cv.pdf"),
+                                 "acme-backend-engineer already has a different sent/cv.pdf, which is kept")]
+    assert {p: p.read_bytes() for p in career_ops.rglob("*") if p.is_file()} == folder_before
+
+
+def test_a_company_folder_that_matches_no_job_or_several_is_listed_not_guessed(root, career_ops):
+    add_job(root, "Acme", "Data Engineer", "Another Acme job.\n", today=TODAY)
+    add_job(root, "Initech", "Platform Engineer II", "Another Initech job, not applied to.\n", today=TODAY)
+    sent(career_ops, "Acme", {"cv.pdf": b"a"})
+    sent(career_ops, "Initech", {"cv.pdf": b"i"})  # two Initech jobs, one applied to
+    sent(career_ops, "Hooli Inc", {"cv.pdf": b"h"})  # the first words of no company
+    sent(career_ops, "Hooli", {"cv.pdf": b"h"})  # one job, not applied to: still the only one it can be
+    (career_ops / "output" / "applied" / "loose-cv.pdf").write_bytes(b"x")
+    import_career_ops(root, career_ops, today=TODAY)
+    set_status(jobs_folder(root) / "acme-data-engineer", "Applied", today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    applied = career_ops / "output" / "applied"
+    assert report.kept_left == [
+        (str(applied / "Acme"), "it matches 2 jobs (acme-backend-engineer, acme-data-engineer), so which one is left to you"),
+        (str(applied / "Hooli Inc"), "no saved job is for that company"),
+        (str(applied / "loose-cv.pdf"), "it isn't in a company's folder, so it can't be matched to a job"),
+    ]
+    assert (jobs_folder(root) / "initech-platform-engineer" / "sent" / "cv.pdf").read_bytes() == b"i"
+    assert not (jobs_folder(root) / "initech-platform-engineer-ii" / "sent").exists()
+    assert (jobs_folder(root) / "hooli-product-manager" / "sent" / "cv.pdf").read_bytes() == b"h"
+
+
+def test_a_folder_named_by_the_first_words_of_a_company_is_for_that_company(root, career_ops):
+    add_job(root, "Plum Tree Group (CoPilot Innovations)", "AI Program Manager", "A posting.\n", today=TODAY)
+    add_job(root, "Plumbing Co", "Engineer", "A posting.\n", today=TODAY)
+    sent(career_ops, "Plum Tree", {"answers.md": b"answers"})
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert (jobs_folder(root) / "plum-tree-group-copilot-innovations-ai-program-manager" / "sent" / "answers.md").is_file()
+
+
+def test_a_folder_named_by_only_the_start_of_a_word_is_for_no_company(root, career_ops):
+    add_job(root, "Plumbing Co", "Engineer", "A posting.\n", today=TODAY)
+    sent(career_ops, "Plum", {"cv.pdf": b"p"})
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert not (jobs_folder(root) / "plumbing-co-engineer" / "sent").exists()
+    assert (str(career_ops / "output" / "applied" / "Plum"), "no saved job is for that company") in report.kept_left
+
+
+def test_a_folder_named_by_one_first_word_is_listed_with_the_job_it_may_be_for_not_guessed(root, career_ops):
+    add_job(root, "Scale Computing", "Engineer", "A posting.\n", today=TODAY)
+    sent(career_ops, "Scale", {"cv.pdf": b"s"})
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert not (jobs_folder(root) / "scale-computing-engineer" / "sent").exists()
+    assert (str(career_ops / "output" / "applied" / "Scale"),
+            "its name is only the first word of scale-computing-engineer's company, so whether it is for that job is left to you"
+            ) in report.kept_left
+
+
+def test_a_folder_with_a_companys_whole_name_is_for_it_and_not_a_longer_name(root, career_ops):
+    add_job(root, "Hooli Labs", "Engineer", "A posting.\n", today=TODAY)
+    sent(career_ops, "Hooli", {"cv.pdf": b"h"})
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert (jobs_folder(root) / "hooli-product-manager" / "sent" / "cv.pdf").read_bytes() == b"h"
+    assert not (jobs_folder(root) / "hooli-labs-engineer" / "sent").exists()
+
+
+def test_a_folder_name_matches_whatever_its_case_and_separators(root, career_ops):
+    sent(career_ops, "acme", {"cv.pdf": b"a"})
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert (jobs_folder(root) / "acme-backend-engineer" / "sent" / "cv.pdf").read_bytes() == b"a"
+
+
+def test_files_in_subfolders_keep_their_place_under_sent(root, career_ops):
+    sent(career_ops, "Acme", {"cv.pdf": b"a"})
+    sent(career_ops, "Acme/drafts", {"v1.md": b"draft"})
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert (jobs_folder(root) / "acme-backend-engineer" / "sent" / "drafts" / "v1.md").read_bytes() == b"draft"
+    assert ("acme-backend-engineer", "sent/drafts/v1.md") in report.kept
+
+
+def test_a_file_linked_from_outside_career_ops_is_not_copied_but_listed(root, career_ops, tmp_path):
+    secret = tmp_path / "elsewhere.txt"
+    secret.write_bytes(b"private")
+    sent(career_ops, "Acme", {"cv.pdf": b"a"})
+    link = career_ops / "output" / "applied" / "Acme" / "link.txt"
+    try:
+        os.symlink(secret, link)
+    except OSError:
+        pytest.skip("this system can't make symbolic links")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert not (jobs_folder(root) / "acme-backend-engineer" / "sent" / "link.txt").exists()
+    assert (str(link), "it links outside the career-ops folder, so it wasn't read") in report.kept_left
+
+
+def test_a_copy_that_fails_partway_leaves_no_cut_off_file_and_the_rest_is_still_imported(root, career_ops, monkeypatch):
+    import jobfarming.career_ops
+
+    sent(career_ops, "Acme", {"cv.pdf": b"the whole CV"})
+    real = shutil.copyfileobj
+
+    def disk_full(source, target, *args):
+        if b"CV" in source.peek():
+            target.write(b"the wh")
+            raise OSError(28, "No space left on device")
+        real(source, target, *args)
+
+    monkeypatch.setattr(jobfarming.career_ops.shutil, "copyfileobj", disk_full)
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    assert not (jobs_folder(root) / "acme-backend-engineer" / "sent" / "cv.pdf").exists()
+    assert (str(career_ops / "output" / "applied" / "Acme" / "cv.pdf"),
+            "it couldn't be copied into acme-backend-engineer (No space left on device): free some space or close the file, "
+            "then import again") in report.kept_left
+    assert len(report.imported) == 5 and report.companies_tracked  # the rest of the import still ran
+    assert ("acme-backend-engineer", "career-ops-report.md") in report.kept
+
+    monkeypatch.setattr(jobfarming.career_ops.shutil, "copyfileobj", real)
+    import_career_ops(root, career_ops, today=TODAY)
+    assert (jobs_folder(root) / "acme-backend-engineer" / "sent" / "cv.pdf").read_bytes() == b"the whole CV"
+
+
+def test_the_report_of_a_row_that_isnt_imported_is_listed_where_it_is(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8").replace("| Initech | Platform Engineer |", "| Initech |  |"),
+                       encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert (str((career_ops / "reports" / "003-initech-2026-11-03.md").resolve()),
+            "its row (3) wasn't imported, so it is kept only here") in report.kept_left
+
+
+def test_a_job_the_tracker_lists_twice_keeps_the_first_rows_report_and_the_second_is_listed(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8").replace(
+        "| 2 | 2026-11-02 | Globex | Data Engineer |", "| 2 | 2026-11-02 | Acme | Backend Engineer |"), encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    acme = jobs_folder(root) / "acme-backend-engineer" / "career-ops-report.md"
+    assert acme.read_bytes() == (career_ops / "reports" / "001-acme-2026-11-01.md").read_bytes()
+    assert (str((career_ops / "reports" / "002-globex-2026-11-02.md").resolve()),
+            "its row (2) is the same job as row 1, whose report acme-backend-engineer keeps, so it is kept only here"
+            ) in report.kept_left

@@ -959,6 +959,7 @@ def _import_career_ops(root: Path, path: str) -> int:
                   f"is {job.status}: set it with `uv run jobfarming status {job.slug} <status>`.")
     for row in report.skipped:
         print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
+    _print_kept(report)
     _print_search(report)
     summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
     if report.skipped:
@@ -966,6 +967,22 @@ def _import_career_ops(root: Path, path: str) -> int:
         summary += f"; {rows} row{'s were' if rows != 1 else ' was'} skipped (above, each with why)"
     print(summary + ".")
     return 0
+
+
+def _print_kept(report) -> None:
+    """The files copied from career-ops into job folders (each job's report and what was sent), and those left where they are."""
+    from jobfarming.fetch import one_line
+
+    if report.kept:
+        by_job = {}
+        for slug, name in report.kept:
+            by_job.setdefault(slug, []).append(one_line(name))
+        jobs = ", ".join(f"{slug} ({', '.join(names)})" for slug, names in by_job.items())
+        n = len(report.kept)
+        print(f"[KEPT] {n} file{'s' if n != 1 else ''} from career-ops copied into job folders: {jobs}.")
+    for where, why in report.kept_left:
+        print(f"[LEFT] {one_line(where)}: {one_line(why)}. Copy it into the job's folder by hand, or keep it somewhere else "
+              "before career-ops is removed.")
 
 
 def _print_search(report) -> None:
