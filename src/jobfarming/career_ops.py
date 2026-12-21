@@ -255,7 +255,7 @@ def _already_saved(job, status: str) -> str:
     if here == status:
         return reason
     here = f"is {here} here" if here else "has no status here"
-    return f"{reason}, which {here} but is {status} in career-ops: run `jobfarming status {job.slug} {status}` to match"
+    return f"{reason}, which {here} but is {status} in career-ops: run `uv run jobfarming status {job.slug} {status}` to match"
 
 
 @dataclass(frozen=True)
@@ -316,7 +316,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             same = f"the same job as row {imported_rows[job.slug]} (the same company and role), imported as {job.slug}"
             report.skipped.append(Skipped(num, row["company"], row["role"], same if load_job(job.folder).get("status") == status
                                           else f"{same}. It is {status} in this row: if that is where it stands now, run "
-                                               f"`jobfarming status {job.slug} {status}`"))
+                                               f"`uv run jobfarming status {job.slug} {status}`"))
             continue
         if not job.created:
             report.skipped.append(Skipped(num, row["company"], row["role"], _already_saved(job, status)))

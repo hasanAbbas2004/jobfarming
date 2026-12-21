@@ -541,3 +541,106 @@ def test_a_refused_entry_is_never_written_even_for_a_moment(tmp_path, monkeypatc
 
     with pytest.raises(ProfileInvalid):
         add(tmp_path)
+
+
+def test_text_with_a_colon_is_told_to_use_quotes(tmp_path):
+    write_profile(tmp_path, experience=EXPERIENCE.replace("text: Cut", "text: Signup: cut"))
+
+    problem, = validate(tmp_path)
+
+    assert "needs quotes around it" in problem.message
+
+
+def test_a_salary_written_short_says_to_write_it_in_digits(tmp_path):
+    write_profile(tmp_path, preferences="min_salary: {amount: 50k, currency: GBP, period: year}\n")
+
+    assert [p.message for p in validate(tmp_path)] == ["`min_salary.amount`: write the whole amount in digits, like `amount: 50000`."]
+
+
+def profile_file(root, section, text):
+    path = write_profile(root) / f"{section}.yaml"
+    path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+def test_an_entry_added_to_a_windows_file_keeps_its_line_breaks(tmp_path):
+    path = profile_file(tmp_path, "skills", "- id: py\r\n  name: Py\r\n")
+
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert path.read_bytes() == b"- id: py\r\n  name: Py\r\n- id: sql\r\n  name: SQL\r\n"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("- id: py\n  name: Py", "- id: py\n  name: Py\n- id: sql\n  name: SQL\n"),  # no final line break
+    ("- {id: py, name: Py}\n- id: go\n  name: Go\n", "- {id: py, name: Py}\n- id: go\n  name: Go\n- id: sql\n  name: SQL\n"),
+])
+def test_an_entry_goes_on_lines_of_its_own(tmp_path, before, after):
+    path = profile_file(tmp_path, "skills", before)
+
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert path.read_bytes().decode() == after
+
+
+def test_the_first_entry_makes_the_profile_folder(tmp_path):
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL"})
+
+    assert load_profile(tmp_path).get("sql").name == "SQL"
+
+
+def test_a_bullet_that_would_change_the_text_of_another_is_refused(tmp_path):
+    # Without a final line break, anything put after the block text adds one to it.
+    text = f"- id: saynt\n  {HEAD}  bullets:\n    - id: saynt-signup\n      text: |\n        Cut signup"
+    path = profile_file(tmp_path, "experience", text)
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert err.value.problems[0].entry == "saynt" and "by hand" in err.value.problems[0].message
+    assert path.read_bytes().decode() == text
+
+
+@pytest.mark.parametrize("section, entry_id, entry", [
+    ("projects", "blog", "- id: blog\n  name: Blog\n"),
+    ("education", "uni", "- id: uni\n  institution: Uni\n  degree: BSc\n"),
+])
+def test_a_bullet_is_added_to_a_project_or_education_entry(tmp_path, section, entry_id, entry):
+    path = profile_file(tmp_path, section, entry)
+
+    assert add_bullet(tmp_path, entry_id, NEW_BULLET) == section
+    assert path.read_bytes().decode() == entry + "  bullets:\n    - id: saynt-cost\n      text: 'Cut hosting cost 30%: moved to one region'\n"
+
+
+def test_a_bullet_after_one_line_bullets_is_one_line_too(tmp_path):
+    path = profile_file(tmp_path, "experience", f"- id: saynt\n  {HEAD}  bullets:\n    - {OLD}\n")
+
+    add_bullet(tmp_path, "saynt", {"id": "saynt-cost", "text": "Cut cost 30%"})
+
+    assert path.read_bytes().decode().endswith(f"    - {OLD}\n    - {{id: saynt-cost, text: Cut cost 30%}}\n")
+
+
+def test_a_bullet_after_an_empty_last_field_goes_before_the_comments_that_follow(tmp_path):
+    path = profile_file(tmp_path, "experience", f"- id: saynt\n  {HEAD}  url:\n\n# the end\n")
+
+    add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert path.read_bytes().decode() == (f"- id: saynt\n  {HEAD}  url:\n  bullets:\n    - id: saynt-cost\n"
+                                          "      text: 'Cut hosting cost 30%: moved to one region'\n\n# the end\n")
+
+
+def test_a_bullet_is_added_in_a_list_that_is_indented(tmp_path):
+    profile_file(tmp_path, "experience", textwrap.indent(f"- id: saynt\n  {HEAD}", "  "))
+
+    add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert load_profile(tmp_path).get("saynt").bullets[0].id == "saynt-cost"
+
+
+def test_a_refused_bullet_names_only_the_files_that_could_hold_its_entry(tmp_path):
+    write_profile(tmp_path, experience="- id: saynt\n  titles: [Founder\n", skills="- {id: [\n")
+
+    with pytest.raises(ProfileInvalid) as err:
+        add_bullet(tmp_path, "saynt", NEW_BULLET)
+
+    assert {p.file for p in err.value.problems} == {"experience.yaml"}

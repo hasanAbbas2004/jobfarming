@@ -116,7 +116,7 @@ def test_fit_explains_a_missing_or_broken_file_instead_of_crashing(tmp_path, mon
         (None, state, "doesn't exist"),
         ("{not json", state, "as JSON"),
         ("[]", state, "one JSON object"),
-        (json.dumps(GOOD_REPORT), "company: [unclosed\n", "add the job again"),
+        (json.dumps(GOOD_REPORT), "company: [unclosed\n", "Your documents in the folder are fine"),
     ]:
         (folder / "fit.json").unlink(missing_ok=True)
         if fit_json is not None:
@@ -751,8 +751,9 @@ def test_jobs_says_how_to_start_with_none_and_flags_a_job_it_cant_read(tmp_path,
     assert main(["jobs"]) == 1
     out = capsys.readouterr().out
     assert out.splitlines()[1].startswith("canonical-junior-project-manager")
-    assert "\n[FAIL] umbrella-chemist: Can't read" in out
-    assert out.endswith("Fix the file, or delete the job's folder and add the job again.\n")
+    assert "\n[FAIL] umbrella-chemist: " in out
+    assert "isn't valid YAML at line" in out and "Your documents in the folder are fine." in out
+    assert "delete" not in out.lower()  # the folder holds the CV, the letter and the history
 
 
 def test_jobs_shows_the_verdict_as_it_was_checked_by_fit_not_as_fit_json_was_edited_later(tmp_path, monkeypatch, capsys):
@@ -955,14 +956,14 @@ def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypat
 
     assert main(["add-company", "job-boards.greenhouse.io/canonical/jobs/5861481"]) == 0
     assert capsys.readouterr().out == ("[OK] Tracking Canonical (https://job-boards.greenhouse.io/canonical): 2 open postings right now. "
-                                       "Run `jobfarming scan` to add the new ones to your pipeline.\n")
+                                       "Run `uv run jobfarming scan` to add the new ones to your pipeline.\n")
     assert main(["add-company", "https://jobs.lever.co/palantir", "--name", "Palantir"]) == 0
     capsys.readouterr()
     assert main(["add-company", "https://jobs.lever.co/palantir/"]) == 0
     assert capsys.readouterr().out == "[OK] Palantir is already tracked (https://jobs.lever.co/palantir); nothing was changed.\n"
 
     text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
-    assert text.startswith("# Companies whose job boards `jobfarming scan` reads.")
+    assert text.startswith("# Companies whose job boards `uv run jobfarming scan` reads.")
     assert text.endswith("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n"
                          "- {name: Palantir, board: https://jobs.lever.co/palantir}\n")
 
@@ -1031,7 +1032,7 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `jobfarming add-company <board link>`.\n"
+    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`.\n"
 
     assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
@@ -1212,7 +1213,7 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
     assert ("[NOTE] Umbrella: ML Engineer has no posting text: paste it into data/jobs/umbrella-ml-engineer/description.txt "
             "before its fit report.") in out
     assert ("[NOTE] Hooli: Product Manager was `Thinking about it` in career-ops, which jobfarming has no status for, so it "
-            "is Evaluated: set it with `jobfarming status hooli-product-manager <status>`.") in out
+            "is Evaluated: set it with `uv run jobfarming status hooli-product-manager <status>`.") in out
     assert out[-1] == "Imported 5 applications from career-ops."
 
     assert main(["jobs"]) == 0
@@ -1823,6 +1824,7 @@ def test_mock_with_an_invented_fact_is_not_written_and_an_old_page_goes(tmp_path
     ("mock-2026-12-19.json", None, "doesn't exist"),
     ("mock.json", GOOD_MOCK, "mock-YYYY-MM-DD.json"),
     ("cv.json", GOOD_MOCK, "mock-YYYY-MM-DD.json"),
+    ("mock-2026-99-99.json", GOOD_MOCK, "isn't a real date"),
 ])
 def test_mock_says_what_is_wrong_with_the_file(tmp_path, monkeypatch, capsys, name, document, says):
     root = repo(tmp_path, monkeypatch, experience=ACME)
@@ -1907,3 +1909,72 @@ def test_a_very_long_role_still_gets_a_folder(tmp_path, monkeypatch, capsys):
     assert main(["add-job", "--company", "Globex", "--role", role, "--description-file", "pasted.txt"]) == 0
     folder, = (p for p in (root / "data" / "jobs").iterdir() if p.is_dir())
     assert folder.name.startswith("globex-engineer") and len(folder.name) <= 100 and load_job(folder)["role"] == role
+
+
+def test_a_failed_second_session_keeps_the_first_ones_mark(tmp_path, monkeypatch, capsys):
+    folder = add_globex(repo(tmp_path, monkeypatch, experience=ACME))
+    assert main(["mock", str(mock_session(folder))]) == 0
+
+    assert main(["mock", str(mock_session(folder, "{broken", "mock-2026-12-19-2.json"))]) == 1
+    assert load_job(folder)["outputs"] == ["mock"]
+
+
+def test_the_page_of_a_second_session_shows_only_the_day(tmp_path, monkeypatch, capsys):
+    folder = add_globex(repo(tmp_path, monkeypatch, experience=ACME))
+    file = mock_session(folder, name="mock-2026-12-19-2.json")
+
+    assert main(["mock", str(file)]) == 0
+    assert "technical stage, 2026-12-19<" in file.with_suffix(".html").read_text(encoding="utf-8")
+
+
+def lock_files(monkeypatch):
+    def locked(src, dst):
+        raise PermissionError(13, "Permission denied", str(dst))
+
+    monkeypatch.setattr("os.replace", locked)
+
+
+def test_log_and_mock_say_so_when_a_file_is_open_in_another_program(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    file = mock_session(add_globex(root))
+    lock_files(monkeypatch)
+    capsys.readouterr()
+
+    assert log(root, {"under": "acme", "entry": {"id": "acme-x", "text": "Cut 5%"}}) == 1
+    assert "[FAIL] Can't write" in capsys.readouterr().out
+    assert (root / "data" / "profile" / "experience.yaml").read_text(encoding="utf-8") == ACME
+
+    assert main(["mock", str(file)]) == 1
+    assert "[FAIL] Can't write" in capsys.readouterr().out
+
+
+def test_prep_warns_about_a_filter_that_only_the_description_fails(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    folder = add_globex(root, GOOD_REPORT)
+    write_prep(folder)
+    (folder / "description.txt").write_text("Python. 8+ years of experience required.\n", encoding="utf-8")
+    (root / "data" / "profile" / "preferences.yaml").write_text("max_years_required: 3\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["prep", str(folder)]) == 0
+    assert "[WARN] Your search filters now rule this job out" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command, name", [("mock", "mock-2026-12-19.json"), ("prep", "prep.json"), ("fit", "fit.json"),
+                                           ("render", "cover.json"), ("trace", "cover.json")])
+def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypatch, capsys, command, name):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, experience=ACME)
+    folder = add_globex(root, GOOD_REPORT)
+    half = "\ud83d"  # what is left when an emoji is cut in two; it can't be written to a file
+    documents = {
+        "mock-2026-12-19.json": {"questions": [{**GOOD_MOCK["questions"][0], "answer": half}]},
+        "prep.json": {**GOOD_PREP, "guidelines": [half]},
+        "fit.json": {**GOOD_REPORT, "requirements": [{"requirement": half, "gap": True}]},
+        "cover.json": {"paragraphs": [{"text": f"Hello {half}", "cites": []}]},
+    }
+    (folder / name).write_text(json.dumps(documents[name]), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main([command, str(folder if command in ("prep", "fit") else folder / name)]) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL]" in out and "JSON" in out, out

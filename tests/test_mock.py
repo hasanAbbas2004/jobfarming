@@ -2,8 +2,10 @@
 
 import pytest
 from test_prep import failures, profile  # noqa: F401  the same sample profile
+from test_profile import write_profile
 
 from jobfarming.mock import check_mock
+from jobfarming.profile import load_profile
 from jobfarming.render import render_mock
 
 BETTER = {"text": "I raised renewals by 40% at Acme Corp.", "cites": ["acme", "acme-renewals"]}
@@ -51,6 +53,10 @@ def test_a_session_still_going_passes_with_no_overall_notes(profile):  # noqa: F
     (mock(questions=[{"question": "Q", "answer": "A", "went_well": [], "to_fix": [], "score": 4}]), "questions[0].score"),
     (mock(questions=[{"question": "Q", "answer": "A", "went_well": [], "to_fix": [], "better_answer": "Text"}]), "questions[0].better_answer"),
     (mock(to_fix=[BETTER]), "to_fix[0]"),
+    (mock(to_fix=None), "to_fix"),
+    (mock(went_well=[BETTER]), "went_well[0]"),
+    (mock(questions=[{"question": " ", "answer": "A", "went_well": [], "to_fix": []}]), "questions[0].question"),
+    (mock(questions=[{"question": "Q", "answer": "A", "went_well": [BETTER], "to_fix": []}]), "questions[0].went_well[0]"),
     (mock(verdict="Good"), "verdict"),
 ])
 def test_a_summary_in_the_wrong_shape_names_the_place(profile, document, where):  # noqa: F811
@@ -77,3 +83,20 @@ def test_the_page_escapes_everything_and_leaves_out_empty_parts():
 
     bare = render_mock({"questions": [{"question": "Q", "answer": "A", "went_well": [], "to_fix": []}]}, company="Acme", role="Dev", day="2026-12-19")
     assert "What to fix" not in bare and "<ul class=\"advice\">\n\n" not in bare
+
+
+def test_a_better_answer_cannot_be_a_bare_list_of_skills_with_no_proof(tmp_path):
+    write_profile(tmp_path, skills="- {id: jira, name: Jira}\n- {id: clickup, name: ClickUp}\n")
+    question = {"question": "Q", "answer": "A", "went_well": [], "to_fix": [], "better_answer": [{"text": "Jira, ClickUp", "cites": ["jira", "clickup"]}]}
+
+    assert [w for w, _ in failures(check_mock({"questions": [question]}, load_profile(tmp_path)))] == ["questions[0].better_answer[0]"]
+
+
+def test_each_part_of_the_feedback_stands_under_its_own_label():
+    html = render_mock(mock(), company="Acme", role="Dev", day="2026-12-19")
+
+    body = html[html.index("How do you save an account"):]
+    in_order = ["Went well", "Started with the customer.", "To fix", "Say what you found out", "Better answer", "I raised renewals"]
+    places = [body.index(text) for text in in_order]
+    assert places == sorted(places)
+    assert "nothing was checked against" in html

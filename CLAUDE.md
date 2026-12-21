@@ -45,7 +45,7 @@ User data lives in `data/` at the repo root: `data/profile/` (one YAML file per 
 
 ## Rules that are easy to break
 
-- **Profile files are edited by hand, so keep their comments.** Read and write them with `ruamel.yaml` round-trip mode, never PyYAML. `add_entry` rolls a file back byte for byte if the new entry would add a validation problem. `add_bullet` inserts text at the place the YAML parser gives, never dumping the file again, and refuses if what it reads back isn't the old data plus the bullet.
+- **Profile files are edited by hand, so keep their comments.** Read and write them with `ruamel.yaml` round-trip mode, never PyYAML. `add_entry` and `add_bullet` check the file's new text before writing it, so one that would add a validation problem never reaches the file. `add_bullet` inserts text at the place the YAML parser gives, never dumping the file again, and refuses if what it reads back isn't the old data plus the bullet.
 - **Never overwrite user data.** Setup only creates missing folders and files. Re-running any command must leave existing user files untouched.
 - **`/data/` in `.gitignore` is anchored to the root on purpose.** A bare `data/` also matched `src/jobfarming/templates/data/` and dropped the templates from git. The CLI finds the repo root by walking up to the `pyproject.toml` named `jobfarming`, so data never lands in an un-ignored subfolder.
 - **Every failure shown to the user carries its fix.** The health check returns `Check(name, ok, fix)`. Setup raises `SetupError` with a fix message, which the CLI prints as a `[FAIL]` line instead of a traceback.

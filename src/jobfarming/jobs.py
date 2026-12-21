@@ -191,15 +191,21 @@ def load_job(folder: Path) -> dict:
         raise _no_job(folder, _repo_of(Path(folder)))
     try:
         state = YAML().load(path.read_text(encoding="utf-8"))
-    except (OSError, YAMLError) as e:
-        raise JobError(f"Can't read {path}: {e}. Fix the file, or delete the job's folder and add the job again.") from e
+    except OSError as e:
+        raise JobError(f"Can't read {path} ({e.strerror}). Close it if it's open in another program, then run this again.") from e
+    except YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark else ""
+        raise JobError(f"{path} isn't valid YAML{where}. Undo your last change to it: look there and at the lines above for a quote or bracket "
+                       "left open, or text with a colon that needs quotes around it. Your documents in the folder are fine.") from e
     except ValueError as e:  # ruamel reads `2026-13-45` as a date that can't be built
         raise JobError(f"{path} has a date that doesn't exist ({e}). Write dates as 2026-12-15, then run this again.") from e
     if not isinstance(state, dict):
-        raise JobError(f"{path} isn't a job's state file. Delete the job's folder and add the job again.")
+        raise JobError(f"{path} isn't a job's state file: it should hold lines such as `company: ...` and `role: ...`. Write those two back. "
+                       "Your documents in the folder are fine.")
     for key in ("company", "role"):
         if not isinstance(state.get(key), str) or not state[key].strip():
-            raise JobError(f"{path} has no `{key}`. Add a line `{key}: ...` to it, or delete the job's folder and add the job again.")
+            raise JobError(f"{path} has no `{key}`. Add a line `{key}: ...` to it.")
     if state.get("outputs") is None:
         state["outputs"] = []
     elif not isinstance(state["outputs"], list):

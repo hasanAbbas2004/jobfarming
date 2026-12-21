@@ -137,7 +137,7 @@ def test_a_job_the_user_already_saved_is_left_as_it_is(root, career_ops):
 
     assert [(job.row, job.reason) for job in report.skipped] == [(
         "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
-             "run `jobfarming status acme-backend-engineer Applied` to match")]
+             "run `uv run jobfarming status acme-backend-engineer Applied` to match")]
     assert {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name} == before
 
 
@@ -153,7 +153,7 @@ def test_a_job_saved_from_the_same_posting_under_other_names_counts_as_already_s
 
     report = import_career_ops(root, career_ops, today=TODAY)
 
-    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
+    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `uv run jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
     assert not (jobs_folder(root) / "acme-backend-engineer").exists()
 
 
@@ -457,7 +457,7 @@ def test_a_job_saved_with_another_status_says_how_to_match_career_ops(root, care
 
     assert [row.reason for row in report.skipped] == [
         "already saved as globex-data-engineer, which is Applied here but is Discarded in career-ops: "
-        "run `jobfarming status globex-data-engineer Discarded` to match"]
+        "run `uv run jobfarming status globex-data-engineer Discarded` to match"]
 
 
 def test_log_lines_with_a_status_career_ops_doesnt_have_are_left_out_before_its_undo_and_corrections(root, career_ops):
@@ -503,7 +503,7 @@ def test_a_job_the_tracker_lists_twice_is_imported_once_and_the_second_row_says_
 
     assert [(row.row, row.reason) for row in report.skipped] == [(
         "7", "the same job as row 1 (the same company and role), imported as acme-backend-engineer. It is Interview in "
-             "this row: if that is where it stands now, run `jobfarming status acme-backend-engineer Interview`")]
+             "this row: if that is where it stands now, run `uv run jobfarming status acme-backend-engineer Interview`")]
     assert state(root, "acme-backend-engineer")["status"] == "Applied"
 
 
@@ -516,4 +516,4 @@ def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_
 
     assert [row.reason for row in report.skipped] == [
         "already saved as acme-backend-engineer, which is Evaluated here but is Applied in career-ops: "
-        "run `jobfarming status acme-backend-engineer Applied` to match"]
+        "run `uv run jobfarming status acme-backend-engineer Applied` to match"]

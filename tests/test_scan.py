@@ -368,8 +368,8 @@ def test_a_wrong_company_entry_is_reported_with_its_fix_and_the_others_are_scann
 
 
 @pytest.mark.parametrize("text, message", [
-    (None, "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
-    ("", "No company is tracked yet. Add one with `jobfarming add-company <board link>`."),
+    (None, "No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`."),
+    ("", "No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`."),
     ("name: Acme\n", "data/companies.yaml should be a list of companies. " + ENTRY_FIX),
     ("- {name: Acme\n", "data/companies.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
      "that line too. " + ENTRY_FIX),

@@ -76,7 +76,7 @@ def load_companies(root: Path) -> list:
     """The tracked companies, as written in data/companies.yaml. Raises ScanError when there are none or the file can't be read."""
     companies, _ = _read_companies(companies_file(root))
     if not companies:
-        raise ScanError("No company is tracked yet. Add one with `jobfarming add-company <board link>`.")
+        raise ScanError("No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`.")
     return companies
 
 
@@ -239,7 +239,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
 
 COMPANIES_HEADER = """\
-# Companies whose job boards `jobfarming scan` reads. Add one with `jobfarming add-company <board link>`.
+# Companies whose job boards `uv run jobfarming scan` reads. Add one with `uv run jobfarming add-company <board link>`.
 # Each is a name and its job board's link, one company per line; to stop tracking one, delete its line."""
 
 

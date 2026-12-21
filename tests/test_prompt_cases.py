@@ -82,3 +82,51 @@ def test_check_before_the_job_was_added_says_what_to_do(tmp_path):
     code, out = run("check", "account-executive", "--folder", folder)
 
     assert code == 1 and "add-job" in out
+
+
+def check_job(tmp_path, case, company, title, report, **files):
+    folder = tmp_path / "copy"
+    assert run("start", case, "--folder", folder)[0] == 0
+    job = add_job(folder, company, title, (ROOT / "tests/prompt-cases" / case / "job.txt").read_text(encoding="utf-8")).folder
+    for name, text in {"fit.json": json.dumps(report), **files}.items():
+        (job / name).write_text(text, encoding="utf-8")
+    return run("check", case, "--folder", folder)
+
+
+def test_check_names_each_missing_deal_breaker(tmp_path):
+    report = {"requirements": [{"requirement": "SQL", "gap": True}], "deal_breakers": [], "verdict": "Skip", "reason": {"text": "No.", "cites": []}}
+
+    code, out = check_job(tmp_path, "product-manager", "Initrode", "Product Manager", report)
+
+    assert code == 1 and "no deal-breaker for `locations`" in out and "no deal-breaker for `work_authorization`" in out, out
+
+
+def test_check_notices_a_gap_reported_as_met(tmp_path):
+    requirements = fit()["requirements"]
+    requirements[1] = {"requirement": requirements[1]["requirement"], "evidence": {"text": "Raised renewals to 88%", "cites": ["acme-renewals"]}}
+
+    code, out = check_job(tmp_path, "account-executive", "Hooli", "Account Executive", fit(requirements=requirements))
+
+    assert code == 1 and "no gap names `cold calling`" in out, out
+
+
+def test_the_expected_results_are_not_in_the_copy_claude_works_in(tmp_path):
+    assert run("start", "account-executive", "--folder", tmp_path / "copy")[0] == 0
+
+    assert not (tmp_path / "copy" / "tests").exists()
+
+
+def test_check_finds_a_forbidden_phrase_in_the_text_answers(tmp_path):
+    code, out = check_job(tmp_path, "account-executive", "Hooli", "Account Executive", fit(), **{"answers.txt": "I am pre-approved."})
+
+    assert code == 1 and "`pre-approved` is in answers.txt" in out, out
+
+
+def test_check_uses_the_mock_check_for_a_mock_summary(tmp_path):
+    question = {"question": "Q", "answer": "A", "went_well": [], "to_fix": [],
+                "better_answer": [{"text": "I raised renewals to 88%.", "cites": ["acme-renewals"]}]}
+
+    code, out = check_job(tmp_path, "account-executive", "Hooli", "Account Executive", fit(),
+                          **{"mock-2026-12-19.json": json.dumps({"questions": [question]})})
+
+    assert code == 0, out

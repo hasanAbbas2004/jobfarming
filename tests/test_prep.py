@@ -149,3 +149,11 @@ def test_a_list_of_skills_without_proof_is_for_revising_only(tmp_path):
                     questions=[{"question": "Why?", "good_answer": ["A reason."], "evidence": [line]}])
 
     assert [place for place, _ in failures(check_prep(document, FIT, load_profile(tmp_path)))] == ["questions[0].evidence[0]"]
+
+
+def test_a_claim_next_to_a_skill_with_no_proof_is_checked_though_the_skill_alone_passes(profile):
+    def revise(text):
+        return prep(revise=[{"evidence": {"text": text, "cites": ["salesforce"]}, "expect": "x"}])
+
+    assert failures(check_prep(revise("Salesforce"), FIT, profile)) == []
+    assert failures(check_prep(revise("Moved the renewals desk, Salesforce"), FIT, profile)) != []
