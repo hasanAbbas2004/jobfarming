@@ -67,7 +67,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 - If you change your filters, the next scan checks the postings it already found again, as long as they are still listed.
 - Tracked companies are in `data/companies.yaml`, and everything found is in `data/pipeline.yaml`, marked passed or skipped with the reason. To overrule a filter for one posting, change its `filter` there: `skipped` without a `reason` (or with your own) rules it out for good, and `passed` with its `reason` left in place keeps it.
 
-**Moving from career-ops?** Say "import my career-ops search" and give its folder. Each application in its tracker becomes a job with its status, history and posting text. Jobs you already saved are left as they are, and your profile is built from your CV, never from career-ops.
+**Moving from career-ops?** Say "import my career-ops search" and give its folder. Each application in its tracker becomes a job with its status, history and posting text. The companies it scans are tracked, if their boards are on a job system jobfarming reads, and the postings waiting in its inbox go to your pipeline; it lists every company it couldn't bring over, with why. Jobs you already saved are left as they are, and your profile and search filters are your own, never copied from career-ops.
 
 ## Known limits
 

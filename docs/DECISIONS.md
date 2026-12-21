@@ -85,6 +85,10 @@ jobfarming takes over the job-search engine of career-ops (an open-source Node p
 - Slices 1 to 3 may interleave with the remaining v1 issues; 4 to 6 come after v1.
 - **Not ported:** numeric fit scores from free models (Go, Maybe or Skip stays), OpenRouter and other model providers, translations, plugins, the dashboard, LaTeX, and career-ops' scanner as a whole (only its core loop).
 
+## Leaving career-ops (decided 2026-12-21, #61)
+The maintainer's search moves to jobfarming and career-ops is then removed. Phase 1 is what that search needs: career-ops' tracked companies and inbox (#55), three more job systems it uses (#56), the user's own writing rules (#57), the CVs already sent and the evaluation reports (#58), remote job boards that list many companies (#59), then the cut-over (#60). Phase 2 brings over the rest of career-ops' features one issue each (outreach, follow-ups, replies, company research, later interview stages, the offer stage, ranking, insights across the search, board discovery, LinkedIn alerts, an ATS check, and possibly a form-filling assistant). Still not brought over: other AI providers and batch workers, translations, plugins, the dashboard, LaTeX, Docker, and job sites read by scraping.
+- Decided 2026-12-21 (#55): the import tracks companies without reading their boards again (career-ops already reads them), and puts the inbox's postings in the pipeline checked by the search filters as they are then. career-ops' title filter is printed, never copied: search filters are the user's settings.
+
 ## Deferred: revisit after v1 (IMPORTANT)
 These were cut from v1 to keep it lean, but they are planned. Revisit them first.
 - **Discovery (v1.1), pulled forward as slice 5 of the career-ops port (2026-12-15):**

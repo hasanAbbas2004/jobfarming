@@ -271,15 +271,65 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
         named = next((p.company for p in board.postings if p.company), None)
         slug = board.name
         name = named or (slug[:1].upper() + slug[1:] if slug.islower() else slug)
-    if not companies:  # no file, an empty one, or one whose last company was deleted: start the list again
-        companies = CommentedSeq()
-        kept = [line.strip()[1:].strip() for line in text.splitlines() if line.strip().startswith("#")]
-        companies.yaml_set_start_comment("\n".join(kept) if kept else COMPANIES_HEADER.replace("# ", ""))
-    entry = CommentedMap([("name", name), ("board", board.link)])
-    entry.fa.set_flow_style()  # one line per company, so deleting a line stops tracking it
-    companies.append(entry)
+    companies = companies or _new_list(text)
+    companies.append(_entry(name, board.link))
     write_yaml(path, companies)
     return Tracked(name, board.link, board.count)
+
+
+def _new_list(text: str) -> CommentedSeq:
+    """A companies list to start again, for no file, an empty one, or one whose last company was deleted: its comments are kept."""
+    companies = CommentedSeq()
+    kept = [line.strip()[1:].strip() for line in text.splitlines() if line.strip().startswith("#")]
+    companies.yaml_set_start_comment("\n".join(kept) if kept else COMPANIES_HEADER.replace("# ", ""))
+    return companies
+
+
+def _entry(name: str, link: str) -> CommentedMap:
+    entry = CommentedMap([("name", name), ("board", link)])
+    entry.fa.set_flow_style()  # one line per company, so deleting a line stops tracking it
+    return entry
+
+
+def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str], list[tuple[str, str]]]:
+    """Track companies whose boards another tool already reads, without reading them again: each (name, board link)
+    on a job system jobfarming reads. Returns the names tracked, and (name, why not) for each that already was."""
+    path = companies_file(root)
+    companies, text = _read_companies(path)
+    known = [(str(c.get("name")), found[1].link.lower(), False) for c in companies or []
+             if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))]
+    companies = companies or _new_list(text)
+    tracked, left = [], []
+    for name, link in wanted:
+        board = find_board(link)[1].link
+        same = next(((n, new) for n, saved, new in known if saved == board.lower()), None)
+        if same:
+            left.append((name, f"the same board as {same[0]}" if same[1] else f"already tracked as {same[0]}"))
+            continue
+        companies.append(_entry(name, board))
+        known.append((name, board.lower(), True))
+        tracked.append(name)
+    if tracked:
+        write_yaml(path, companies)
+    return tracked, left
+
+
+def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
+    """Add postings found elsewhere to the pipeline, leaving out those already in it or saved as jobs. Returns those added."""
+    path = pipeline_file(root)
+    entries = _load_pipeline(path)
+    seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)} | {posting_key(link) for link in saved_links(root)}
+    added = []
+    for posting in postings:
+        key = posting_key(posting.url)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        entries.append(CommentedMap((k, v) for k, v in vars(posting).items() if v is not None))
+        added.append(posting)
+    if added:
+        write_yaml(path, entries)
+    return added
 
 
 def _same_board(saved, board_link: str) -> bool:
