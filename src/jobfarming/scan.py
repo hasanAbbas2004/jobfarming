@@ -163,13 +163,19 @@ def _recheck(entry: CommentedMap, now: Found) -> bool:
             entry.insert(list(entry).index("filter") + 1, "reason", now.reason)
     else:
         entry.pop("reason", None)
-    new_last = "reason" if now.reason else "filter"
-    if new_last != last and last in entry.ca.items:  # the comment lines before the next entry hang on this one's last key
+    _keep_trailing_comments(entry, last)
+    return True
+
+
+def _keep_trailing_comments(entry: CommentedMap, last: str) -> None:
+    """After `last` stopped being the entry's last key, move the comments that hung on it to the key that is last now:
+    the comment lines before the next entry hang on this one's last key."""
+    new_last = list(entry)[-1]
+    if new_last != last and last in entry.ca.items:
         moved = entry.ca.items.pop(last)
         kept = entry.ca.items.setdefault(new_last, moved)
         if kept is not moved and kept[2] and moved[2]:  # both keys had a comment
             kept[2].value = kept[2].value.rstrip("\n") + "\n" + moved[2].value.lstrip("\n")
-    return True
 
 
 def _filtered_by_scan(entry) -> bool:
@@ -215,13 +221,19 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         if key in saved or (key in seen and known is None):
             return False
         same_job = by_name.get(same) if same is not None and not known else None
-        if same is not None and not known and same in saved_names:
-            return False  # a job already saved
+        if via and same is not None and not known and same in saved_names:
+            return False  # a job already saved: a board's posting with its own link is another posting
         if same_job is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
         if same_job is not None and same_job.get("via"):  # found on a feed first: the company's own board has the better link
-            same_job["url"] = posting.url
+            same_job["url"] = posting.url  # and location: the feed's was often too broad
+            if posting.location:
+                same_job["location"] = posting.location
+            else:
+                same_job.pop("location", None)
+            last = list(same_job)[-1]
             del same_job["via"]
+            _keep_trailing_comments(same_job, last)
             seen.add(key)
             return True
         seen.add(key)
@@ -260,8 +272,12 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             changed |= take(posting, name, None)
         if changed:  # after each board, so a scan stopped partway keeps what it found; nothing new: untouched
             write_yaml(path, entries)
+    read_feeds = set()
     for entry in feeds:
         fid = feed_id(entry) if isinstance(entry, str) else None
+        if fid is not None and fid in read_feeds:
+            continue  # listed twice: read once, since a feed allows only a few reads a day
+        read_feeds.add(fid)
         if fid is None:
             report.failed.append((one_line(str(entry)) or "an entry", f"`{one_line(str(entry))}` in data/feeds.yaml isn't a job feed "
                                  f"jobfarming reads. It reads {feed_names()}: fix or delete that line."))

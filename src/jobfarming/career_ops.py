@@ -400,7 +400,7 @@ def _feeds(root: Path, entries, report: ImportReport) -> None:
             continue
         name = one_line(entry["name"])
         fid = feed_id(entry.get("provider") or "") or feed_id(name)
-        if fid is None or entry.get("provider") not in (None, fid):  # a provider with settings of its own, such as startup.jobs
+        if fid is None or entry.get("provider") is not None and feed_id(entry["provider"]) != fid:  # a provider with settings of its own, such as startup.jobs
             report.feeds_left.append((name, "jobfarming can't read that job feed yet"))
             continue
         try:

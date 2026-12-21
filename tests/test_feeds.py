@@ -238,3 +238,38 @@ def test_a_feeds_file_with_an_unknown_feed_says_so_and_the_rest_is_read(tmp_path
     assert report.failed[0][0] == "linkedin"
     assert "isn't a job feed jobfarming reads" in report.failed[0][1]
     assert len(report.added) == 2
+
+
+def test_a_board_posting_with_the_title_of_a_saved_job_but_its_own_link_is_still_new(tmp_path):
+    setup(tmp_path, [], companies="- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n")
+    add_job(tmp_path, "Globex", "Backend Engineer", "Another team.\n", url="https://job-boards.greenhouse.io/globex/jobs/6")
+
+    report = scan(tmp_path, answering((200, json.dumps(COMPANY_BOARD).encode())), wait=lambda s: None)
+
+    assert [f.url for f in report.added] == ["https://job-boards.greenhouse.io/globex/jobs/7"]
+
+
+def test_taking_the_boards_link_takes_its_location_and_keeps_the_users_comments(tmp_path):
+    setup(tmp_path, ["remotive"])
+    scan(tmp_path, answering(saved("remotive.json")), wait=lambda s: None)
+    path = tmp_path / "data" / "pipeline.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("- url: https://remotive.com/remote-jobs/sales", "# ask Sam about this one\n- url: https://remotive.com/remote-jobs/sales"),
+                    encoding="utf-8")
+    (tmp_path / "data" / "companies.yaml").write_text("- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n", encoding="utf-8")
+
+    scan(tmp_path, by_host(greenhouse_io=(200, json.dumps(COMPANY_BOARD).encode()), remotive_com=saved("remotive.json")),
+         wait=lambda s: None)
+
+    assert "# ask Sam about this one\n" in path.read_text(encoding="utf-8")
+    globex = [e for e in pipeline(tmp_path) if e["company"] == "Globex"]
+    assert [(e["url"], e["location"], e.get("via")) for e in globex] == [("https://job-boards.greenhouse.io/globex/jobs/7", "Lisbon", None)]
+
+
+def test_a_feed_listed_twice_is_read_once(tmp_path):
+    setup(tmp_path, ["remotive", "Remotive"])
+    opener = answering(saved("remotive.json"))
+
+    scan(tmp_path, opener, wait=lambda s: None)
+
+    assert opener.asked == ["https://remotive.com/api/remote-jobs"]

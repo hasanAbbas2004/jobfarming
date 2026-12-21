@@ -902,7 +902,8 @@ def _scan(root: Path) -> int:
     for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):
         for found in postings:  # the skipped ones only as a count: their reasons are in the pipeline
             if found.filter == "passed":
-                where = f" ({found.location}{f', says {found.via}' if found.via else ''})" if found.location else ""
+                says = f"says {found.via}" if found.via else ""
+                where = f" ({', '.join(part for part in (found.location, says) if part)})" if found.location or says else ""
                 print(f"[{label}] {found.company}: {found.role}{where} {found.url}")
     for company, message in report.partial:
         print(f"[NOTE] {company}: {message}")

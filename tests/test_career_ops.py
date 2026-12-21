@@ -890,7 +890,7 @@ def test_the_job_feeds_career_ops_reads_are_tracked_and_the_rest_listed_with_why
     portals = PORTALS + """\
 job_boards:
   - {name: Remotive, provider: remotive, enabled: true}
-  - {name: We Work Remotely, provider: weworkremotely, enabled: true}
+  - {name: We Work Remotely, provider: We_Work_Remotely, enabled: true}
   - {name: RemoteOK, provider: remoteok, enabled: false}
   - {name: HN Who's Hiring, provider: hackernews, enabled: true}
 """

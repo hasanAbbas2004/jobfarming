@@ -2060,3 +2060,19 @@ def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkey
     out = capsys.readouterr().out.splitlines()
     assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `uv run jobfarming scan` reads it after the boards." in out
     assert "[LEFT] NoDesk: jobfarming can't read that job feed yet" in out
+
+
+def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path, monkeypatch, capsys):
+    import json as _json
+    repo(tmp_path, monkeypatch)
+    data = _json.loads((Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_text(encoding="utf-8"))
+    data["jobs"] = data["jobs"][:1]
+    data["jobs"][0]["candidate_required_location"] = ""
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: (200, _json.dumps(data).encode()))
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    assert main(["add-feed", "remotive"]) == 0
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert ("[NEW] Globex: Backend Engineer (says Remotive) "
+            "https://remotive.com/remote-jobs/software-development/backend-engineer-101") in capsys.readouterr().out.splitlines()
