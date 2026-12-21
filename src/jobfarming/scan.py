@@ -15,10 +15,11 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming import fetch
+from jobfarming.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
 from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
-from jobfarming.filters import OWN_REASON, passes_filters
+from jobfarming.filters import OWN_REASON, company_key, passes_filters
 from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
-from jobfarming.jobs import posting_key, saved_links, write_yaml
+from jobfarming.jobs import list_jobs, posting_key, saved_links, write_yaml
 
 
 class ScanError(Exception):
@@ -38,6 +39,7 @@ class Found:
     found: str
     filter: str  # passed or skipped
     reason: str | None = None  # why it was skipped
+    via: str | None = None  # the job feed it was found on: its location is the feed's, often broader than the employer's
 
 
 @dataclass
@@ -72,12 +74,13 @@ def pipeline_file(root: Path) -> Path:
     return Path(root) / "data" / "pipeline.yaml"
 
 
-def load_companies(root: Path) -> list:
-    """The tracked companies, as written in data/companies.yaml. Raises ScanError when there are none or the file can't be read."""
+def load_companies(root: Path, feeds: list | None = None) -> list:
+    """The tracked companies, as written in data/companies.yaml. Raises ScanError when the file can't be read, or when
+    there are none and no job feed (`feeds`) is tracked either."""
     companies, _ = _read_companies(companies_file(root))
-    if not companies:
-        raise ScanError("No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`.")
-    return companies
+    if not companies and not feeds:
+        raise ScanError("No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`.")
+    return companies or []
 
 
 def _read_companies(path: Path) -> tuple[list | None, str]:
@@ -182,14 +185,18 @@ def _filtered_by_scan(entry) -> bool:
 def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None] | None = None,
          today: date | None = None, reading: Callable[[str], None] | None = None) -> ScanReport:
     """Read every tracked company's board and add the postings not seen before to the pipeline. A posting found
-    earlier and still listed is checked again with the search filters as they are now. `reading` is told
-    each company's name as its board is read, since a scan of large boards can take minutes."""
+    earlier and still listed is checked again with the search filters as they are now. Then the tracked job feeds are read
+    the same way. `reading` is told what is read next ("Acme's board", "Remotive"), since a scan of large boards can take minutes."""
     from jobfarming.profile import load_profile
 
     report = ScanReport()
     preferences = load_profile(root).preferences
     opener = _throttled(opener or fetch.open_board, wait or time.sleep)
-    companies = load_companies(root)
+    try:
+        feeds = load_feeds(root)
+    except FeedError as e:
+        raise ScanError(str(e)) from e
+    companies = load_companies(root, feeds)
     path = pipeline_file(root)
     entries = _load_pipeline(path)
     found_on = (today or date.today()).isoformat()
@@ -197,13 +204,50 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     saved = {posting_key(link) for link in saved_links(root)}
     earlier = {posting_key(e.get("url")): e for e in entries if _filtered_by_scan(e)}
     seen |= saved
-    for company in companies:
-        name, link, problem = _company(company)
+    # The same job on a feed and on its company's board is one entry: postings are matched by company and role too.
+    saved_names = {_same_job(job.company, job.role) for job in list_jobs(root) if job.company and job.role}
+    by_name = {_same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
+
+    def take(posting, company_name: str, via: str | None) -> bool:
+        """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""
+        key, same = posting_key(posting.url), _same_job(company_name, posting.role)
+        known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
+        if key in saved or (key in seen and known is None):
+            return False
+        same_job = by_name.get(same) if same is not None and not known else None
+        if same is not None and not known and same in saved_names:
+            return False  # a job already saved
+        if same_job is not None and via:
+            return False  # a feed's posting already in the pipeline, from a board or another feed
+        if same_job is not None and same_job.get("via"):  # found on a feed first: the company's own board has the better link
+            same_job["url"] = posting.url
+            del same_job["via"]
+            seen.add(key)
+            return True
+        seen.add(key)
+        company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
+        job = {"company": company_name, "role": posting.role, "description": posting.description}
+        hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
+        reason = " ".join(h.reason for h in hits) or None
+        entry = Found(posting.url, company_name, posting.role, posting.location, str(known.get("found")) if known else found_on,
+                      "skipped" if hits else "passed", reason, via)
+        if known:
+            was = known["filter"]
+            if entry.filter != was:
+                report.rechecked.append(entry)
+            return _recheck(known, entry)
+        report.added.append(entry)
+        new = CommentedMap((k, v) for k, v in vars(entry).items() if v is not None)
+        entries.append(new)
+        by_name.setdefault(same, new)
+        return True
+
+    for name, link, problem in (_company(company) for company in companies):
         if problem:
             report.failed.append((name or link or "an entry", problem))
             continue
         if reading:
-            reading(name)
+            reading(f"{name}'s board")
         board = read_board(link, opener)
         if isinstance(board, BoardFailure):
             report.failed.append((name, board.message))
@@ -213,29 +257,38 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             report.partial.append((name, board.partial))
         changed = False
         for posting in board.postings:
-            key = posting_key(posting.url)
-            known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
-            if key in saved or (key in seen and known is None):
-                continue
-            seen.add(key)
-            company_name = str(known.get("company") or name) if known else name  # another board may list it too
-            job = {"company": company_name, "role": posting.role, "description": posting.description}
-            hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
-            reason = " ".join(h.reason for h in hits) or None
-            entry = Found(posting.url, company_name, posting.role, posting.location, str(known.get("found")) if known else found_on,
-                          "skipped" if hits else "passed", reason)
-            if known:
-                was = known["filter"]
-                changed |= _recheck(known, entry)
-                if entry.filter != was:
-                    report.rechecked.append(entry)
-                continue
-            changed = True
-            report.added.append(entry)
-            entries.append(CommentedMap((k, v) for k, v in vars(entry).items() if v is not None))
+            changed |= take(posting, name, None)
         if changed:  # after each board, so a scan stopped partway keeps what it found; nothing new: untouched
             write_yaml(path, entries)
+    for entry in feeds:
+        fid = feed_id(entry) if isinstance(entry, str) else None
+        if fid is None:
+            report.failed.append((one_line(str(entry)) or "an entry", f"`{one_line(str(entry))}` in data/feeds.yaml isn't a job feed "
+                                 f"jobfarming reads. It reads {feed_names()}: fix or delete that line."))
+            continue
+        feed = FEEDS[fid]
+        if reading:
+            reading(feed.name)
+        board = read_feed(fid, opener)
+        if isinstance(board, BoardFailure):
+            report.failed.append((feed.name, board.message))
+            continue
+        report.read += 1
+        if board.partial:
+            report.partial.append((feed.name, board.partial))
+        changed = False
+        for posting in board.postings:
+            changed |= take(posting, posting.company, feed.name)
+        if changed:
+            write_yaml(path, entries)
     return report
+
+
+def _same_job(company, role) -> tuple[str, str] | None:
+    """A posting by company and role, written either way: `Globex Inc.` and `Globex` are one company."""
+    if not isinstance(company, str) or not isinstance(role, str) or not company_key(company) or not role.strip():
+        return None
+    return company_key(company), " ".join(role.casefold().split())
 
 
 COMPANIES_HEADER = """\

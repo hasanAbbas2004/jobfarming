@@ -100,8 +100,12 @@ _Avoid_: watchlist, target company
 A company's list of open postings on one job system.
 _Avoid_: careers page (the company's own site, which may link to its board), job board site
 
+**Job feed**:
+A site that lists postings from many companies (Remotive, We Work Remotely), which a scan reads after the tracked companies' boards. Its locations are its own, often broader than the employer's.
+_Avoid_: aggregator, job board site
+
 **Scan**:
-One read of every tracked company's board, run only when the user asks, that adds the postings not seen before to the pipeline.
+One read of every tracked company's board and every tracked job feed, run only when the user asks, that adds the postings not seen before to the pipeline.
 _Avoid_: crawl, search, discovery (the feature, not one run)
 
 **Pipeline**:

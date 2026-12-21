@@ -884,3 +884,21 @@ def test_a_job_the_tracker_lists_twice_keeps_the_first_rows_report_and_the_secon
     assert (str((career_ops / "reports" / "002-globex-2026-11-02.md").resolve()),
             "its row (2) is the same job as row 1, whose report acme-backend-engineer keeps, so it is kept only here"
             ) in report.kept_left
+
+
+def test_the_job_feeds_career_ops_reads_are_tracked_and_the_rest_listed_with_why(root, career_ops):
+    portals = PORTALS + """\
+job_boards:
+  - {name: Remotive, provider: remotive, enabled: true}
+  - {name: We Work Remotely, provider: weworkremotely, enabled: true}
+  - {name: RemoteOK, provider: remoteok, enabled: false}
+  - {name: HN Who's Hiring, provider: hackernews, enabled: true}
+"""
+    report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
+
+    assert report.feeds_tracked == ["Remotive", "We Work Remotely"]
+    assert report.feeds_left == [("HN Who's Hiring", "jobfarming can't read that job feed yet")]
+    assert (root / "data" / "feeds.yaml").read_text(encoding="utf-8").endswith("- remotive\n- weworkremotely\n")
+
+    again = import_career_ops(root, career_ops, today=TODAY)
+    assert again.feeds_tracked == []

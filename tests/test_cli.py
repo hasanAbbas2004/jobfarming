@@ -1032,7 +1032,7 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`.\n"
+    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`.\n"
 
     assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
@@ -2021,3 +2021,42 @@ def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_
             "globex-data-engineer (career-ops-report.md), initech-platform-engineer (career-ops-report.md).") in out
     assert (f"[LEFT] {source / 'output' / 'applied' / 'Wayne'}: no saved job is for that company. Copy it into the job's "
             "folder by hand, or keep it somewhere else before career-ops is removed.") in out
+
+
+def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.fetch._urlopen",
+                        lambda url, *a, **k: (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes()))
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    capsys.readouterr()
+
+    assert main(["add-feed", "Remotive"]) == 0
+    assert capsys.readouterr().out == ("[OK] Reading Remotive (https://remotive.com) in each scan. Its postings say where they "
+                                       "came from: a feed's location is often broader than the employer's.\n")
+    assert main(["add-feed", "remotive"]) == 0
+    assert capsys.readouterr().out == "[OK] Remotive is already read in each scan; nothing was changed.\n"
+    assert main(["add-feed", "LinkedIn"]) == 1
+    assert "isn't a job feed jobfarming reads" in capsys.readouterr().out
+
+    assert main(["scan"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "Reading Remotive..." in out
+    assert ("[NEW] Globex: Backend Engineer (Worldwide, says Remotive) "
+            "https://remotive.com/remote-jobs/software-development/backend-engineer-101") in out
+
+
+def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkeypatch, capsys):
+    from test_career_ops import PORTALS, with_search
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    with_search(source, portals=PORTALS + "job_boards:\n  - {name: Remotive, provider: remotive, enabled: true}\n"
+                                          "  - {name: NoDesk, provider: nodesk, enabled: true}\n")
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `uv run jobfarming scan` reads it after the boards." in out
+    assert "[LEFT] NoDesk: jobfarming can't read that job feed yet" in out
