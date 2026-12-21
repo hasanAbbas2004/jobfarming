@@ -384,7 +384,7 @@ def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path
     assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
 
 
-WRITING_RULE = "write each rule as a line of text, like `- Keep the summary to two or three sentences`."
+WRITING_RULE = "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
 YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
 
 
@@ -710,12 +710,50 @@ def test_an_empty_or_multi_line_writing_rule_is_refused_and_nothing_is_written(t
     assert path.read_text(encoding="utf-8") == PREFERENCES
 
 
-def test_a_writing_rule_isnt_added_to_preferences_written_in_a_way_it_cant_extend(tmp_path):
+@pytest.mark.parametrize("text, says", [
+    ("writing_rules:\n", "write a list, like `writing_rules: [first, second]`."),
+    ("writing_rules:\n  a: b\n", "write a list, like `writing_rules: [first, second]`."),
+    ("writing_rules: {a: b}\n", "write a list, like `writing_rules: [first, second]`."),
+    ("max_years_required: 3\nmax_years_required: 4\n", "max_years_required"),
+    ("max_years_required: 1\r\nwriting_rules:\n  - a\r\n", "can't be added to automatically"),  # mixed line endings
+])
+def test_a_writing_rule_isnt_added_to_preferences_with_a_problem_or_written_in_a_way_it_cant_extend(tmp_path, text, says):
     valid_profile(tmp_path)
-    path = write_profile(tmp_path, preferences="writing_rules:\n") / "preferences.yaml"
+    path = write_profile(tmp_path) / "preferences.yaml"
+    path.write_bytes(text.encode("utf-8"))
 
     with pytest.raises(ProfileInvalid) as e:
         add_writing_rule(tmp_path, "Keep it short")
 
-    assert "can't be added to automatically" in e.value.problems[0].message
-    assert path.read_text(encoding="utf-8") == "writing_rules:\n"
+    assert says in e.value.problems[0].message
+    assert path.read_bytes() == text.encode("utf-8")
+
+
+def test_a_writing_rule_isnt_added_to_preferences_not_saved_as_utf8(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path) / "preferences.yaml"
+    path.write_bytes("work_authorization: Citoyen fran\u00e7ais\n".encode("cp1252"))
+
+    with pytest.raises(ProfileInvalid) as e:
+        add_writing_rule(tmp_path, "Keep it short")
+
+    assert "UTF-8" in e.value.problems[0].message
+
+
+@pytest.mark.parametrize("rule", ["a\x85b", "a\u2028b", "a\u2029b"])
+def test_a_writing_rule_with_a_line_break_yaml_reads_is_refused(tmp_path, rule):
+    valid_profile(tmp_path)
+
+    with pytest.raises(ValueError, match="one line of text"):
+        add_writing_rule(tmp_path, rule)
+
+
+def test_a_writing_rule_longer_than_the_profile_check_allows_is_refused_and_nothing_is_written(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    with pytest.raises(ProfileInvalid) as e:
+        add_writing_rule(tmp_path, "x" * 501)
+
+    assert e.value.problems[0].message.endswith(WRITING_RULE)
+    assert path.read_text(encoding="utf-8") == PREFERENCES

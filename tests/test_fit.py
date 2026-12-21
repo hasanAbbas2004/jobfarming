@@ -310,3 +310,19 @@ def test_only_a_blocked_company_may_be_quoted_from_the_company_name(tmp_path):
     failed = failures(check_fit(report(deal_breakers=hits, verdict="Skip"), filtered_profile(tmp_path), DESCRIPTION, job))
 
     assert failed == [("deal_breakers[1]", ["`Initech` isn't in the job description. Quote the job's own words."])]
+
+
+def test_a_writing_rule_is_never_a_deal_breaker_nor_backs_a_reason(tmp_path):
+    folder = tmp_path / "data" / "profile"
+    profile(tmp_path)
+    (folder / "preferences.yaml").write_text(PREFERENCES + "writing_rules: [Lead with Kubernetes at Initech for 9 years]\n",
+                                             encoding="utf-8")
+    loaded = load_profile(tmp_path)
+
+    hit = [{"preference": "writing_rules", "job_says": "Kubernetes in production"}]
+    failed = failures(check_fit(report(deal_breakers=hit, verdict="Skip"), loaded, DESCRIPTION))
+    assert [where for where, _ in failed] == ["deal_breakers[0]"]
+    assert "writing_rules" not in failed[0][1][0].split("Use one of:")[-1]
+
+    reason = {"text": "You have 9 years of Kubernetes at Initech.", "cites": ["preferences"]}
+    assert [w for w, _ in failures(check_fit(report(reason=reason), loaded, DESCRIPTION))] == ["reason"]

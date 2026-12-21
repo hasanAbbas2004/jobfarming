@@ -16,7 +16,7 @@ Run `uv run jobfarming validate`. If it reports problems, show them and stop.
 
 Every file in `data/profile/` (stories are often the best source for "describe a time" questions), the job's `fit.json` and `description.txt`, and `answers.json` if the job already has one.
 
-**The user's writing rules.** Follow every rule in `writing_rules` in `data/profile/preferences.yaml`, if it has any (such as "Keep the summary to two sentences" or "Never call me a founder"). A rule can decide what to leave out, what to put first and how to word it. It never adds a fact: the facts rule always wins. If a rule can't be kept (it needs a fact the profile doesn't have, or two rules clash), keep the facts, and when you hand over, name the rule and say why it wasn't kept. A rule about the CV's layout doesn't apply to an answer.
+**The user's writing rules.** Follow every rule in `writing_rules` in `data/profile/preferences.yaml`, if it has any (such as "Never call me a founder" or "Keep it short and plain"). A rule can decide what to leave out, what to put first and how to word it. It never adds a fact: the facts rule always wins. If a rule can't be kept (it needs a fact the profile doesn't have, or two rules clash), keep the facts, and when you hand over, name the rule and say why it wasn't kept. A rule about the CV's layout doesn't apply to an answer.
 
 ## 4. Choose the questions
 
