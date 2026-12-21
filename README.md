@@ -50,7 +50,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 ## Finding and tracking jobs
 
-**Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters and Workday are read through their public APIs. For other sites Claude reads the page, or asks you to paste it.
+**Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem are read through their public APIs (a Breezy HR posting's text from its own page). For other sites Claude reads the page, or asks you to paste it.
 
 **Search filters.** Set these in `data/profile/preferences.yaml`, or ask Claude to. A company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. See [the profile format](docs/profile-format.md).
 
@@ -63,7 +63,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 - Set `title_keywords` in `preferences.yaml` before your first scan. Without them, every open posting on every board passes.
 - A large board can take a minute or more, and a very large one is read only in part, which the scan says: the first 5,000 postings, or the newest 100 on Workday.
 - Workday limits how often it can be asked, so each company there takes about a minute and a half. If it refuses altogether (HTTP 429), try again later or paste the job's text.
-- SmartRecruiters and Workday boards don't give descriptions, so your years-of-experience limit is checked when you add a job, not during the scan.
+- SmartRecruiters, Workday and Breezy HR boards don't give descriptions, so your years-of-experience limit is checked when you add a job, not during the scan.
 - If you change your filters, the next scan checks the postings it already found again, as long as they are still listed.
 - Tracked companies are in `data/companies.yaml`, and everything found is in `data/pipeline.yaml`, marked passed or skipped with the reason. To overrule a filter for one posting, change its `filter` there: `skipped` without a `reason` (or with your own) rules it out for good, and `passed` with its `reason` left in place keeps it.
 

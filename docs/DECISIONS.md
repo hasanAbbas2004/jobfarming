@@ -30,7 +30,7 @@
 
 ## Job intake (v1)
 - The user pastes a job description or gives a URL for one posting.
-- For a URL, a small Python fetcher calls the job system's public API when the URL belongs to one it knows (Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters or Workday). Otherwise Claude fetches the page itself. If that fails, it asks the user to paste the text.
+- For a URL, a small Python fetcher calls the job system's public API when the URL belongs to one it knows (Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR or Gem). Otherwise Claude fetches the page itself. If that fails, it asks the user to paste the text.
 - Search preferences are set and updated by the user through Claude, before or during the job search.
 
 ## Per-job outputs
@@ -88,6 +88,7 @@ jobfarming takes over the job-search engine of career-ops (an open-source Node p
 ## Leaving career-ops (decided 2026-12-21, #61)
 The maintainer's search moves to jobfarming and career-ops is then removed. Phase 1 is what that search needs: career-ops' tracked companies and inbox (#55), three more job systems it uses (#56), the user's own writing rules (#57), the CVs already sent and the evaluation reports (#58), remote job boards that list many companies (#59), then the cut-over (#60). Phase 2 brings over the rest of career-ops' features one issue each (outreach, follow-ups, replies, company research, later interview stages, the offer stage, ranking, insights across the search, board discovery, LinkedIn alerts, an ATS check, and possibly a form-filling assistant). Still not brought over: other AI providers and batch workers, translations, plugins, the dashboard, LaTeX, Docker, and job sites read by scraping.
 - Decided 2026-12-21 (#55): the import tracks companies without reading their boards again (career-ops already reads them), and puts the inbox's postings in the pipeline checked by the search filters as they are then. career-ops' title filter is printed, never copied: search filters are the user's settings.
+- Decided 2026-12-21 (#56): Breezy HR and Gem, in all four places, from career-ops' tracked companies. Gem through its public job board API (`api.gem.com/job_board/v0`). Breezy HR's board through its public `/json` list; that list has no posting text, so a posting is read from its own page on the company's `breezy.hr` subdomain (one request, by the posting's id alone), taking only the page's title, its facts and its description block: the one exception to "public API only", since Breezy has no other public source of the text. Greenhouse EU boards (`job-boards.eu.greenhouse.io`) were already read: Greenhouse serves them from its usual API, as career-ops does, and the EU API address #56 named doesn't exist.
 
 ## Deferred: revisit after v1 (IMPORTANT)
 These were cut from v1 to keep it lean, but they are planned. Revisit them first.

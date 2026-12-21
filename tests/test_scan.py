@@ -15,7 +15,7 @@ from jobfarming.jobs import add_job
 from jobfarming.scan import ScanError, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scan"
-SYSTEMS = "Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters or Workday"
+SYSTEMS = "Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR or Gem"
 
 
 def answering(*answers):

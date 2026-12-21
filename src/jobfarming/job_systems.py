@@ -12,6 +12,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlsplit
 
 
@@ -606,7 +607,160 @@ def _sections(*parts: tuple[str, object]) -> str:
 
 WORK_MODELS = {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}
 
-SYSTEMS: list[JobSystem] = [Greenhouse(), Ashby(), Lever(), Recruitee(), Teamtailor(), Workable(), SmartRecruiters(), Workday()]
+
+class _BreezyPage(HTMLParser):
+    """The parts of a Breezy HR posting's page that hold the posting: its title, the facts under it and its description,
+    which is kept as markup for html_to_text. Scripts and styles are skipped."""
+
+    _VOID = {"br", "hr", "img", "input", "meta", "link", "source", "wbr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.title, self.og_title, self.facts, self.description = None, None, {}, None
+        self._skip, self._in_banner, self._fact, self._in_h1 = 0, 0, None, False
+        self._depth, self._parts = 0, []  # inside the description: open divs, and its markup so far
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        if tag in ("script", "style"):
+            self._skip += 1
+        if self._skip:
+            return
+        if tag == "meta" and attrs.get("property") == "og:title":
+            self.og_title = attrs.get("content")
+        if self._depth:
+            self._parts.append(f"<{tag}>")
+            self._depth += tag == "div"
+            return
+        if tag == "div" and "description" in classes and self.description is None:
+            self._depth = 1
+        elif tag == "div" and "banner" in classes:
+            self._in_banner = 1
+        elif self._in_banner:
+            self._in_banner += tag == "div"
+            if tag == "h1" and self.title is None:
+                self._in_h1, self.title = True, ""
+            elif tag == "li":
+                self._fact = next((name for name in ("location", "department", "type") if name in classes), None)
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+            return
+        if self._skip:
+            return
+        if self._depth:
+            self._depth -= tag == "div"
+            if self._depth:
+                self._parts.append(f"</{tag}>")
+            else:
+                self.description = "".join(self._parts)
+            return
+        if self._in_banner:
+            if tag == "h1":
+                self._in_h1 = False
+            elif tag == "li":
+                self._fact = None
+            elif tag == "div":
+                self._in_banner -= 1
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        if self._depth:
+            self._parts.append(data)
+        elif self._in_h1:
+            self.title += data
+        elif self._fact and data.strip() and self._fact not in self.facts:
+            self.facts[self._fact] = data.strip()
+
+    def handle_entityref(self, name):
+        self.handle_data(f"&{name};")
+
+    def handle_charref(self, name):
+        self.handle_data(f"&#{name};")
+
+
+class Breezy(Subdomain):
+    name = "Breezy HR"
+    domain = "breezy.hr"
+
+    def posting(self, host, path):
+        m = re.fullmatch(r"/p/([0-9a-f]{6,32})(?:-[^/]*)?(?:/apply)?/?", path, re.IGNORECASE)
+        if m and safe(path.strip("/").replace("/", "")):
+            job_id = m[1].lower()
+            return PostingAt(f"https://{host}/p/{job_id}", job_id, f"breezy:{self.company(host)}/{job_id}")
+        return None
+
+    def board(self, host, path, query):
+        return BoardAt(f"https://{host}", f"https://{host}/json", self.company(host))
+
+    def refused(self, status, body):
+        return self.gone(status) if status in (404, 410) else None
+
+    def parse(self, body):
+        text = body.decode("utf-8")
+        return json.loads(text) if text.lstrip().startswith("[") else text  # a board is JSON, a posting its page
+
+    def read(self, data, job_id, now):
+        page = _BreezyPage()
+        page.feed(data)
+        title = html.unescape(page.title or "").strip()
+        if not title or page.description is None:
+            return Unreadable("This page isn't a Breezy HR posting.")
+        company = None
+        if page.og_title and page.og_title.startswith(f"{title} at "):
+            company = page.og_title[len(title) + 4:]
+        facts = {name: html.unescape(value) for name, value in page.facts.items()}
+        meta = {"Location": facts.get("location"), "Team": facts.get("department"), "Type": facts.get("type")}
+        return Read(title, company, html_to_text(page.description), meta)
+
+    def items(self, data):
+        return data
+
+    def listed(self, at, item, now):
+        friendly = item["friendly_id"]
+        url = f"{at.link}/p/{friendly}" if safe(friendly) and friendly.startswith(str(item["id"])) else None
+        company = (item.get("company") or {}).get("name")
+        location = (item.get("location") or {}).get("name")
+        return to_posting(url, Read(item["name"], company, "", {"Location": location})) if url else None
+
+
+class Gem(JobSystem):
+    name = "Gem"
+    api = "https://api.gem.com/job_board/v0"
+
+    def owns(self, host):
+        return host == "jobs.gem.com"
+
+    def posting(self, host, path):
+        m = re.fullmatch(r"/([^/]+)/([A-Za-z0-9_-]+)/?", path)  # an id is a number, or letters whose case matters
+        if m and safe(m[1]):
+            return PostingAt(f"{self.api}/{m[1]}/job_posts/{m[2]}", m[2], f"gem:{m[1].lower()}/{m[2]}")
+        return None
+
+    def board(self, host, path, query):
+        name = _first(path)
+        return BoardAt(f"https://{host}/{name}", f"{self.api}/{name}/job_posts/", name)
+
+    def refused(self, status, body):
+        return self.gone(status) if status in (404, 410) else None
+
+    def read(self, posting, job_id, now):
+        teams = [d.get("name") for d in posting.get("departments") or [] if isinstance(d, dict) and d.get("name")]
+        model = {"remote": "Remote", "hybrid": "Hybrid", "in_office": "On-site"}.get(posting.get("location_type"))
+        meta = {"Location": (posting.get("location") or {}).get("name"), "Team": ", ".join(teams), "Work model": model}
+        return Read(posting["title"], None, html_to_text(posting.get("content") or ""), meta)
+
+    def items(self, data):
+        return data
+
+    def posting_url(self, at, job_id):
+        return f"{at.link}/{job_id}" if re.fullmatch(r"[A-Za-z0-9_-]+", job_id) else None
+
+
+SYSTEMS: list[JobSystem] = [Greenhouse(), Ashby(), Lever(), Recruitee(), Teamtailor(), Workable(), SmartRecruiters(), Workday(), Breezy(), Gem()]
 
 
 def system_names(last: str = "and") -> str:

@@ -520,3 +520,101 @@ def test_a_workday_error_that_isnt_its_word_for_gone_is_unreadable(status, code)
     url = f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
 
     assert isinstance(check_open(url, answering((status, body)), was_listed=True), Unreadable)
+
+
+# Breezy HR and Gem (#56).
+
+BREEZY_JOB = "https://globex.breezy.hr/p/5a1b2c3d4e5f-backend-engineer"
+
+
+def test_a_breezy_posting_is_read_from_its_page():
+    opener = answering((200, (FIXTURES / "breezy-posting.html").read_bytes()))
+
+    job = fetch_job(f"{BREEZY_JOB}/apply?source=x", opener)
+
+    assert opener.asked == ["https://globex.breezy.hr/p/5a1b2c3d4e5f"]  # its id alone: no other text from the link is sent
+    assert (job.title, job.company, job.source) == ("Backend Engineer", "Globex", "Breezy HR")
+    assert job.text.startswith("Location: Lisbon, Portugal\nTeam: Engineering\nType: Full-Time\n\n")
+    for line in ("About us", "Globex moves parcels.", "Nested block.", "- 5+ years of experience with Python", "- Clear writing"):
+        assert line in job.text.splitlines()
+    assert "not this" not in job.text and "Apply" not in job.text
+
+
+def test_a_breezy_posting_is_closed_only_when_breezy_no_longer_has_it():
+    assert check_open(BREEZY_JOB, answering((200, (FIXTURES / "breezy-posting.html").read_bytes()))) == Open()
+    assert isinstance(check_open(BREEZY_JOB, answering((404, b"Not Found"))), Closed)
+    assert isinstance(check_open(BREEZY_JOB, answering((302, b"Found. Redirecting to /"))), Unreadable)
+    assert isinstance(check_open(BREEZY_JOB, answering((200, b"<html><body><h1>Jobs at Globex</h1></body></html>"))), Unreadable)
+
+
+def test_a_breezy_board():
+    opener = answering(saved("breezy-board.json"))
+
+    board = read_board("https://globex.breezy.hr/", opener)
+
+    assert opener.asked == ["https://globex.breezy.hr/json"]
+    assert (board.link, board.name) == ("https://globex.breezy.hr", "globex")
+    assert rows(board) == [
+        (BREEZY_JOB, "Backend Engineer", "Globex", "Lisbon, Portugal"),
+        ("https://globex.breezy.hr/p/6b2c3d4e5f6a-designer", "Designer", "Globex", "Porto, Portugal"),
+    ]
+
+
+GEM_JOB = "https://jobs.gem.com/globex/4003629005"
+
+
+def test_a_gem_posting():
+    opener = answering(saved("gem-posting.json"))
+
+    job = fetch_job(f"{GEM_JOB}?src=x", opener)
+
+    assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/4003629005"]
+    assert (job.title, job.company, job.source) == ("Backend Engineer", None, "Gem")
+    assert job.text.startswith("Location: Lisbon, Portugal\nTeam: Engineering\nWork model: Remote\n\n")
+    assert "Globex moves parcels." in job.text and "- 5+ years of experience with Python" in job.text
+
+
+def test_a_gem_posting_is_closed_only_when_gem_no_longer_has_it():
+    assert check_open(GEM_JOB, answering(saved("gem-posting.json"))) == Open()
+    assert isinstance(check_open(GEM_JOB, answering((404, b'{"error":"not found"}'))), Closed)
+    assert isinstance(check_open(GEM_JOB, answering((500, b""))), Unreadable)
+
+
+def test_a_gem_board():
+    opener = answering(saved("gem-board.json"))
+
+    board = read_board("https://jobs.gem.com/globex", opener)
+
+    assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/"]
+    assert (board.link, board.name) == ("https://jobs.gem.com/globex", "globex")
+    assert rows(board) == [
+        (GEM_JOB, "Backend Engineer", None, "Lisbon, Portugal"),
+        ("https://jobs.gem.com/globex/am9icG9zdDpAbC_dEf-Gh1", "Designer", None, "Porto, Portugal"),  # Gem has ids of both kinds
+    ]
+
+
+@pytest.mark.parametrize("links", [
+    (BREEZY_JOB, "http://Globex.breezy.hr/p/5a1b2c3d4e5f-backend-engineer/apply", "https://globex.breezy.hr/p/5a1b2c3d4e5f"),
+    (GEM_JOB, "https://jobs.gem.com/Globex/4003629005/", "https://jobs.gem.com/globex/4003629005?utm_source=x"),
+])
+def test_a_breezy_or_gem_posting_has_one_key_however_its_link_is_written(links):
+    assert len({posting_key(link) for link in links}) == 1
+
+
+def test_gem_ids_that_differ_only_in_case_are_different_postings():
+    assert posting_key("https://jobs.gem.com/globex/am9icG9zdDpAbC") != posting_key("https://jobs.gem.com/globex/am9icG9zdDpabc")
+    opener = answering(saved("gem-posting.json"))
+    fetch_job("https://jobs.gem.com/globex/am9icG9zdDpAbC", opener)
+    assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/am9icG9zdDpAbC"]
+
+
+@pytest.mark.parametrize("link", [
+    "https://breezy.hr.evil.example/p/5a1b2c3d4e5f-x", "https://www.breezy.hr/p/5a1b2c3d4e5f-x", "https://a.b.breezy.hr/p/5a1b2c3d4e5f",
+    "https://globex.breezy.hr/p/..%2Fadmin", "https://globex.breezy.hr/p/5a1b2c3d4e5f/../../x",
+    "https://jobs.gem.com.evil.example/globex/1", "https://jobs.gem.com/globex/..%2F1", "https://jobs.gem.com/a%2Fb/1",
+    "https://api.gem.com/job_board/v0/globex/job_posts/1",
+])
+def test_a_link_that_only_looks_like_breezy_or_gem_sends_nothing(link):
+    opener = answering((200, b"{}"))
+    assert isinstance(fetch_job(link, opener), NotSupported)
+    assert opener.asked == []
