@@ -1,11 +1,15 @@
 """A one-time import of a search kept in career-ops (github.com/santifer/career-ops): each row of its application
-tracker becomes a job, with its status. Profile facts are never taken from career-ops' files."""
+tracker becomes a job, with its status; the companies it scans are tracked, and the postings waiting in its inbox go
+to the pipeline. Profile facts and search settings are never taken from career-ops' files."""
 
 import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
+
+from ruamel.yaml import YAML, YAMLError
 
 from jobfarming.fetch import one_line
 from jobfarming.jobs import JobError, add_job, jobs_folder, load_job, set_status, shown_status
@@ -277,10 +281,17 @@ class Skipped:
     reason: str
 
 
-@dataclass(frozen=True)
+@dataclass
 class ImportReport:
     imported: list[Imported] = field(default_factory=list)
     skipped: list[Skipped] = field(default_factory=list)  # each with why: a job already saved is never changed
+    companies_tracked: list[str] = field(default_factory=list)
+    companies_left: list[tuple[str, str]] = field(default_factory=list)  # (company, why it isn't tracked)
+    companies_disabled: int = 0  # turned off in career-ops, so left out
+    inbox: list = field(default_factory=list)  # postings from career-ops' inbox added to the pipeline (scan.Found)
+    inbox_left: list[str] = field(default_factory=list)  # links of waiting postings without a company or role, to add by hand
+    career_ops_filters: dict[str, list[str]] = field(default_factory=dict)  # for the user to set, never copied
+    notes: list[str] = field(default_factory=list)  # a part that couldn't be brought over, with the fix
 
 
 def import_career_ops(root: Path, path: Path, today: date | None = None) -> ImportReport:
@@ -332,4 +343,132 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         imported_rows[job.slug] = num
         report.imported.append(Imported(num, job.slug, row["company"], row["role"], status,
                                         not text, unknown))
+    _import_search(root, folder, report, today)  # after the jobs, so a posting already imported as one isn't in the pipeline too
     return report
+
+
+def _import_search(root: Path, folder: Path, report: ImportReport, today: date) -> None:
+    """The companies career-ops scans, its search filters (reported only) and the postings waiting in its inbox."""
+    from jobfarming.scan import ScanError, add_to_pipeline, track_companies
+
+    portals = _portals(folder, report)
+    wanted = _companies(portals.get("tracked_companies"), report)
+    try:
+        report.companies_tracked, left = track_companies(root, wanted)
+        report.companies_left = left + report.companies_left
+    except ScanError as e:
+        report.notes.append(f"No company was brought over: {e}")
+    except OSError as e:
+        report.notes.append(f"No company was brought over: {_unwritable(e, 'data/companies.yaml')}")
+    title = portals.get("title_filter") if isinstance(portals.get("title_filter"), dict) else {}
+    for name, key in (("title keywords", "positive"), ("titles to leave out", "negative")):
+        words = [str(word) for word in title.get(key) or [] if isinstance(word, (str, int, float))]
+        if words:
+            report.career_ops_filters[name] = words
+    postings = _inbox(folder, root, today, report)
+    try:
+        report.inbox = add_to_pipeline(root, postings) if postings else []
+    except ScanError as e:
+        report.notes.append(f"The postings in career-ops' inbox weren't brought over: {e}")
+    except OSError as e:
+        report.notes.append(f"The postings in career-ops' inbox weren't brought over: {_unwritable(e, 'data/pipeline.yaml')}")
+
+
+def _unwritable(error: OSError, file: str) -> str:
+    return (f"{error.filename or file} can't be written ({error.strerror}). Close it if it's open in another program, or make it "
+            "writable, then import again: what is already saved is skipped.")
+
+
+# The addresses of job systems' APIs career-ops keeps in `api:`, each as the board jobfarming reads.
+_API_BOARDS = [
+    (re.compile(r"https?://boards-api(\.eu)?\.greenhouse\.io/v1/boards/([^/?#]+)", re.I), "https://job-boards{0}.greenhouse.io/{1}"),
+    (re.compile(r"https?://api\.ashbyhq\.com/posting-api/job-board/([^/?#]+)", re.I), "https://jobs.ashbyhq.com/{0}"),
+    (re.compile(r"https?://api(\.eu)?\.lever\.co/v0/postings/([^/?#]+)", re.I), "https://jobs{0}.lever.co/{1}"),
+]
+
+
+def _as_board(link: str) -> str:
+    for api, board in _API_BOARDS:
+        if found := api.match(link):
+            return board.format(*(part or "" for part in found.groups()))
+    return link
+
+
+def _portals(folder: Path, report: ImportReport) -> dict:
+    path = folder / "portals.yml"
+    if not path.is_file():
+        return {}
+    text = _text(path)
+    try:
+        portals = YAML(typ="safe").load(text) if text is not None else None
+    except (YAMLError, ValueError):
+        portals = None
+    if not isinstance(portals, dict):
+        report.notes.append("career-ops' portals.yml isn't valid YAML, so no company was brought over: fix it, then import again.")
+        return {}
+    return portals
+
+
+def _companies(entries, report: ImportReport) -> list[tuple[str, str]]:
+    """Each enabled company with a board on a job system jobfarming reads, as (name, link). The rest go in the report, with why."""
+    from jobfarming.job_systems import find_board
+
+    wanted = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), (str, int)):
+            continue
+        name = one_line(str(entry["name"]))
+        if entry.get("enabled") is False:
+            report.companies_disabled += 1
+            continue
+        links = [_as_board(str(entry[key]).strip()) for key in ("careers_url", "api") if isinstance(entry.get(key), str)]
+        link = next((link for link in links if find_board(link)), None)
+        if link and find_board(link)[1].name:
+            wanted.append((name, link))
+        elif link:
+            report.companies_left.append((name, f"its link, {link}, doesn't name a company's board: track it with "
+                                                "`uv run jobfarming add-company <board link>`"))
+        elif links:
+            host = urlsplit(links[0]).hostname or links[0]
+            report.companies_left.append((name, f"its jobs are on {host}, which jobfarming can't read yet: paste a posting from there to add it"))
+        else:
+            report.companies_left.append((name, "career-ops has no link to its jobs"))
+    return wanted
+
+
+_WAITING = re.compile(r"^- \[ \] (https?://\S+)(.*)$")
+
+
+def _inbox(folder: Path, root: Path, today: date, report: ImportReport) -> list:
+    """The postings still waiting in career-ops' inbox (`- [ ] link | company | role | location`), checked by the search filters."""
+    from jobfarming.filters import passes_filters
+    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.scan import Found
+
+    path = folder / "data" / "pipeline.md"
+    text = _text(path) if path.is_file() else ""
+    if text is None:
+        report.notes.append("career-ops' data/pipeline.md isn't saved as UTF-8, so its postings weren't brought over: save it as UTF-8, "
+                            "then import again.")
+        return []
+    waiting = [m for line in text.splitlines() if (m := _WAITING.match(line.strip()))]
+    if not waiting:
+        return []
+    try:
+        preferences = load_profile(root).preferences
+    except ProfileInvalid:
+        report.notes.append("The profile has problems, so the postings in career-ops' inbox weren't checked or brought over: run "
+                            "`uv run jobfarming validate`, fix them, then import again.")
+        return []
+    postings = []
+    for found in waiting:
+        cells = [one_line(cell) for cell in found.group(2).split("|")[1:]] + ["", "", ""]
+        company, role = cells[0], cells[1]
+        location = cells[2] if cells[2] and not cells[2].lower().startswith("posted:") else None
+        if not company or not role:
+            report.inbox_left.append(found.group(1))
+            continue
+        hits = passes_filters({"company": company, "role": role, "description": ""}, preferences)[1]
+        postings.append(Found(found.group(1), company, role, location, today.isoformat(), "skipped" if hits else "passed",
+                              " ".join(h.reason for h in hits) or None))
+    return postings

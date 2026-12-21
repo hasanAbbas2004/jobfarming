@@ -517,3 +517,171 @@ def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_
     assert [row.reason for row in report.skipped] == [
         "already saved as acme-backend-engineer, which is Evaluated here but is Applied in career-ops: "
         "run `uv run jobfarming status acme-backend-engineer Applied` to match"]
+
+
+PORTALS = """\
+title_filter:
+  positive: [Product Manager, AI]
+  negative: [Clinical]
+experience_filter: {enabled: true, stretch_years: 0, action: drop}
+tracked_companies:
+  - name: Acme
+    careers_url: https://jobs.ashbyhq.com/acme
+    enabled: true
+  - name: Acme again
+    careers_url: https://jobs.ashbyhq.com/Acme/
+    enabled: true
+  - name: Globex
+    careers_url: https://globex.example/careers
+    api: https://job-boards.greenhouse.io/globex
+    enabled: true
+  - name: Initech
+    careers_url: https://careers.initech.example/jobs
+    enabled: true
+  - name: Umbrella
+    careers_url: https://jobs.lever.co/umbrella
+    enabled: false
+"""
+
+INBOX = """\
+# Pipeline
+
+## Pending
+- [ ] https://jobs.ashbyhq.com/acme/1111 | Acme | AI Product Manager | Remote | posted: 2026-11-09
+- [ ] https://jobs.lever.co/hooli/2222 | Hooli | Product Manager | EMEA; Remote
+- [ ] https://job-boards.greenhouse.io/acme/jobs/1001 | Acme | Backend Engineer | Remote
+- [x] https://jobs.lever.co/hooli/3333 | Hooli | Product Manager, Growth | Remote
+- [ ] not a link | Nobody | Nothing
+"""
+
+
+def with_search(career_ops: Path, portals: str = PORTALS, inbox: str = INBOX) -> Path:
+    (career_ops / "portals.yml").write_text(portals, encoding="utf-8")
+    (career_ops / "data" / "pipeline.md").write_text(inbox, encoding="utf-8")
+    return career_ops
+
+
+def yaml_file(root: Path, name: str):
+    from ruamel.yaml import YAML
+
+    return YAML(typ="safe").load((root / "data" / name).read_text(encoding="utf-8"))
+
+
+def test_companies_career_ops_tracks_on_a_job_system_jobfarming_reads_are_tracked_and_the_rest_listed_with_why(root, career_ops):
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    assert yaml_file(root, "companies.yaml") == [
+        {"name": "Acme", "board": "https://jobs.ashbyhq.com/acme"},
+        {"name": "Globex", "board": "https://job-boards.greenhouse.io/globex"},
+    ]
+    assert report.companies_tracked == ["Acme", "Globex"]
+    assert report.companies_left == [
+        ("Acme again", "the same board as Acme"),
+        ("Initech", "its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from there to add it"),
+    ]
+    assert report.companies_disabled == 1
+
+
+def test_a_company_already_tracked_is_left_as_it_is_and_the_file_keeps_its_comments(root, career_ops):
+    (root / "data").mkdir()
+    (root / "data" / "companies.yaml").write_text("# my list\n- {name: ACME Inc, board: https://jobs.ashbyhq.com/ACME}\n", encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
+    assert text.startswith("# my list\n- {name: ACME Inc, board: https://jobs.ashbyhq.com/ACME}\n")
+    assert report.companies_tracked == ["Globex"]
+    assert ("Acme", "already tracked as ACME Inc") in report.companies_left
+
+
+def test_postings_waiting_in_career_ops_inbox_go_to_the_pipeline_checked_by_the_search_filters(root, career_ops):
+    (root / "data" / "profile").mkdir(parents=True)
+    (root / "data" / "profile" / "preferences.yaml").write_text(
+        "blocked_companies:\n  - {name: Hooli, reason: Not for me}\n", encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    pipeline = yaml_file(root, "pipeline.yaml")
+    assert [(p["url"], p["company"], p["role"], p.get("location"), p["found"], p["filter"]) for p in pipeline] == [
+        ("https://jobs.ashbyhq.com/acme/1111", "Acme", "AI Product Manager", "Remote", "2026-12-17", "passed"),
+        ("https://jobs.lever.co/hooli/2222", "Hooli", "Product Manager", "EMEA; Remote", "2026-12-17", "skipped"),
+    ]  # the third is row 1's posting, imported as a job; the fourth was done in career-ops; the last has no link
+    assert "Hooli" in pipeline[1]["reason"]
+    assert [p.url for p in report.inbox] == [p["url"] for p in pipeline]
+
+
+def test_a_second_import_adds_no_company_or_posting_and_leaves_both_files_as_they_were(root, career_ops):
+    import_career_ops(root, with_search(career_ops), today=TODAY)
+    before = {name: (root / "data" / name).read_bytes() for name in ("companies.yaml", "pipeline.yaml")}
+
+    report = import_career_ops(root, career_ops, today=date(2026, 12, 18))
+
+    assert report.companies_tracked == [] and report.inbox == []
+    assert {name: (root / "data" / name).read_bytes() for name in before} == before
+
+
+def test_career_ops_search_filters_are_reported_for_the_user_to_set_not_copied(root, career_ops):
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    assert report.career_ops_filters == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"]}
+    assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_a_career_ops_without_portals_or_an_inbox_imports_its_tracker_as_before(root, career_ops):
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5
+    assert report.companies_tracked == [] and report.inbox == [] and report.notes == []
+    assert not (root / "data" / "companies.yaml").exists() and not (root / "data" / "pipeline.yaml").exists()
+
+
+def test_a_portals_file_that_cant_be_read_is_noted_and_the_rest_is_imported(root, career_ops):
+    report = import_career_ops(root, with_search(career_ops, portals="tracked_companies: [\n"), today=TODAY)
+
+    assert len(report.imported) == 5 and len(report.inbox) == 2
+    assert report.notes == ["career-ops' portals.yml isn't valid YAML, so no company was brought over: fix it, then import again."]
+
+
+def test_career_ops_api_links_are_read_as_the_boards_they_belong_to_and_a_link_naming_no_board_is_left(root, career_ops):
+    portals = """\
+tracked_companies:
+  - {name: Openish, careers_url: https://openish.example/careers, api: https://boards-api.greenhouse.io/v1/boards/openish/jobs}
+  - {name: Euro, careers_url: https://euro.example/jobs, api: https://boards-api.eu.greenhouse.io/v1/boards/euro/jobs}
+  - {name: Asher, careers_url: https://asher.example, api: https://api.ashbyhq.com/posting-api/job-board/asher}
+  - {name: Leverly, careers_url: https://leverly.example, api: https://api.lever.co/v0/postings/leverly?mode=json}
+  - {name: Nobody, careers_url: https://jobs.lever.co/}
+"""
+    report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
+
+    assert yaml_file(root, "companies.yaml") == [
+        {"name": "Openish", "board": "https://job-boards.greenhouse.io/openish"},
+        {"name": "Euro", "board": "https://job-boards.eu.greenhouse.io/euro"},
+        {"name": "Asher", "board": "https://jobs.ashbyhq.com/asher"},
+        {"name": "Leverly", "board": "https://jobs.lever.co/leverly"},
+    ]
+    assert report.companies_left == [("Nobody", "its link, https://jobs.lever.co/, doesn't name a company's board: track it with "
+                                                "`uv run jobfarming add-company <board link>`")]
+
+
+def test_a_waiting_posting_without_a_company_or_role_is_listed_not_lost(root, career_ops):
+    inbox = "- [ ] https://jobs.lever.co/hooli/2222\n- [ ] https://jobs.lever.co/hooli/4444 | Hooli\n"
+
+    report = import_career_ops(root, with_search(career_ops, inbox=inbox), today=TODAY)
+
+    assert report.inbox == []
+    assert report.inbox_left == ["https://jobs.lever.co/hooli/2222", "https://jobs.lever.co/hooli/4444"]
+
+
+def test_a_companies_or_pipeline_file_that_cant_be_written_is_noted_and_the_imported_jobs_are_still_reported(root, career_ops, monkeypatch):
+    import jobfarming.scan
+
+    def locked(path, data):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(jobfarming.scan, "write_yaml", locked)
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    assert len(report.imported) == 5
+    assert [note.split(":")[0] for note in report.notes] == ["No company was brought over", "The postings in career-ops' inbox weren't brought over"]
+    assert all("companies.yaml" in note or "pipeline.yaml" in note for note in report.notes)

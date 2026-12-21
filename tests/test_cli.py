@@ -1978,3 +1978,27 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
     assert main([command, str(folder if command in ("prep", "fit") else folder / name)]) == 1
     out = capsys.readouterr().out
     assert "[FAIL]" in out and "JSON" in out, out
+
+
+def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
+    from test_career_ops import with_search
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    with_search(source)
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
+    assert "[LEFT] Acme again: the same board as Acme" in out
+    assert ("[LEFT] Initech: its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from "
+            "there to add it") in out
+    assert "[NOTE] 1 company turned off in career-ops was left out." in out
+    assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
+            "`/jobfarming scan` shows them.") in out
+    assert ("[NOTE] career-ops' search filters weren't copied, since they're your settings: title keywords: Product Manager, AI; "
+            "titles to leave out: Clinical. Set yours in data/profile/preferences.yaml (title_keywords).") in out
+    assert out[-1] == "Imported 5 applications from career-ops."

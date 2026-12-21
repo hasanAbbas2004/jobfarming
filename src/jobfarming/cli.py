@@ -930,12 +930,42 @@ def _import_career_ops(root: Path, path: str) -> int:
                   f"is {job.status}: set it with `uv run jobfarming status {job.slug} <status>`.")
     for row in report.skipped:
         print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
+    _print_search(report)
     summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
     if report.skipped:
         rows = len(report.skipped)
         summary += f"; {rows} row{'s were' if rows != 1 else ' was'} skipped (above, each with why)"
     print(summary + ".")
     return 0
+
+
+def _print_search(report) -> None:
+    """What the import brought over of career-ops' search: the companies it scans and the postings waiting in its inbox."""
+    from jobfarming.fetch import one_line
+
+    tracked = report.companies_tracked
+    if tracked:
+        names = ", ".join(one_line(name) for name in tracked)
+        print(f"[TRACK] Now tracking {len(tracked)} compan{'ies' if len(tracked) != 1 else 'y'} career-ops scans: {names}. "
+              "`uv run jobfarming scan` reads their boards.")
+    for name, why in report.companies_left:
+        print(f"[LEFT] {one_line(name)}: {one_line(why)}")
+    if report.companies_disabled:
+        n = report.companies_disabled
+        print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} turned off in career-ops {'were' if n != 1 else 'was'} left out.")
+    if report.inbox:
+        n, passed = len(report.inbox), sum(p.filter == "passed" for p in report.inbox)
+        print(f"[PIPELINE] {n} posting{'s' if n != 1 else ''} waiting in career-ops' inbox {'were' if n != 1 else 'was'} added to "
+              f"data/pipeline.yaml; {passed} passed your search filters. `/jobfarming scan` shows them.")
+    for link in report.inbox_left:
+        print(f"[LEFT] {one_line(link)}: waiting in career-ops' inbox with no company or role, so it isn't in the pipeline. "
+              "Add it with `/jobfarming add-job` and this link.")
+    if report.career_ops_filters:
+        filters = "; ".join(f"{name}: {', '.join(one_line(w) for w in words)}" for name, words in report.career_ops_filters.items())
+        print(f"[NOTE] career-ops' search filters weren't copied, since they're your settings: {filters}. "
+              "Set yours in data/profile/preferences.yaml (title_keywords).")
+    for note in report.notes:
+        print(f"[NOTE] {one_line(note)}")
 
 
 def _profile_invalid(e) -> str:
