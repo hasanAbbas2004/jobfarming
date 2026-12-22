@@ -18,6 +18,8 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 
+from jobfarming.filters import title_word
+
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
 
@@ -123,7 +125,7 @@ Place = Annotated[str, Field(pattern=r"\S")]  # a place or phrase of a search fi
 
 
 def _title_word(value: str) -> str:
-    if not value.strip() or re.fullmatch(r"\s*word:\s*", value, re.IGNORECASE):
+    if not title_word(value)[1]:
         raise ValueError("a blank title word")
     return value
 
@@ -156,6 +158,9 @@ class Preferences(_Model):
     writing_rules: list[WritingRule] = []
     # Words and phrases no CV, cover letter or answer may use, such as a client's name or a title the user doesn't use.
     never_use: list[NeverUse] = []
+
+
+STYLE_ONLY = ("writing_rules", "never_use")  # preferences for how documents are written: they rule out no job
 
 
 # Sections that are lists of entries, and the model of one entry in each.
@@ -266,10 +271,17 @@ def _entry_label(item, loc: tuple) -> str | None:
     return label
 
 
-FILTER_ENTRY = {
+# How to write one entry of a list preference, and a preference that is a whole number.
+LIST_ENTRY = {
     "blocked_locations": "write each place as text, like `- United States`.",
     "blocked_location_phrases": "write each phrase as text, like `- US only`.",
     "blocked_title_words": 'write each as a word or words from a job title, like `- Senior`, or `- "word: Lead"` to match the whole word only.',
+    "writing_rules": "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`.",
+    "never_use": "write each word or phrase as one line of up to 100 characters, like `- Co-Founder`.",
+}
+WHOLE_NUMBER = {
+    "max_posting_age_days": "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`.",
+    "max_years_required": "write a whole number of years from 0 to 50, like `max_years_required: 3`.",
 }
 
 
@@ -300,7 +312,7 @@ def _as_written(value) -> str | None:
 
 def _plain(err) -> str:
     """Pydantic's error, reworded for someone editing YAML by hand."""
-    last = err["loc"][-1] if err["loc"] else ""
+    first, last = (err["loc"][0], err["loc"][-1]) if err["loc"] else (None, "")
     if last in ("start", "end", "date") and err["type"] in ("string_pattern_mismatch", "string_type"):
         present = ", or `present`" if last == "end" else ""
         return f"write the date as YYYY-MM (like 2024-03), or just YYYY if you don't know the month{present}."
@@ -308,21 +320,14 @@ def _plain(err) -> str:
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
     if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
-    if len(err["loc"]) == 2 and err["loc"][0] in ("writing_rules", "never_use") and (line := _as_written(err.get("input"))):
+    if len(err["loc"]) == 2 and first in STYLE_ONLY and (line := _as_written(err.get("input"))):
         return (f"YAML read this as a key and its value, since a colon followed by a space starts a key. Put the "
-                f"{'rule' if err['loc'][0] == 'writing_rules' else 'phrase'} in quotes: `- {json.dumps(line, ensure_ascii=False)}`.")
-    if err["loc"] and err["loc"][0] == "writing_rules" and err["type"] != "list_type":
-        return "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
-    if err["loc"] and err["loc"][0] == "max_posting_age_days":
-        return "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`."
-    if err["loc"] and err["type"] != "list_type" and err["loc"][0] in FILTER_ENTRY:
-        return FILTER_ENTRY[err["loc"][0]]
-
-    if err["loc"] and err["loc"][0] == "never_use" and err["type"] != "list_type":
-        return "write each word or phrase as one line of up to 100 characters, like `- Co-Founder`."
-    if err["loc"] and err["loc"][0] == "max_years_required":
-        return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
-    if err["loc"] and err["loc"][0] == "min_salary" and last == "amount":
+                f"{'rule' if first == 'writing_rules' else 'phrase'} in quotes: `- {json.dumps(line, ensure_ascii=False)}`.")
+    if first in WHOLE_NUMBER:
+        return WHOLE_NUMBER[first]
+    if first in LIST_ENTRY and err["type"] != "list_type":
+        return LIST_ENTRY[first]
+    if first == "min_salary" and last == "amount":
         return "write the whole amount in digits, like `amount: 50000`."
     if err["type"] == "list_type":
         return f"write a list, like `{err['loc'][0]}: [first, second]`."

@@ -634,8 +634,7 @@ def _filters(root: Path, job: str) -> int:
     _, hits = passes_filters({**state, "description": description}, profile.preferences)
     for hit in hits:
         if hit.forces_skip:
-            entry = json.dumps({"preference": hit.preference, "job_says": hit.job_says}, ensure_ascii=False)
-            print(f"[SKIP] {hit.reason} Deal-breaker: {entry}")
+            print(f"[SKIP] {hit.reason} Deal-breaker: {json.dumps(hit.deal_breaker, ensure_ascii=False)}")
         else:
             print(f"[WARN] {hit.reason}")
     if not hits:
@@ -702,7 +701,7 @@ def _json_object(content: bytes | None) -> dict | None:
 
 def _prep(root: Path, job: str) -> int:
     from jobfarming.filters import passes_filters
-    from jobfarming.fit import check_requirements
+    from jobfarming.fit import check_requirements, unlisted_deal_breakers
     from jobfarming.jobs import load_job, record_output
     from jobfarming.prep import check_prep
     from jobfarming.profile import load_profile
@@ -742,11 +741,8 @@ def _prep(root: Path, job: str) -> int:
         return 1
     if passed:
         # Only a warning: the user may already have the interview. One the fit report lists, they have seen.
-        breakers = report.get("deal_breakers")
-        listed = [b.get("preference") for b in breakers if isinstance(b, dict)] if isinstance(breakers, list) else []
-        for hit in passes_filters({**state, "description": description}, profile.preferences)[1]:
-            if hit.forces_skip and hit.preference not in listed:
-                print(f"[WARN] Your search filters now rule this job out, and its fit report doesn't say so: {hit.reason}")
+        for hit in unlisted_deal_breakers(report, passes_filters({**state, "description": description}, profile.preferences)[1]):
+            print(f"[WARN] Your search filters now rule this job out, and its fit report doesn't say so: {hit.reason}")
         print(f"Written to {out}")
     return 0 if passed else 1
 

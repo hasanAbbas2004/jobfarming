@@ -1,8 +1,8 @@
 import json
 import re
 
-from jobfarming.filters import company_key, passes_filters
-from jobfarming.profile import Profile
+from jobfarming.filters import FilterHit, company_key, passes_filters
+from jobfarming.profile import STYLE_ONLY, Profile
 from jobfarming.trace import Line, Result, as_line, check_lines, quoted_in, unbacked
 
 VERDICTS = ("Go", "Maybe", "Skip")
@@ -48,6 +48,13 @@ def check_requirements(report: dict, profile: Profile, description: str) -> list
     return found
 
 
+def unlisted_deal_breakers(report: dict, hits: list[FilterHit]) -> list[FilterHit]:
+    """The search filter hits that force Skip, but that the fit report doesn't list as deal-breakers."""
+    breakers = report.get("deal_breakers")
+    listed = {b.get("preference") for b in breakers if isinstance(b, dict)} if isinstance(breakers, list) else set()
+    return [hit for hit in hits if hit.forces_skip and hit.preference not in listed]
+
+
 def check_fit(report: dict, profile: Profile, description: str, job: dict | None = None) -> list[tuple[str, Result]]:
     """Every problem in a fit report, as (place in the report, result), in the same form as `check_document`. Given
     the job's `company` and `role`, a search filter the job fails that forces Skip must be listed as a deal-breaker."""
@@ -56,7 +63,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
     def fail(where: str, node, *why: str):
         found.append((where, Result(Line(str(node)), "fail", list(why))))
 
-    preferences = profile.preferences.model_dump(exclude={"writing_rules", "never_use"}) if profile.preferences else {}  # a style rule rules out no job
+    preferences = profile.preferences.model_dump(exclude=set(STYLE_ONLY)) if profile.preferences else {}  # a style rule rules out no job
     set_preferences = [name for name, value in preferences.items() if value not in (None, [], "")]
     filtered = passes_filters({**job, "description": description}, profile.preferences)[1] if job is not None else []
     # The filter's own words count as the job's: a description saved as markup is quoted as the filter read it.
@@ -76,13 +83,9 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
         elif not quoted_in(hit["job_says"], description) and (hit["preference"], hit["job_says"]) not in filter_says and not (
                 hit["preference"] == "blocked_companies" and job and company_key(hit["job_says"]) == company_key(job["company"])):
             fail(where, hit, f"`{hit['job_says']}` isn't in the job description. Quote the job's own words.")
-    if job is not None:
-        listed = {hit.get("preference") for hit in deal_breakers if isinstance(hit, dict)}
-        for hit in filtered:
-            if hit.forces_skip and hit.preference not in listed:
-                entry = json.dumps({"preference": hit.preference, "job_says": hit.job_says}, ensure_ascii=False)
-                fail("deal_breakers", json.dumps(deal_breakers, ensure_ascii=False),
-                     f"{hit.reason} Add {entry} to deal_breakers and set the verdict to Skip.")
+    for hit in unlisted_deal_breakers({"deal_breakers": deal_breakers}, filtered):
+        fail("deal_breakers", json.dumps(deal_breakers, ensure_ascii=False),
+             f"{hit.reason} Add {json.dumps(hit.deal_breaker, ensure_ascii=False)} to deal_breakers and set the verdict to Skip.")
 
     verdict = report.get("verdict")
     if verdict not in VERDICTS:
@@ -102,7 +105,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
     elif "preferences" in line.cites and profile.preferences is None:
         fail("reason", line.text, "cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only.")
     else:
-        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences.model_copy(update={"writing_rules": [], "never_use": []})}, common=" ".join(VERDICTS))))
+        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences.model_copy(update=dict.fromkeys(STYLE_ONLY, []))}, common=" ".join(VERDICTS))))
 
     return found
 

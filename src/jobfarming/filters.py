@@ -349,6 +349,11 @@ class FilterHit:
     reason: str  # one sentence for the user
     forces_skip: bool  # a blocked company or too many years is a deal-breaker; a title without keywords only a warning
 
+    @property
+    def deal_breaker(self) -> dict:
+        """The hit as a fit report lists it in `deal_breakers`."""
+        return {"preference": self.preference, "job_says": self.job_says}
+
 
 # The reason a FilterHit gives for each preference, one sentence for the user. `{days}` is always a whole number.
 REASONS = {
@@ -395,17 +400,12 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
-    location = _blocked_location(job, preferences)
-    if location:
-        hits.append(FilterHit("blocked_locations", *location))
-    phrase = _blocked_phrase(job, preferences)
-    if phrase:
-        hits.append(_hit("blocked_location_phrases", phrase, False, phrase=phrase))
+    hits += [hit for hit in (_blocked_location(job, preferences), _blocked_phrase(job, preferences)) if hit]
     age = _age(job.get("posted"), today or date.today())
     if age is not None and preferences.max_posting_age_days is not None and age > preferences.max_posting_age_days:
         hits.append(_hit("max_posting_age_days", job["posted"], False, days=age, limit=preferences.max_posting_age_days))
     for word in preferences.blocked_title_words:
-        whole, term = _title_word(word)
+        whole, term = title_word(word)
         if re.search(_term(term, whole_word=whole), job["role"], re.I):
             hits.append(_hit("blocked_title_words", job["role"], False, term=term))
             break
@@ -430,7 +430,7 @@ def _named(terms: list[str], text: str) -> str | None:
     return next((t for t in terms if t.strip() and re.search(_term(t), text, re.I)), None)
 
 
-def _blocked_location(job: dict, preferences) -> tuple[str, str, bool] | None:
+def _blocked_location(job: dict, preferences) -> FilterHit | None:
     """A posting ruled out by where it can be done from: each of its places names a blocked location, and none of them
     one of the user's remote regions. A posting with no location, or "Remote" alone, is never ruled out."""
     lines = _location_lines(job)
@@ -441,10 +441,10 @@ def _blocked_location(job: dict, preferences) -> tuple[str, str, bool] | None:
     if not all(named):
         return None
     said = "; ".join(lines)
-    return said, REASONS["blocked_locations"].format(said=said, place=named[0].strip()), False
+    return _hit("blocked_locations", said, False, said=said, place=named[0].strip())
 
 
-def _blocked_phrase(job: dict, preferences) -> str | None:
+def _blocked_phrase(job: dict, preferences) -> FilterHit | None:
     """The words of a description that rule out where it can be done from ("US only"), unless it or the posting's
     location also names one of the user's remote regions: then it is left for the fit report to judge."""
     if not preferences.blocked_location_phrases:
@@ -456,7 +456,7 @@ def _blocked_phrase(job: dict, preferences) -> str | None:
         words = [re.escape(w) for w in re.split(r"[\s-]+", phrase) if w]
         found = re.search(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", text, re.I) if words else None
         if found:
-            return found.group()
+            return _hit("blocked_location_phrases", found.group(), False, phrase=found.group())
     return None
 
 
@@ -468,7 +468,7 @@ def _age(posted, today: date) -> int | None:
         return None
 
 
-def _title_word(word: str) -> tuple[bool, str]:
+def title_word(word: str) -> tuple[bool, str]:
     """A blocked title word, and whether only the whole word counts (`word: Lead`, as in career-ops)."""
     whole = re.match(r"\s*word:", word, re.I)
     return bool(whole), " ".join(word[whole.end() if whole else 0:].split())
