@@ -717,8 +717,8 @@ def test_status_by_job_name_takes_the_note_from_a_file_and_jobs_lists_it(tmp_pat
 
     assert main(["jobs"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["Job", "Company", "Role", "Verdict", "Status", "Changed"]
-    assert lines[1].split()[:3] == ["canonical-junior-project-manager", "Canonical", "Junior"]
+    assert lines[0].split() == ["Job", "Verdict", "Status", "Changed"]
+    assert lines[1].split()[0] == "canonical-junior-project-manager"
     assert lines[1].split()[-3:-1] == ["-", "Interview"]
 
 
@@ -845,7 +845,7 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
     assert state.read_bytes() == before
 
 
-def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_cuts_long_names(tmp_path, monkeypatch, capsys):
+def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_each_job_once_by_its_name(tmp_path, monkeypatch, capsys):
     from datetime import date
 
     from jobfarming.jobs import add_job
@@ -858,9 +858,9 @@ def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_cuts_long_n
 
     assert main(["jobs"]) == 0
     assert capsys.readouterr().out == (
-        "Job                                                            Company  Role                                      Verdict           Status  Changed\n"
-        "globex-senior-staff-software-engineer-payments-infrastructure  Globex   Senior Staff Software Engineer, Payme...  -                 -       2026-12-01\n"
-        "initech-developer                                              Initech  Developer                                 4.0/5 career-ops  -       2026-12-09\n"
+        "Job                                                            Verdict           Status  Changed\n"
+        "globex-senior-staff-software-engineer-payments-infrastructure  -                 -       2026-12-01\n"
+        "initech-developer                                              4.0/5 career-ops  -       2026-12-09\n"
     )
 
 
@@ -877,9 +877,9 @@ def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_
     assert main(["jobs"]) == 0
     today = date.today().isoformat()
     assert capsys.readouterr().out == (
-        "Job                    Company             Role       Verdict  Status   Changed\n"
-        "globex-corporation-qa  Globex Corporation  QA         -        -        2026-12-01\n"
-        f"initech-developer      Initech             Developer  -        Applied  {today}\n"
+        "Job                    Verdict  Status   Changed\n"
+        "globex-corporation-qa  -        -        2026-12-01\n"
+        f"initech-developer      -        Applied  {today}\n"
     )
 
 
