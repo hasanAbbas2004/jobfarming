@@ -197,6 +197,10 @@ class Problem:
     message: str
 
 
+class AlreadyThere(ValueError):
+    """What was to be added to the profile is there already, so nothing was written."""
+
+
 class ProfileInvalid(Exception):
     def __init__(self, problems: list[Problem]):
         self.problems = problems
@@ -248,6 +252,31 @@ def _entry_label(item, loc: tuple) -> str | None:
     return label
 
 
+def _place(loc: tuple) -> str:
+    """Where in an entry a problem is, for someone editing by hand: list items counted from one, like `bullets` item 2,
+    `text`."""
+    pieces, names = [], []
+    for part in loc:
+        if isinstance(part, int):
+            pieces.append(f"`{'.'.join(names)}` item {part + 1}" if names else f"item {part + 1}")
+            names = []
+        else:
+            names.append(str(part))
+    if names:
+        pieces.append(f"`{'.'.join(names)}`")
+    return ", ".join(pieces) or "`entry`"
+
+
+def _as_written(value) -> str | None:
+    """The line a one-key mapping was written as, without braces (`- Cover letters: three short paragraphs`), or None for
+    anything else, such as `- {short: yes}`, which was written as a mapping on purpose."""
+    if isinstance(value, CommentedMap) and len(value) == 1 and not value.fa.flow_style():
+        [(key, inner)] = value.items()
+        if isinstance(key, str) and isinstance(inner, (str, int, float)) and not isinstance(inner, bool):
+            return f"{key}: {inner}"
+    return None
+
+
 def _plain(err) -> str:
     """Pydantic's error, reworded for someone editing YAML by hand."""
     last = err["loc"][-1] if err["loc"] else ""
@@ -258,6 +287,9 @@ def _plain(err) -> str:
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
     if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
+    if len(err["loc"]) == 2 and err["loc"][0] in ("writing_rules", "never_use") and (line := _as_written(err.get("input"))):
+        return (f"YAML read this as a key and its value, since a colon followed by a space starts a key. Put the "
+                f"{'rule' if err['loc'][0] == 'writing_rules' else 'phrase'} in quotes: `- {json.dumps(line, ensure_ascii=False)}`.")
     if err["loc"] and err["loc"][0] == "writing_rules" and err["type"] != "list_type":
         return "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
     if err["loc"] and err["loc"][0] == "never_use" and err["type"] != "list_type":
@@ -280,9 +312,8 @@ def _check(model: type[_Model], item, file: str, problems: list[Problem], fallba
         return model.model_validate(item)
     except ValidationError as e:
         for err in e.errors():
-            field = ".".join(str(part) for part in err["loc"]) or "entry"
             label = _entry_label(item, err["loc"]) or fallback
-            problems.append(Problem(file, label, f"`{field}`: {_plain(err)}"))
+            problems.append(Problem(file, label, f"{_place(err['loc'])}: {_plain(err)}"))
         return None
 
 
@@ -497,12 +528,19 @@ def _add_to_preferences(root: Path, field: str, value: str) -> None:
     if there is none). Raises ProfileInvalid, with the file left untouched, if it adds a problem or the file is written in
     a way this can't extend."""
     today = date.today()
-    before = validate(root, today)
+    _, singles, before = _parse(root, today)
     path = profile_folder(root) / "preferences.yaml"
     if there := [p for p in before if p.file == path.name]:  # fixed first: they may be why it can't be read
         raise ProfileInvalid(there)
+    if preferences := singles.get("preferences"):  # the same line again, in another case or with spaces, would add nothing
+        if same := next((v for v in getattr(preferences, field) if _same_text(v, value)), None):
+            raise AlreadyThere(f"`{same}` is already in preferences.yaml, under `{field}`.")
     old_text = path.read_bytes().decode("utf-8") if path.exists() else ""
     _write_if_valid(root, path, _with_item_added(old_text, field, value), None, before, today)
+
+
+def _same_text(a: str, b: str) -> bool:
+    return " ".join(a.casefold().split()) == " ".join(b.casefold().split())
 
 
 def _with_item_added(old_text: str, field: str, value: str) -> str | None:

@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.jobs import JobError, add_job, list_jobs, load_job, record_check, record_output, set_status
+from jobfarming.jobs import JobError, add_job, find_job, list_jobs, load_job, record_check, record_output, set_status
 
 DESCRIPTION = "Senior Backend Engineer at Acme Corp\r\n\r\nWe need 5+ years of Python, café-style.\n"
 
@@ -183,7 +183,7 @@ def test_a_state_file_with_a_date_that_does_not_exist_is_reported_with_its_fix(t
 def test_a_job_folder_that_does_not_exist_is_reported_with_the_saved_jobs(tmp_path):
     add_job(tmp_path, "Acme", "Engineer", DESCRIPTION)
 
-    with pytest.raises(JobError, match=r"There's no saved job in .*acme-eng.*The saved jobs are: acme-engineer\."):
+    with pytest.raises(JobError, match=r"There's no saved job in .*acme-eng.*The closest are:\n  acme-engineer$"):
         load_job(tmp_path / "data" / "jobs" / "acme-eng")
 
 
@@ -363,3 +363,39 @@ def test_two_links_name_the_same_posting_only_if_nothing_that_tells_jobs_apart_d
     other = add_job(tmp_path, "Globex", "Accountant", "Another job.", url=second)
 
     assert other.created is not same
+
+
+def saved(root, *names):
+    for company, role in names:
+        add_job(root, company, role, DESCRIPTION)
+
+
+@pytest.mark.parametrize("given, found", [("toptal", "toptal-senior-engineer"), ("Toptal Senior", "toptal-senior-engineer"),
+                                          ("globex backend", "globex-backend-engineer"), ("acme-engineer", "acme-engineer")])
+def test_a_job_is_found_by_the_start_of_its_name_or_by_its_words_when_only_one_job_has_them(tmp_path, given, found):
+    saved(tmp_path, ("Toptal", "Senior Engineer"), ("Globex", "Backend Engineer"), ("Acme", "Engineer"), ("Acme", "Engineering Manager"))
+
+    assert find_job(tmp_path, given).name == found
+
+
+def test_a_name_several_jobs_start_with_lists_them_one_per_line(tmp_path):
+    saved(tmp_path, ("Acme", "Engineer"), ("Acme", "Designer"), ("Globex", "Engineer"))
+
+    with pytest.raises(JobError) as e:
+        find_job(tmp_path, "acme")
+
+    assert str(e.value) == ("`acme` could be 2 saved jobs. Give the whole name of the one you mean:\n"
+                            "  acme-designer\n  acme-engineer")
+
+
+def test_a_name_no_job_has_lists_only_the_closest_few_one_per_line(tmp_path):
+    saved(tmp_path, *[(f"Company{n}", "Engineer") for n in range(8)], ("Toptal", "Senior Engineer"))
+
+    with pytest.raises(JobError) as e:
+        find_job(tmp_path, "toptol")
+
+    lines = str(e.value).splitlines()
+    assert lines[0] == "There's no saved job in `toptol`. Give the job's name or folder, like data/jobs/<company-role>. The closest are:"
+    assert lines[1] == "  toptal-senior-engineer"
+    assert 2 <= len(lines) <= 4
+    assert lines[-1] != "" and "company1-engineer" not in str(e.value).split("The closest are:")[0]

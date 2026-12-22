@@ -771,7 +771,7 @@ LOGGED_PREFERENCES = {
 
 def _log_preference(root: Path, file: str, logged: dict) -> int:
     from jobfarming.fetch import one_line
-    from jobfarming.profile import ProfileInvalid, add_never_use, add_writing_rule
+    from jobfarming.profile import AlreadyThere, ProfileInvalid, add_never_use, add_writing_rule
 
     key = next(k for k in LOGGED_PREFERENCES if k in logged)
     value = logged[key]
@@ -786,6 +786,9 @@ def _log_preference(root: Path, file: str, logged: dict) -> int:
             print(f"[FAIL] {p.file}: {p.message}")
         print("Nothing was saved.")
         return 1
+    except AlreadyThere as e:
+        print(f"[OK] {e} Nothing was added.")
+        return 0
     except ValueError as e:
         print(f"[FAIL] {e} Nothing was saved.")
         return 1

@@ -82,16 +82,19 @@ def test_an_ashby_board_gives_its_listed_postings_only():
     ]
 
 
+GONE = " If it's a board you track, it is gone: delete its lines in data/companies.yaml, or track its new board with `uv run jobfarming add-company <link>`."
+
+
 @pytest.mark.parametrize("link, answer, message", [
     ("https://acme.example/careers", (200, b"{}"),
      f"`https://acme.example/careers` isn't a {SYSTEMS} job board. Give the link of the company's list of jobs, like "
      "https://jobs.lever.co/acme or https://acme.recruitee.com."),
     ("https://job-boards.greenhouse.io/nobody", (404, b""),
-     "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
+     "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + GONE),
     ("https://jobs.lever.co/nobody", (404, b""),
-     "Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
+     "Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + GONE),
     ("https://jobs.ashbyhq.com/nobody", (404, b""),
-     "Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link."),
+     "Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + GONE),
     ("https://jobs.lever.co/acme", (503, b""), "Lever answered HTTP 503 instead of the board. Run this again later."),
     ("https://jobs.lever.co/acme", OSError("timed out"), "Couldn't reach Lever (timed out). Check the internet connection, then run this again."),
     ("https://jobs.lever.co/acme", (200, b"<html>busy</html>"),
@@ -333,7 +336,7 @@ def test_a_board_that_fails_is_reported_with_its_fix_and_the_rest_of_the_scan_go
     report = scan(root, opener, wait=lambda s: None, today=TODAY)
 
     assert report.failed == [("Nobody", "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, "
-                                        "follow it to its list of jobs, and use that link.")]
+                                        "follow it to its list of jobs, and use that link." + GONE)]
     assert [e["company"] for e in pipeline(root)] == ["Palantir Technologies", "Palantir Technologies"]
 
 

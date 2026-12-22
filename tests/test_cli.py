@@ -686,7 +686,7 @@ def test_check_open_on_a_broken_or_mistyped_job_says_how_to_fix_it(tmp_path, mon
     assert main(["check-open", str(folder) if state else "data/jobs/canonical-junior-p"]) == 1
     out = capsys.readouterr().out
     assert out.startswith("[FAIL] ") and "Traceback" not in out
-    assert ("date that doesn't exist" if state else "The saved jobs are: canonical-junior-project-manager.") in out
+    assert ("date that doesn't exist" if state else "The closest are:\n  canonical-junior-project-manager") in out
 
 
 def test_add_job_from_the_link_of_a_saved_job_reuses_it_without_asking_for_the_company(tmp_path, monkeypatch, capsys):
@@ -722,6 +722,15 @@ def test_status_by_job_name_takes_the_note_from_a_file_and_jobs_lists_it(tmp_pat
     assert lines[1].split()[-3:-1] == ["-", "Interview"]
 
 
+def test_status_takes_the_start_of_a_jobs_name(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    capsys.readouterr()
+
+    assert main(["status", "canonical", "Applied"]) == 0
+    assert "status: Applied" in (folder / "state.yaml").read_text(encoding="utf-8")
+
+
 def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     folder = saved_job(root)
@@ -732,7 +741,7 @@ def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monke
     assert capsys.readouterr().out == ("[FAIL] `Ghosted` isn't a status. Use one of: Evaluated, Applied, Responded, Assessment, Interview, "
                                        "Offer, Hired, Rejected, Discarded.\n")
     assert main(["status", "canonical-pm", "Applied"]) == 1
-    assert capsys.readouterr().out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+    assert capsys.readouterr().out.endswith("The closest are:\n  canonical-junior-project-manager\n")
     assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "nope.txt"]) == 1
     assert capsys.readouterr().out.startswith("[FAIL] Can't read the note from nope.txt")
     assert (folder / "state.yaml").read_bytes() == before
@@ -785,7 +794,7 @@ def test_a_job_argument_that_names_no_saved_job_lists_the_jobs_and_never_says_to
         out = capsys.readouterr().out
         assert out.startswith(f"[FAIL] There's no saved job in `{given}`. " if given else "[FAIL] No job was named. ")
         assert "delete" not in out
-        assert out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+        assert out.endswith(":\n  canonical-junior-project-manager\n")  # the only saved job, close or not
     assert (elsewhere / "state.yaml").read_text(encoding="utf-8") == "company: X\nrole: Y\n"
 
 
@@ -983,7 +992,8 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
         "[NEW] Canonical: Junior Project Manager (Home Based - Americas; Home Based - APAC) "
         "https://job-boards.greenhouse.io/canonical/jobs/5861481\n"
         "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
-        "and use that link.\n"
+        "and use that link. If it's a board you track, it is gone: delete its lines in data/companies.yaml, or track its new board "
+        "with `uv run jobfarming add-company <link>`.\n"
         "2 new postings: 1 passed your search filters, and 1 was skipped by them (each with its reason in data/pipeline.yaml).\n"
     )
 
@@ -1036,7 +1046,9 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
 
     assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
-                                       "follow it to its list of jobs, and use that link. Nothing was saved.\n")
+                                       "follow it to its list of jobs, and use that link. If it's a board you track, it is gone: delete "
+                                       "its lines in data/companies.yaml, or track its new board with `uv run jobfarming add-company "
+                                       "<link>`. Nothing was saved.\n")
     assert not (root / "data" / "companies.yaml").exists()
 
 
@@ -2062,6 +2074,17 @@ def test_log_refuses_a_word_never_to_use_that_isnt_one_word_or_phrase(tmp_path, 
     assert log(root, logged) == 1
     assert capsys.readouterr().out.startswith("[FAIL]")
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_log_says_a_writing_rule_already_saved_is_there_and_adds_nothing(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    assert log(root, {"writing_rule": "Never call me a founder"}) == 0
+    before = (root / "data" / "profile" / "preferences.yaml").read_bytes()
+    capsys.readouterr()
+
+    assert log(root, {"writing_rule": "never call me a Founder "}) == 0
+    assert capsys.readouterr().out == "[OK] `Never call me a founder` is already in preferences.yaml, under `writing_rules`. Nothing was added.\n"
+    assert (root / "data" / "profile" / "preferences.yaml").read_bytes() == before
 
 
 def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_left_where_they_are(tmp_path, monkeypatch, capsys):

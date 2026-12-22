@@ -784,3 +784,33 @@ def test_an_empty_or_multi_line_never_use_phrase_is_refused_and_nothing_is_writt
         add_never_use(tmp_path, phrase)
 
     assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+@pytest.mark.parametrize("add, rule", [(add_writing_rule, "Keep the summary short"), (add_writing_rule, "keep the SUMMARY short  "),
+                                       (add_never_use, "co-founder")])
+def test_a_rule_or_word_already_in_preferences_is_refused_and_nothing_is_written(tmp_path, add, rule):
+    valid_profile(tmp_path)
+    text = PREFERENCES + "never_use: [Co-Founder]\n"
+    path = write_profile(tmp_path, preferences=text) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="is already in preferences.yaml"):
+        add(tmp_path, rule)
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_hand_written_rule_with_a_colon_says_to_quote_it_and_counts_its_place_from_one(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="writing_rules:\n  - Keep it short\n  - Cover letters: three short paragraphs\n")
+
+    assert [p.message for p in validate(tmp_path)] == [
+        "`writing_rules` item 2: YAML read this as a key and its value, since a colon followed by a space starts a key. "
+        'Put the rule in quotes: `- "Cover letters: three short paragraphs"`.']
+
+
+def test_a_problem_inside_an_entry_names_its_place_counted_from_one(tmp_path):
+    write_profile(tmp_path, experience=EXPERIENCE.replace("    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n",
+                                                          "    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n"
+                                                          "    - id: saynt-two\n"))
+
+    assert [p.message for p in validate(tmp_path)] == ["`bullets` item 2, `text`: this field is required."]
