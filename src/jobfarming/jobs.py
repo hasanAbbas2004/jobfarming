@@ -42,12 +42,14 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
-            links: dict | None = None) -> Job:
+            links: dict | None = None, link_guessed: bool = False) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
     overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link
     names the same posting, or if one has the same company and role, unless both have links naming different postings
     (one company can post one title twice, in two cities). `links`, from link_index, saves reading every job's state to
-    find one by its link, and is kept up to date.
+    find one by its link, and is kept up to date. A `link_guessed` (found for the company and role elsewhere, not given
+    with the posting) can't tell two postings apart, so it never makes a second job: a saved job with the same company
+    and role is the one, and gains the link only if it has none.
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -69,7 +71,7 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if (folder / "state.yaml").exists():
             state = load_job(folder)
             saved = posting_key(state.get("url"))
-            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
+            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved and not link_guessed):
                 if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
                     state["url"] = url
                     _write_state(folder, state)

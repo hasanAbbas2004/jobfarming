@@ -1011,6 +1011,19 @@ def test_a_job_career_ops_found_in_a_scan_takes_the_link_its_scan_history_gives(
     assert state(root, "vandelay-industries-latex-importer")["url"] == "https://job-boards.greenhouse.io/vandelay/jobs/501"
 
 
+def test_a_guessed_link_never_makes_a_second_job_for_a_company_and_role_already_saved_with_another_link(root, career_ops):
+    saved = add_job(root, "Vandelay Industries", "Latex Importer", "Saved from its board.\n",
+                    url="https://job-boards.greenhouse.io/vandelay/jobs/999")
+    before = (saved.folder / "state.yaml").read_bytes()
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay Industries | Latex Importer | 3.0/5 | Evaluated | ❌ | — |  |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert not (jobs_folder(root) / "vandelay-industries-latex-importer-2").exists()
+    assert [(row.row, row.reason.split(",")[0]) for row in report.skipped] == [("6", "already saved as vandelay-industries-latex-importer")]
+    assert (saved.folder / "state.yaml").read_bytes().startswith(before)  # its link kept; only its score added
+
+
 def test_the_postings_career_ops_scans_had_found_are_kept_as_seen_unless_only_its_own_filters_dropped_them(root, career_ops):
     report = import_career_ops(root, career_ops, today=TODAY)
 

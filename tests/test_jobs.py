@@ -144,6 +144,20 @@ def test_two_postings_with_the_same_title_are_two_jobs_but_one_posting_is_one_jo
     assert (pasted.folder, pasted.created) == (london.folder, False)  # no link is unknown, never a different posting
 
 
+def test_a_guessed_link_only_fills_a_job_with_the_same_company_and_role_and_never_makes_a_second(tmp_path):
+    london = add_job(tmp_path, "Acme", "Engineer", "London.\n", url="https://job-boards.greenhouse.io/acme/jobs/111")
+    plain = add_job(tmp_path, "Globex", "Engineer", "Text.\n")
+
+    guessed = add_job(tmp_path, "Acme", "Engineer", "", url="https://jobicy.com/jobs/222-engineer", link_guessed=True)
+    filled = add_job(tmp_path, "Globex", "Engineer", "", url="https://jobicy.com/jobs/333-engineer", link_guessed=True)
+
+    assert (guessed.folder, guessed.created, guessed.link_added) == (london.folder, False, False)
+    assert load_job(london.folder)["url"] == "https://job-boards.greenhouse.io/acme/jobs/111"
+    assert (filled.folder, filled.link_added) == (plain.folder, True)
+    assert load_job(plain.folder)["url"] == "https://jobicy.com/jobs/333-engineer"
+    assert sorted(p.name for p in (tmp_path / "data" / "jobs").iterdir()) == ["acme-engineer", "globex-engineer"]
+
+
 def test_lever_and_ashby_postings_are_told_apart_by_their_ids(tmp_path):
     lever = "https://jobs.lever.co/acme/6ed76ce8-4156-4b60-b120-403538bd66cd"
     first = add_job(tmp_path, "Acme", "Engineer", "one\n", url=lever)

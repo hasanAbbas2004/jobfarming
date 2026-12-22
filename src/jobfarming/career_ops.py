@@ -372,6 +372,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             continue
         report_text = _optional(report_file) or ""
         text, url, score = _description(folder, report_text), _link(row, report_text), _score(row, report_text)
+        guessed = not url and _name_key(row) in inbox_links  # it only fills a job with none: see add_job
         url = url or inbox_links.get(_name_key(row))
         status = _status(row["status"])
         unknown = None if status else row["status"]
@@ -380,7 +381,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         # What is there already is never removed: a job saved now is in a folder named after its company and role.
         had = {f"{path.parent.name}/{path.name}" for path in jobs_folder(root).glob(f"{slug_for(row['company'], row['role'])}*/*")}
         try:  # a job already saved is never changed, except that one without a link gains it
-            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, links=links)
+            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, links=links, link_guessed=guessed)
         except JobError as e:
             report.skipped.append(Skipped(num, row["company"], row["role"], str(e)))
             report.kept_left += [not_imported] if not_imported else []
