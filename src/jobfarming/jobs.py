@@ -350,6 +350,17 @@ def record_check(folder: Path, is_open: bool, today: date | None = None) -> None
     _write_state(Path(folder), state)
 
 
+def fill_state(folder: Path, key: str, value) -> bool:
+    """Add a line the job's state file doesn't have yet (such as `career_ops_score`); one already there stays as it is.
+    Every other line, comments included, stays as it was. Whether it was added."""
+    state = load_job(folder)
+    if state.get(key) is not None:
+        return False
+    state[key] = value
+    _write_state(Path(folder), state)
+    return True
+
+
 FIT_REPORT = "fit-report"
 
 
@@ -398,6 +409,7 @@ class JobSummary:
     status: str | None  # where the application stands; Evaluated for a job saved before statuses with a fit report
     changed: str | None  # the day the status last changed, or the job was added
     problem: str | None = None  # why the job's state file can't be read, with the fix
+    score: float | None = None  # the score out of 5 career-ops gave it, for a job imported from there
 
 
 def _move_trailing_comment(old, new: CommentedMap) -> None:
@@ -439,7 +451,9 @@ def list_jobs(root: Path) -> list[JobSummary]:
         status = shown_status(state)
         set_on = [e["date"] for e in state.get("history") or [] if _status_name(e["status"]) == status]
         changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
-        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed))
+        score = state.get("career_ops_score")
+        score = float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None
+        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed, score=score))
     return rows
 
 

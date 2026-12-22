@@ -4,6 +4,7 @@ Board answers are saved responses (tests/fixtures/scan/) passed in through `open
 
 import http.client
 import json
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -30,6 +31,17 @@ def answering(*answers):
         return answer
 
     opener.asked = asked
+    return opener
+
+
+def by_system(**answers):
+    """An opener that answers each request by its job system (`greenhouse=...`), since different systems are read at the same time."""
+    def opener(url: str) -> tuple[int, bytes]:
+        answer = next(a for system, a in answers.items() if system in url)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
     return opener
 
 
@@ -212,7 +224,7 @@ FILTERS = "title_keywords: [manager]\nmax_years_required: 5\nblocked_companies:\
 
 def test_a_posting_the_search_filters_reject_is_kept_as_skipped_with_the_reason(tmp_path):
     root = tracked(tmp_path, CANONICAL + PALANTIR, FILTERS)
-    opener = answering(saved("greenhouse-board.json"), saved("lever-board.json"))
+    opener = by_system(greenhouse=saved("greenhouse-board.json"), lever=saved("lever-board.json"))
 
     report = scan(root, opener, wait=lambda s: None, today=TODAY)
 
@@ -359,7 +371,7 @@ def test_a_posting_is_checked_again_as_the_company_it_was_found_for(tmp_path):
 
 def test_a_board_that_fails_is_reported_with_its_fix_and_the_rest_of_the_scan_goes_on(tmp_path):
     root = tracked(tmp_path, "- name: Nobody\n  board: https://job-boards.greenhouse.io/nobody\n" + PALANTIR)
-    opener = answering((404, b""), saved("lever-board.json"))
+    opener = by_system(greenhouse=(404, b""), lever=saved("lever-board.json"))
 
     report = scan(root, opener, wait=lambda s: None, today=TODAY)
 
@@ -372,18 +384,123 @@ def test_requests_to_the_same_job_system_wait_a_second_between_them(tmp_path):
     acme = "- name: Acme\n  board: https://boards.greenhouse.io/acme\n"
     root = tracked(tmp_path, CANONICAL + PALANTIR + acme)
     log = []
-    board = answering(saved("greenhouse-board.json"), saved("lever-board.json"), saved("greenhouse-board.json"))
 
     def opener(url):
         log.append(url)
-        return board(url)
+        return saved("lever-board.json" if "lever" in url else "greenhouse-board.json")
 
     scan(root, opener, wait=lambda seconds: log.append(seconds), today=TODAY)
 
-    assert log == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true",
-                   "https://api.lever.co/v0/postings/palantir?mode=json",
-                   1.0,
-                   "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"]
+    lever = "https://api.lever.co/v0/postings/palantir?mode=json"  # read at the same time as Greenhouse: no wait of its own
+    assert lever in log
+    assert [step for step in log if step != lever] == ["https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true", 1.0,
+                                                       "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true"]
+
+
+def test_boards_on_different_job_systems_are_read_at_the_same_time(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR)
+    lever_asked = threading.Event()
+
+    def opener(url):
+        if "lever" in url:
+            lever_asked.set()
+            return saved("lever-board.json")
+        # Canonical's board answers only once Lever has been asked: read one after the other, it never would.
+        return saved("greenhouse-board.json") if lever_asked.wait(timeout=5) else (503, b"")
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert report.failed == []
+
+
+def test_the_pipeline_lists_the_boards_in_the_order_of_the_companies_file_whichever_answers_first(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR)
+    lever_answered = threading.Event()
+
+    def opener(url):
+        if "lever" in url:
+            lever_answered.set()
+            return saved("lever-board.json")
+        lever_answered.wait(timeout=5)
+        return saved("greenhouse-board.json")
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert [e["company"] for e in pipeline(root)] == ["Canonical"] * 2 + ["Palantir Technologies"] * 2
+    assert [e.company for e in report.added] == ["Canonical"] * 2 + ["Palantir Technologies"] * 2
+
+
+def test_one_job_system_is_never_asked_two_things_at_once(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR + CANONICAL.replace("canonical", "acme").replace("Canonical", "Acme")
+                   + PALANTIR.replace("palantir", "globex").replace("Palantir Technologies", "Globex"))
+    asking, most, guard = {}, {}, threading.Lock()
+
+    def opener(url):
+        system = "lever" if "lever" in url else "greenhouse"
+        with guard:
+            asking[system] = asking.get(system, 0) + 1
+            most[system] = max(most.get(system, 0), asking[system])
+        threading.Event().wait(0.05)
+        with guard:
+            asking[system] -= 1
+        return saved(f"{system}-board.json")
+
+    scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert most == {"greenhouse": 1, "lever": 1}
+
+
+def globex_board(*jobs: tuple[int, str, str]) -> tuple[int, bytes]:
+    """A Greenhouse board answer listing each (id, title, location)."""
+    return 200, json.dumps({"jobs": [{"id": n, "title": title, "location": {"name": where}, "content": "&lt;p&gt;Python.&lt;/p&gt;"}
+                                     for n, title, where in jobs]}).encode()
+
+
+GLOBEX = "- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n"
+
+
+def test_a_role_one_company_lists_many_times_is_one_entry_with_each_location(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    board = globex_board((1, "Backend Engineer", "Lisbon"), (2, "Backend Engineer", "Berlin"), (3, "backend  engineer", "Lisbon"),
+                         (4, "Data Engineer", ""), (5, "Data Engineer", "Lisbon"))
+
+    report = scan(root, answering(board), wait=lambda s: None, today=TODAY)
+
+    assert [(e["url"], e["role"], e["location"]) for e in pipeline(root)] == [
+        ("https://job-boards.greenhouse.io/globex/jobs/1", "Backend Engineer", "Lisbon; Berlin"),
+        ("https://job-boards.greenhouse.io/globex/jobs/4", "Data Engineer", "Lisbon")]  # it had none, now one
+    assert [(f.role, f.location) for f in report.added] == [("Backend Engineer", "Lisbon; Berlin"), ("Data Engineer", "Lisbon")]
+
+
+def test_a_role_posted_again_under_another_link_is_not_new(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Backend Engineer", "Dubai"))),
+                  wait=lambda s: None, today=TODAY)
+
+    assert report.added == []
+    assert [e["url"] for e in pipeline(root)] == ["https://job-boards.greenhouse.io/globex/jobs/1"]
+
+
+def test_a_role_saved_as_a_job_is_not_new_under_another_link(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    add_job(root, "Globex Inc.", "Backend Engineer", "Saved earlier.\n", url="https://job-boards.greenhouse.io/globex/jobs/6")
+
+    report = scan(root, answering(globex_board((7, "Backend Engineer", "Lisbon"), (8, "Data Engineer", "Lisbon"))),
+                  wait=lambda s: None, today=TODAY)
+
+    assert [f.role for f in report.added] == ["Data Engineer"]
+
+
+def test_a_posting_another_tool_had_already_found_is_not_new(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    (root / "data" / "seen.txt").write_text("# Found by career-ops' scans\nhttps://job-boards.greenhouse.io/canonical/jobs/5900001?gh_src=x\n",
+                                            encoding="utf-8")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [f.role for f in report.added] == ["Junior Project Manager"]
 
 
 ENTRY_FIX = "Write each company with its name and board link, like `- {name: Acme, board: https://jobs.lever.co/acme}`."
@@ -514,13 +631,28 @@ def test_a_board_that_answers_too_slowly_says_so_not_that_the_connection_is_down
     assert board.message.endswith("Its board may be very large, or Lever is slow right now: run this again later.")
 
 
+def test_a_scan_asks_once_more_when_a_board_stops_answering_partway(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR)
+    stalled = TimeoutError("The read operation timed out")
+
+    report = scan(root, by_system(greenhouse=saved("greenhouse-board.json"), lever=stalled), wait=lambda s: None, today=TODAY)
+    assert [name for name, _ in report.failed] == ["Palantir Technologies"]  # it stalled twice: it fails, with its fix
+
+    lever = answering(stalled, saved("lever-board.json"))  # stalls once, then answers
+
+    def opener(url):
+        return lever(url) if "lever" in url else saved("greenhouse-board.json")
+
+    assert scan(root, opener, wait=lambda s: None, today=TODAY).failed == []
+
+
 def test_a_whole_board_may_be_larger_and_slower_than_one_posting(monkeypatch):
     asked = []
     monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, **limits: asked.append(limits) or saved("lever-board.json"))
 
     read_board("https://jobs.lever.co/palantir")
 
-    assert asked == [{"max_bytes": 100_000_000, "timeout": 180}]
+    assert asked == [{"max_bytes": 100_000_000, "timeout": 60}]  # without a byte for a minute: Palantir's 6 MB stream in 90 s
 
 
 @pytest.mark.parametrize("link", ["https://job-boards.greenhouse.io/embed/job_board?for=canonical",
@@ -583,7 +715,7 @@ def test_a_scan_stopped_partway_keeps_the_boards_it_finished(tmp_path):
     root = tracked(tmp_path, CANONICAL + PALANTIR)
 
     with pytest.raises(KeyboardInterrupt):
-        scan(root, answering(saved("greenhouse-board.json"), KeyboardInterrupt()), wait=lambda s: None, today=TODAY)
+        scan(root, by_system(greenhouse=saved("greenhouse-board.json"), lever=KeyboardInterrupt()), wait=lambda s: None, today=TODAY)
 
     assert [e["company"] for e in pipeline(root)] == ["Canonical", "Canonical"]
 

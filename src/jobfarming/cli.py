@@ -535,7 +535,8 @@ def _jobs(root: Path) -> int:
         return 0
     readable = [r for r in rows if r.problem is None]
     table = [("Job", "Company", "Role", "Verdict", "Status", "Changed")]
-    table += [(r.slug, r.company, r.role, r.verdict or "-", r.status or "-", r.changed or "-") for r in readable]
+    table += [(r.slug, _cut(r.company, 30), _cut(r.role, 40), r.verdict or (f"{r.score:.1f}/5 career-ops" if r.score is not None else "-"),
+               r.status or "-", r.changed or "-") for r in readable]
     widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
     for row in table:
         print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
@@ -543,6 +544,11 @@ def _jobs(root: Path) -> int:
         if r.problem is not None:
             print(f"[FAIL] {r.slug}: {r.problem}")
     return 0 if len(readable) == len(rows) else 1
+
+
+def _cut(name: str, most: int) -> str:
+    """A name cut to fit its column: the job's own name, the first, is always whole."""
+    return name if len(name) <= most else name[:most - 3].rstrip() + "..."
 
 
 def _filters(root: Path, job: str) -> int:
@@ -992,13 +998,25 @@ def _import_career_ops(root: Path, path: str) -> int:
             print(f"[NOTE] {name} was `{one_line(job.unknown_status)}` in career-ops, which jobfarming has no status for, so it "
                   f"is {job.status}: set it with `uv run jobfarming status {job.slug} <status>`.")
     for row in report.skipped:
-        print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
+        if not row.plain:
+            print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
+    plain = sum(row.plain for row in report.skipped)
+    if plain:
+        print(f"[SKIP] {plain} row{'s were' if plain != 1 else ' was'} already saved as jobs, by an earlier import or by you: "
+              f"{'each' if plain != 1 else 'it'} was left as it was.")
+    if report.links_added:
+        n = len(report.links_added)
+        print(f"[LINK] {n} job{'s' if n != 1 else ''} saved without a link now {'have their' if n != 1 else 'has its'} posting's "
+              f"link from career-ops: {', '.join(report.links_added)}.")
+    if report.seen:
+        print(f"[SEEN] {report.seen} posting{'s' if report.seen != 1 else ''} career-ops' scans had found {'are' if report.seen != 1 else 'is'} "
+              "in data/seen.txt: a scan won't list them as new.")
     _print_kept(report)
     _print_search(report)
     summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
     if report.skipped:
         rows = len(report.skipped)
-        summary += f"; {rows} row{'s were' if rows != 1 else ' was'} skipped (above, each with why)"
+        summary += f"; {rows} row{'s were' if rows != 1 else ' was'} skipped (above)"
     print(summary + ".")
     return 0
 

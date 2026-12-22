@@ -140,7 +140,10 @@ def test_a_job_the_user_already_saved_keeps_its_own_files_as_they_are(root, care
         "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
              "run `uv run jobfarming status acme-backend-engineer Applied` to match")]
     after = {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name}
-    assert {path: after.get(path) for path in before} == before  # only career-ops' files are added: the report and what was sent
+    link = f"url: https://job-boards.greenhouse.io/acme/jobs/1001{os.linesep}career_ops_score: 4.2{os.linesep}".encode()  # it had
+    # neither: the only change to it
+    assert {path: after.get(path) for path in before} == {path: data + (link if path.name == "state.yaml" else b"")
+                                                         for path, data in before.items()}  # career-ops' files are added
     assert {path.name for path in after.keys() - before.keys()} == {"career-ops-report.md"}
 
 
@@ -148,7 +151,7 @@ def test_a_job_keeps_the_posting_link_its_report_names(root, career_ops):
     import_career_ops(root, career_ops, today=TODAY)
 
     assert state(root, "acme-backend-engineer")["url"] == "https://job-boards.greenhouse.io/acme/jobs/1001"
-    assert "url" not in state(root, "globex-data-engineer")  # its report says (pasted)
+    assert state(root, "initech-platform-engineer")["url"] == "https://jobs.lever.co/initech/3c1e2f4a-0000-4000-8000-000000000003"
 
 
 def test_a_job_saved_from_the_same_posting_under_other_names_counts_as_already_saved(root, career_ops):
@@ -959,3 +962,80 @@ job_boards:
 
     again = import_career_ops(root, career_ops, today=TODAY)
     assert again.feeds_tracked == []
+
+
+# Links from career-ops' inbox, and the postings its scans had found (#69).
+
+def test_a_job_without_a_link_takes_the_one_career_ops_inbox_gives_its_company_and_role(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "globex-data-engineer")["url"] == "https://job-boards.greenhouse.io/globex/jobs/2102"
+    assert state(root, "hooli-product-manager")["url"] == "https://jobs.ashbyhq.com/hooli/bbbb-0001"  # Hooli Inc., in lower case
+    assert "url" not in state(root, "umbrella-ml-engineer")  # two postings for it: which one is left to the user
+    assert state(root, "acme-backend-engineer")["url"] == "https://job-boards.greenhouse.io/acme/jobs/1001"  # its report's, kept
+
+
+def test_a_job_saved_earlier_without_a_link_gains_it_and_nothing_else_changes(root, career_ops):
+    (career_ops / "data" / "pipeline.md").unlink()
+    import_career_ops(root, career_ops, today=TODAY)
+    before = (jobs_folder(root) / "globex-data-engineer" / "state.yaml").read_text(encoding="utf-8")
+    shutil.copy(SAMPLE / "data" / "pipeline.md", career_ops / "data" / "pipeline.md")
+
+    report = import_career_ops(root, career_ops, today=date(2026, 12, 18))
+
+    after = (jobs_folder(root) / "globex-data-engineer" / "state.yaml").read_text(encoding="utf-8")
+    assert after == before + "url: https://job-boards.greenhouse.io/globex/jobs/2102\n"
+    assert report.links_added == ["globex-data-engineer", "hooli-product-manager"]
+
+
+def test_two_rows_for_one_company_and_role_take_no_link_from_the_inbox(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8") + "| 6 | 2026-11-06 | Globex | Data Engineer | 3.0/5 | Evaluated | ❌ | — |  |\n",
+                       encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert "url" not in state(root, "globex-data-engineer")
+
+
+def test_a_job_career_ops_found_in_a_scan_takes_the_link_its_scan_history_gives(root, career_ops):
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay Industries | Latex Importer | 3.0/5 | Evaluated | ❌ | — |  |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "vandelay-industries-latex-importer")["url"] == "https://job-boards.greenhouse.io/vandelay/jobs/501"
+
+
+def test_the_postings_career_ops_scans_had_found_are_kept_as_seen(root, career_ops):
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if not line.startswith("#")] == [
+        "https://job-boards.greenhouse.io/vandelay/jobs/501", "https://jobs.lever.co/vandelay/cccc-0001"]
+    assert report.seen == 2
+    assert import_career_ops(root, career_ops, today=TODAY).seen == 0
+    assert (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines() == lines
+
+
+# career-ops' scores (#70).
+
+def test_each_job_keeps_career_ops_score(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "acme-backend-engineer")["career_ops_score"] == 4.2
+    assert state(root, "hooli-product-manager")["career_ops_score"] == 2.0
+    assert "career_ops_score" not in state(root, "umbrella-ml-engineer")  # N/A
+
+
+def test_a_job_imported_before_scores_were_kept_gains_its_score_and_one_already_there_stays(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+    path = jobs_folder(root) / "acme-backend-engineer" / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("career_ops_score: 4.2\n", ""), encoding="utf-8")
+    globex = jobs_folder(root) / "globex-data-engineer" / "state.yaml"
+    globex.write_text(globex.read_text(encoding="utf-8").replace("career_ops_score: 3.1", "career_ops_score: 3.5  # mine"), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert path.read_text(encoding="utf-8") == before + "career_ops_score: 4.2\n"
+    assert "career_ops_score: 3.5  # mine" in globex.read_text(encoding="utf-8")

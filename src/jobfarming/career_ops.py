@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from ruamel.yaml import YAML, YAMLError
 
 from jobfarming.fetch import one_line
-from jobfarming.jobs import JobError, add_job, jobs_folder, load_job, set_status, shown_status
+from jobfarming.jobs import JobError, add_job, fill_state, jobs_folder, load_job, set_status, shown_status
 
 
 class CareerOpsError(Exception):
@@ -164,6 +164,18 @@ def _link(row: dict, report: str) -> str | None:
     return found.group(1) if found else None
 
 
+SCORE = "career_ops_score"  # in a job's state.yaml: the score out of 5 career-ops gave it
+_SCORE = re.compile(r"(\d(?:\.\d+)?)\s*/\s*5\b")
+_REPORT_SCORE = re.compile(r"^\*\*Score:\*\*\s*(\d(?:\.\d+)?)\s*/\s*5\b", re.MULTILINE)
+
+
+def _score(row: dict, report: str) -> float | None:
+    """career-ops' score out of 5 for the row (`4.2/5`): the tracker's Score column, or its report's Score line."""
+    found = _SCORE.match(row.get("score", "").replace("**", "").strip()) or _REPORT_SCORE.search(report)
+    score = float(found.group(1)) if found else None
+    return score if score is not None and score <= 5 else None
+
+
 def _day(text: str) -> date | None:
     try:
         return date.fromisoformat(text.strip())
@@ -279,6 +291,7 @@ class Skipped:
     company: str
     role: str
     reason: str
+    plain: bool = False  # already saved, and nothing to say about it: counted, not listed
 
 
 @dataclass
@@ -297,6 +310,8 @@ class ImportReport:
     feeds_left: list[tuple[str, str]] = field(default_factory=list)  # (feed, why it isn't read)
     kept: list[tuple[str, str]] = field(default_factory=list)  # (job, file in its folder) copied from career-ops
     kept_left: list[tuple[str, str]] = field(default_factory=list)  # (file or folder in career-ops, why it wasn't copied)
+    links_added: list[str] = field(default_factory=list)  # jobs saved earlier without a link, which now have one
+    seen: int = 0  # postings career-ops' scans had found, now in data/seen.txt
 
 
 def import_career_ops(root: Path, path: Path, today: date | None = None) -> ImportReport:
@@ -310,7 +325,9 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
     ledger = _ledger(tracker)
     report, imported_rows, reports, report_of = ImportReport(), {}, [], {}  # each job imported now, with its row; each
     # (report, job) to copy; the row each job's report comes from
-    for row in _rows(_must_read(tracker)):
+    rows = _rows(_must_read(tracker))
+    inbox_links = _inbox_links(folder, rows)
+    for row in rows:
         num = row.get("num", "").strip()
         report_file = _report(folder, tracker, row.get("report", ""))
         not_imported = (str(report_file), f"its row ({num}) wasn't imported, so it is kept only here") if report_file else None
@@ -321,18 +338,21 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             report.kept_left += [not_imported] if not_imported else []
             continue
         report_text = (_text(report_file) or "") if report_file else ""
-        text, url = _description(folder, report_text), _link(row, report_text)
+        text, url, score = _description(folder, report_text), _link(row, report_text), _score(row, report_text)
+        url = url or inbox_links.get(_name_key(row))
         status = _status(row["status"])
         unknown = None if status else row["status"]
         steps = _history(row, ledger.get(_number(row.get("num", "")), []), status, today)
         status = steps[-1][1]
         had = {f"{path.parent.name}/{path.name}" for path in jobs_folder(root).glob("*/*")}  # what is there already is never removed
-        try:  # a job already saved is never changed, not even to add its link
-            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, fill_link=False)
+        try:  # a job already saved is never changed, except that one without a link gains it
+            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url)
         except JobError as e:
             report.skipped.append(Skipped(num, row["company"], row["role"], str(e)))
             report.kept_left += [not_imported] if not_imported else []
             continue
+        if job.link_added:
+            report.links_added.append(job.slug)
         if report_file and job.slug in report_of:
             report.kept_left.append((str(report_file), f"its row ({num}) is the same job as row {report_of[job.slug]}, whose report "
                                                        f"{job.slug} keeps, so it is kept only here"))
@@ -346,13 +366,19 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                                                f"`uv run jobfarming status {job.slug} {status}`"))
             continue
         if not job.created:
-            report.skipped.append(Skipped(num, row["company"], row["role"], _already_saved(job, status)))
+            if score is not None:  # a job imported before scores were kept gains its own
+                with suppress(JobError):
+                    fill_state(job.folder, SCORE, score)
+            why = _already_saved(job, status)
+            report.skipped.append(Skipped(num, row["company"], row["role"], why, plain=why == f"already saved as {job.slug}"))
             continue
         try:
             for i, (day, name, note) in enumerate(steps):
                 if i == 0:
                     note = " ".join(part for part in (_import_note(row, not text, unknown, status), note) if part)
                 set_status(job.folder, name, note or None, today=day)
+            if score is not None:
+                fill_state(job.folder, SCORE, score)
         except BaseException:  # a job saved without its history would be skipped by the next import, never completed
             _remove_new(job.folder, had)
             raise
@@ -360,6 +386,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         report.imported.append(Imported(num, job.slug, row["company"], row["role"], status,
                                         not text, unknown))
     _keep_files(root, folder, reports, report)
+    _seen(root, folder, report)
     _import_search(root, folder, report, today)  # after the jobs, so a posting already imported as one isn't in the pipeline too
     return report
 
@@ -538,6 +565,60 @@ def _companies(entries, report: ImportReport) -> list[tuple[str, str]]:
 
 
 _WAITING = re.compile(r"^- \[ \] (https?://\S+)(.*)$")
+_PROCESSED = re.compile(r"^- \[[xX]\] (https?://\S+)(.*)$")  # evaluated: a waiting one may be another posting
+
+
+def _name_key(row: dict):
+    from jobfarming.scan import same_job
+
+    return same_job(row.get("company"), row.get("role"))
+
+
+def _inbox_links(folder: Path, rows: list[dict]) -> dict:
+    """The link career-ops gives each company and role, in its inbox (`- [x] link | company | role`) or its scan history
+    (data/scan-history.tsv: link, ..., title, company), when it gives one posting only and the tracker has one row for
+    it: a link that might be another posting's is never guessed."""
+    from collections import Counter
+
+    from jobfarming.jobs import posting_key
+
+    found_at = []  # (link, company, role)
+    path = folder / "data" / "pipeline.md"
+    text = (_text(path) or "") if path.is_file() else ""
+    for found in (m for line in text.splitlines() if (m := _PROCESSED.match(line.strip()))):
+        cells = [one_line(cell) for cell in found.group(2).split("|")[1:]] + ["", ""]
+        found_at.append((found.group(1), cells[0], cells[1]))
+    path = folder / "data" / "scan-history.tsv"
+    text = (_text(path) or "") if path.is_file() else ""
+    found_at += [(cells[0].strip(), cells[4], cells[3]) for line in text.splitlines() if len(cells := line.split("\t")) > 4]
+    links: dict = {}
+    for link, company, role in found_at:
+        key = _name_key({"company": one_line(company), "role": one_line(role)})
+        if key is not None and link.startswith(("https://", "http://")) and posting_key(link):
+            links.setdefault(key, {}).setdefault(posting_key(link), link)
+    in_rows = Counter(_name_key(row) for row in rows)
+    return {key: next(iter(found.values())) for key, found in links.items() if len(found) == 1 and in_rows[key] == 1}
+
+
+def _seen(root: Path, folder: Path, report: ImportReport) -> None:
+    """Keep the postings career-ops' scans had found (its data/scan-history.tsv) as seen, so a scan never lists them as new."""
+    from jobfarming.scan import ScanError, add_seen
+
+    path = folder / "data" / "scan-history.tsv"
+    if not path.is_file():
+        return
+    text = _text(path)
+    if text is None:
+        report.notes.append("career-ops' data/scan-history.tsv isn't saved as UTF-8, so the postings its scans had found may come "
+                            "back as new: save it as UTF-8, then import again.")
+        return
+    links = [cells[0].strip() for line in text.splitlines() if (cells := line.split("\t"))[0].strip().startswith(("https://", "http://"))]
+    try:
+        report.seen = add_seen(root, links)
+    except ScanError as e:
+        report.notes.append(f"The postings career-ops' scans had found weren't brought over: {e}")
+    except OSError as e:
+        report.notes.append(f"The postings career-ops' scans had found weren't brought over: {_unwritable(e, 'data/seen.txt')}")
 
 
 def _inbox(folder: Path, root: Path, today: date, report: ImportReport) -> list:

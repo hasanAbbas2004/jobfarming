@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from jobfarming.cli import main
-from jobfarming.jobs import load_job
+from jobfarming.jobs import load_job, set_status
 from jobfarming.profile import load_profile
 
 
@@ -844,6 +844,25 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
     assert state.read_bytes() == before
 
 
+def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_cuts_long_names(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    job = add_job(root, "Initech", "Developer", "text\n", today=date(2026, 12, 9))
+    (job.folder / "state.yaml").write_text((job.folder / "state.yaml").read_text(encoding="utf-8") + "career_ops_score: 4\n",
+                                           encoding="utf-8")
+    add_job(root, "Globex", "Senior Staff Software Engineer, Payments Infrastructure", "text\n", today=date(2026, 12, 1))
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out == (
+        "Job                                                            Company  Role                                      Verdict           Status  Changed\n"
+        "globex-senior-staff-software-engineer-payments-infrastructure  Globex   Senior Staff Software Engineer, Payme...  -                 -       2026-12-01\n"
+        "initech-developer                                              Initech  Developer                                 4.0/5 career-ops  -       2026-12-09\n"
+    )
+
+
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
     from datetime import date
 
@@ -971,6 +990,18 @@ def boards(monkeypatch, *answers):
     return asked
 
 
+def boards_by_system(monkeypatch, **answers):
+    """Like `boards`, with a queue for each job system (`lever=[...]`), since different systems are read at the same time."""
+    queues = {system: list(queue) for system, queue in answers.items()}
+
+    def opener(url, **limits):
+        status, name = next(queue for system, queue in queues.items() if system in url).pop(0)
+        return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
+
+    monkeypatch.setattr("jobfarming.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+
+
 def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     boards(monkeypatch, (200, "greenhouse-board.json"), (200, "lever-board.json"), (200, "lever-board.json"))
@@ -995,7 +1026,7 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
     (root / "data" / "companies.yaml").write_text(
         "- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n- {name: Nobody, board: https://jobs.lever.co/nobody}\n",
         encoding="utf-8")
-    boards(monkeypatch, (200, "greenhouse-board.json"), (404, None), (200, "greenhouse-board.json"), (200, "lever-board.json"))
+    boards_by_system(monkeypatch, greenhouse=[(200, "greenhouse-board.json")] * 2, lever=[(404, None), (200, "lever-board.json")])
     capsys.readouterr()
 
     assert main(["scan"]) == 1
@@ -1247,10 +1278,16 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
                       "hooli-product-manager": "Evaluated", "initech-platform-engineer": "Interview",
                       "umbrella-ml-engineer": "Rejected"}
 
+    assert ("[SEEN] 2 postings career-ops' scans had found are in data/seen.txt: a scan won't list them as new.") in out
+
+    set_status(tmp_path / "repo" / "data" / "jobs" / "acme-backend-engineer", "Interview")
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer"
-    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above, each with why)."
+    assert [line for line in out if line.startswith("[SKIP]")] == [
+        "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer, which is Interview here but is Applied in "
+        "career-ops: run `uv run jobfarming status acme-backend-engineer Applied` to match",
+        "[SKIP] 4 rows were already saved as jobs, by an earlier import or by you: each was left as it was."]
+    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above)."
 
 
 def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tmp_path, monkeypatch, capsys):

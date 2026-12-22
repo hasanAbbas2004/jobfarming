@@ -399,3 +399,12 @@ def test_a_name_no_job_has_lists_only_the_closest_few_one_per_line(tmp_path):
     assert lines[1] == "  toptal-senior-engineer"
     assert 2 <= len(lines) <= 4
     assert lines[-1] != "" and "company1-engineer" not in str(e.value).split("The closest are:")[0]
+
+
+def test_the_job_list_gives_the_score_career_ops_gave_a_job(tmp_path):
+    job = add_job(tmp_path, "Acme", "Backend Engineer", "text\n")
+    path = job.folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "career_ops_score: 4.2\n", encoding="utf-8")
+    add_job(tmp_path, "Globex", "QA", "text\n")
+
+    assert [row.score for row in list_jobs(tmp_path)] == [4.2, None]
