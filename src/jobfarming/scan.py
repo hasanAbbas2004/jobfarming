@@ -4,11 +4,12 @@ Each board is read through its job system's public API, the way career-ops'
 scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
+import os
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -108,6 +109,44 @@ def companies_file(root: Path) -> Path:
 
 def pipeline_file(root: Path) -> Path:
     return Path(root) / "data" / "pipeline.yaml"
+
+
+def seen_file(root: Path) -> Path:
+    """Postings found before by another tool's scans (career-ops'): one link a line, never listed as new. Kept apart from
+    the pipeline, since there are tens of thousands."""
+    return Path(root) / "data" / "seen.txt"
+
+
+SEEN_HEADER = ("# Postings found before by career-ops' scans, one link a line: `uv run jobfarming scan` never lists them as new.\n"
+               "# Delete a line to see that posting again.\n")
+
+
+def _seen_links(root: Path) -> list[str]:
+    return [line.strip() for line in _read_text(seen_file(root)).splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def add_seen(root: Path, links: list[str]) -> int:
+    """Add the links not in data/seen.txt yet to it, keeping every line already there. Returns how many were added."""
+    path = seen_file(root)
+    text = _read_text(path)
+    known = {posting_key(link) for link in _seen_links(root)}
+    new = []
+    for link in links:
+        key = posting_key(link)
+        if key and key not in known:
+            known.add(key)
+            new.append(one_line(link))
+    if new:
+        start = text or SEEN_HEADER
+        start += "" if start.endswith("\n") else "\n"
+        temp = path.with_name(f".{path.name}.tmp")  # whole or not at all, as write_yaml
+        try:
+            temp.write_text(start + "\n".join(new) + "\n", encoding="utf-8", newline="")
+            os.replace(temp, path)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise
+    return len(new)
 
 
 def load_companies(root: Path, feeds: list | None = None) -> list:
@@ -245,10 +284,11 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)}
     saved = {posting_key(link) for link in saved_links(root)}
     earlier = {posting_key(e.get("url")): e for e in entries if _filtered_by_scan(e)}
-    seen |= saved
+    seen |= saved | {posting_key(link) for link in _seen_links(root)}
     # The same job on a feed and on its company's board is one entry: postings are matched by company and role too.
-    saved_names = {_same_job(job.company, job.role) for job in list_jobs(root) if job.company and job.role}
-    by_name = {_same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
+    saved_names = {same_job(job.company, job.role) for job in list_jobs(root) if job.company and job.role}
+    by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
+    added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
 
     def checked(posting, company_name: str, found: str, via: str | None) -> Found:
         """The posting as the pipeline lists it, checked with the search filters as they are now."""
@@ -259,33 +299,35 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
     def take(posting, company_name: str, via: str | None) -> bool:
         """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""
-        key, same = posting_key(posting.url), _same_job(company_name, posting.role)
+        key, same = posting_key(posting.url), same_job(company_name, posting.role)
         known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
         if key in saved or (key in seen and known is None):
             return False
-        same_job = by_name.get(same) if same is not None and not known else None
-        if via and same is not None and not known and same in saved_names:
-            return False  # a job already saved: a board's posting with its own link is another posting
-        if same_job is not None and via:
+        listed = by_name.get(same) if same is not None and not known else None
+        if same is not None and not known and same in saved_names:
+            return False  # a job already saved, posted again under another link or in another place
+        if listed is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
-        if same_job is not None and same_job.get("via"):  # found on a feed first: the company's own board has the better link
-            earlier.pop(posting_key(same_job.get("url")), None)  # the feed's copy, read later in this scan, has no say
-            by_scan = _filtered_by_scan(same_job)
-            same_job["url"] = posting.url  # and location: the feed's was often too broad
+        if listed is not None and listed.get("via"):  # found on a feed first: the company's own board has the better link
+            earlier.pop(posting_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
+            by_scan = _filtered_by_scan(listed)
+            listed["url"] = posting.url  # and location: the feed's was often too broad
             if posting.location:
-                same_job["location"] = posting.location
+                listed["location"] = posting.location
             else:
-                same_job.pop("location", None)
-            last = list(same_job)[-1]
-            del same_job["via"]
-            _keep_trailing_comments(same_job, last)
+                listed.pop("location", None)
+            last = list(listed)[-1]
+            del listed["via"]
+            _keep_trailing_comments(listed, last)
             seen.add(key)
             if by_scan:  # checked again with the board's text, which may differ from the feed's
-                now = checked(posting, str(same_job.get("company") or company_name), str(same_job.get("found")), None)
-                if now.filter != same_job["filter"]:
+                now = checked(posting, str(listed.get("company") or company_name), str(listed.get("found")), None)
+                if now.filter != listed["filter"]:
                     report.rechecked.append(now)
-                _recheck(same_job, now)
+                _recheck(listed, now)
             return True
+        if listed is not None:  # the same role again, under another link or in another place: one entry, the first link
+            return _also_at(listed, posting.location)
         seen.add(key)
         company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
         entry = checked(posting, company_name, str(known.get("found")) if known else found_on, via)
@@ -298,6 +340,20 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         new = CommentedMap((k, v) for k, v in vars(entry).items() if v is not None)
         entries.append(new)
         by_name.setdefault(same, new)
+        added_now[id(new)] = len(report.added) - 1
+        return True
+
+    def _also_at(entry: CommentedMap, location: str | None) -> bool:
+        """Add a location to an entry this scan added, when the role is listed again elsewhere. One found earlier stays as it is."""
+        at = added_now.get(id(entry))
+        places = [p.strip() for p in str(entry.get("location") or "").split(";")]
+        if at is None or not location or location.strip() in places:
+            return False
+        if entry.get("location"):
+            entry["location"] = f"{entry['location']}; {location}"
+        else:  # it had none: put it where a location goes
+            entry.insert(list(entry).index("role") + 1, "location", location)
+        report.added[at] = replace(report.added[at], location=entry["location"])
         return True
 
     # Each job system's boards are read one after another, at its own pace, and different systems (and feeds) at the same
@@ -354,7 +410,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     return report
 
 
-def _same_job(company, role) -> tuple[str, str] | None:
+def same_job(company, role) -> tuple[str, str] | None:
     """A posting by company and role, written either way: `Globex Inc.` and `Globex` are one company."""
     if not isinstance(company, str) or not isinstance(role, str) or not company_key(company) or not role.strip():
         return None

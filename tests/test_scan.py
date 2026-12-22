@@ -419,6 +419,59 @@ def test_one_job_system_is_never_asked_two_things_at_once(tmp_path):
     assert most == {"greenhouse": 1, "lever": 1}
 
 
+def globex_board(*jobs: tuple[int, str, str]) -> tuple[int, bytes]:
+    """A Greenhouse board answer listing each (id, title, location)."""
+    return 200, json.dumps({"jobs": [{"id": n, "title": title, "location": {"name": where}, "content": "&lt;p&gt;Python.&lt;/p&gt;"}
+                                     for n, title, where in jobs]}).encode()
+
+
+GLOBEX = "- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n"
+
+
+def test_a_role_one_company_lists_many_times_is_one_entry_with_each_location(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    board = globex_board((1, "Backend Engineer", "Lisbon"), (2, "Backend Engineer", "Berlin"), (3, "backend  engineer", "Lisbon"),
+                         (4, "Data Engineer", ""), (5, "Data Engineer", "Lisbon"))
+
+    report = scan(root, answering(board), wait=lambda s: None, today=TODAY)
+
+    assert [(e["url"], e["role"], e["location"]) for e in pipeline(root)] == [
+        ("https://job-boards.greenhouse.io/globex/jobs/1", "Backend Engineer", "Lisbon; Berlin"),
+        ("https://job-boards.greenhouse.io/globex/jobs/4", "Data Engineer", "Lisbon")]  # it had none, now one
+    assert [(f.role, f.location) for f in report.added] == [("Backend Engineer", "Lisbon; Berlin"), ("Data Engineer", "Lisbon")]
+
+
+def test_a_role_posted_again_under_another_link_is_not_new(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Backend Engineer", "Dubai"))),
+                  wait=lambda s: None, today=TODAY)
+
+    assert report.added == []
+    assert [e["url"] for e in pipeline(root)] == ["https://job-boards.greenhouse.io/globex/jobs/1"]
+
+
+def test_a_role_saved_as_a_job_is_not_new_under_another_link(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    add_job(root, "Globex Inc.", "Backend Engineer", "Saved earlier.\n", url="https://job-boards.greenhouse.io/globex/jobs/6")
+
+    report = scan(root, answering(globex_board((7, "Backend Engineer", "Lisbon"), (8, "Data Engineer", "Lisbon"))),
+                  wait=lambda s: None, today=TODAY)
+
+    assert [f.role for f in report.added] == ["Data Engineer"]
+
+
+def test_a_posting_another_tool_had_already_found_is_not_new(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    (root / "data" / "seen.txt").write_text("# Found by career-ops' scans\nhttps://job-boards.greenhouse.io/canonical/jobs/5900001?gh_src=x\n",
+                                            encoding="utf-8")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [f.role for f in report.added] == ["Junior Project Manager"]
+
+
 ENTRY_FIX = "Write each company with its name and board link, like `- {name: Acme, board: https://jobs.lever.co/acme}`."
 
 

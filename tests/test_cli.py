@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from jobfarming.cli import main
-from jobfarming.jobs import load_job
+from jobfarming.jobs import load_job, set_status
 from jobfarming.profile import load_profile
 
 
@@ -1234,10 +1234,16 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
                       "hooli-product-manager": "Evaluated", "initech-platform-engineer": "Interview",
                       "umbrella-ml-engineer": "Rejected"}
 
+    assert ("[SEEN] 2 postings career-ops' scans had found are in data/seen.txt: a scan won't list them as new.") in out
+
+    set_status(tmp_path / "repo" / "data" / "jobs" / "acme-backend-engineer", "Interview")
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer"
-    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above, each with why)."
+    assert [line for line in out if line.startswith("[SKIP]")] == [
+        "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer, which is Interview here but is Applied in "
+        "career-ops: run `uv run jobfarming status acme-backend-engineer Applied` to match",
+        "[SKIP] 4 rows were already saved as jobs, by an earlier import or by you: each was left as it was."]
+    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above)."
 
 
 def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tmp_path, monkeypatch, capsys):

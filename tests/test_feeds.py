@@ -241,15 +241,6 @@ def test_a_feeds_file_with_an_unknown_feed_says_so_and_the_rest_is_read(tmp_path
     assert len(report.added) == 2
 
 
-def test_a_board_posting_with_the_title_of_a_saved_job_but_its_own_link_is_still_new(tmp_path):
-    setup(tmp_path, [], companies="- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n")
-    add_job(tmp_path, "Globex", "Backend Engineer", "Another team.\n", url="https://job-boards.greenhouse.io/globex/jobs/6")
-
-    report = scan(tmp_path, answering((200, json.dumps(COMPANY_BOARD).encode())), wait=lambda s: None)
-
-    assert [f.url for f in report.added] == ["https://job-boards.greenhouse.io/globex/jobs/7"]
-
-
 def test_taking_the_boards_link_takes_its_location_and_keeps_the_users_comments(tmp_path):
     setup(tmp_path, ["remotive"])
     scan(tmp_path, answering(saved("remotive.json")), wait=lambda s: None)

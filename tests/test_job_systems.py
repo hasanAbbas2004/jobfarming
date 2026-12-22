@@ -384,7 +384,7 @@ def test_a_large_smartrecruiters_board_is_read_up_to_fifty_pages(tmp_path):
 
     def opener(url):
         offset = int(url.rpartition("=")[2])
-        return 200, json.dumps({"totalFound": 9000, "content": [{"id": str(n), "name": "Dev"} for n in range(offset, offset + 100)]}).encode()
+        return 200, json.dumps({"totalFound": 9000, "content": [{"id": str(n), "name": f"Dev {n}"} for n in range(offset, offset + 100)]}).encode()
 
     report = scan(tmp_path, opener, waits.append)
     assert (len(report.added), waits) == (5000, [1.0] * 49)
