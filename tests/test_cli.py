@@ -2004,6 +2004,27 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     assert out[-1] == "Imported 5 applications from career-ops."
 
 
+def test_log_adds_a_writing_rule_to_preferences_and_shows_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, {"writing_rule": "Never call me a founder"}) == 0
+    assert capsys.readouterr().out == ("[OK] Saved in preferences.yaml, under `writing_rules`: Never call me a founder\n"
+                                       "Every CV, cover letter and application answer from now on follows it.\n")
+    assert load_profile(root).preferences.writing_rules == ["Never call me a founder"]
+
+
+@pytest.mark.parametrize("logged", [{"writing_rule": ""}, {"writing_rule": ["two", "rules"]},
+                                    {"writing_rule": "x", "under": "acme", "entry": {"id": "x", "text": "y"}}])
+def test_log_refuses_a_writing_rule_that_isnt_one_line_of_text(tmp_path, monkeypatch, capsys, logged):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, logged) == 1
+    assert capsys.readouterr().out.startswith("[FAIL]")
+    assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
 def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_left_where_they_are(tmp_path, monkeypatch, capsys):
     from test_career_ops import sent
 

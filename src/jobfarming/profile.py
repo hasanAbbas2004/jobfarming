@@ -2,6 +2,7 @@
 
 import copy
 import io
+import json
 import os
 import re
 import textwrap
@@ -15,7 +16,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
-from ruamel.yaml.nodes import MappingNode
+from ruamel.yaml.nodes import MappingNode, SequenceNode
 
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
@@ -117,6 +118,9 @@ class Salary(_Model):
     period: Literal["year", "month", "hour"]
 
 
+WritingRule = Annotated[str, Field(pattern=r"\S", max_length=500)]
+
+
 class BlockedCompany(_Model):
     name: str = Field(min_length=1)
     reason: str = Field(min_length=1)
@@ -133,6 +137,8 @@ class Preferences(_Model):
     max_years_required: int | None = Field(default=None, ge=0, le=50)
     blocked_companies: list[BlockedCompany] = []
     remote_regions: list[str] = []
+    # The user's own rules for every CV, cover letter and answer, such as "Keep the summary to two or three sentences".
+    writing_rules: list[WritingRule] = []
 
 
 # Sections that are lists of entries, and the model of one entry in each.
@@ -249,6 +255,8 @@ def _plain(err) -> str:
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
     if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
+    if err["loc"] and err["loc"][0] == "writing_rules" and err["type"] != "list_type":
+        return "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
     if err["loc"] and err["loc"][0] == "max_years_required":
         return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
     if err["loc"] and err["loc"][0] == "min_salary" and last == "amount":
@@ -303,8 +311,8 @@ def _parse(
                     invalid_ids |= _raw_ids(item)
     for name, model in SINGLES.items():
         path = folder / f"{name}.yaml"
-        if path.exists():
-            data = _read(path, problems)
+        if path.exists() or path.name in drafts:
+            data = _read(path, problems, drafts.get(path.name))
             if data is not None and not isinstance(data, dict):
                 problems.append(Problem(path.name, None, "This file should be a single block of fields (like `name: ...`), not a list."))
                 continue
@@ -429,7 +437,7 @@ def _write_if_valid(root: Path, path: Path, new_text: str | None, entry_id: str 
     first, so a refused entry never reaches the file. None means the entry couldn't be placed in the file as written."""
     if new_text is None:
         raise ProfileInvalid([Problem(path.name, entry_id, "This file is written in a way that can't be added to automatically. "
-                                      "Add the entry by hand, as docs/profile-format.md shows.")])
+                                      "Add it by hand, as docs/profile-format.md shows.")])
     # Count problems rather than test membership: a second identical problem is still a new one.
     added = list((Counter(_parse(root, today, {path.name: new_text})[2]) - Counter(before)).elements())
     if added:
@@ -458,6 +466,57 @@ def add_bullet(root: Path, entry_id: str, bullet: dict) -> str:
     new_text = _with_bullet_added(path.read_bytes().decode("utf-8"), entry_id, bullet)
     _write_if_valid(root, path, new_text, entry_id, before, today)
     return section
+
+
+def add_writing_rule(root: Path, rule: str) -> None:
+    """Add one of the user's writing rules after the others in preferences.yaml, changing nothing else in the file (which
+    is made if there is none). Raises ValueError for a rule that isn't one line of text, and ProfileInvalid, with the file
+    left untouched, if the rule adds a problem or the file is written in a way this can't extend."""
+    if not rule.strip() or any(c in rule for c in "\n\r\x85\u2028\u2029"):
+        raise ValueError("A writing rule is one line of text, like `Keep the summary to two or three sentences`.")
+    today = date.today()
+    before = validate(root, today)
+    path = profile_folder(root) / "preferences.yaml"
+    if there := [p for p in before if p.file == path.name]:  # fixed first: they may be why it can't be read
+        raise ProfileInvalid(there)
+    old_text = path.read_bytes().decode("utf-8") if path.exists() else ""
+    _write_if_valid(root, path, _with_rule_added(old_text, rule), None, before, today)
+
+
+def _with_rule_added(old_text: str, rule: str) -> str | None:
+    """The preferences file's text with a rule added to `writing_rules`, every other character kept as written; None if
+    the file is written in a way this can't extend (the result is always read back and compared)."""
+    if "\r\n" in old_text:
+        if "\n" in old_text.replace("\r\n", ""):  # mixed line breaks: they couldn't all be kept
+            return None
+        new_text = _with_rule_added(old_text.replace("\r\n", "\n"), rule)
+        return new_text and new_text.replace("\n", "\r\n")
+    text, quoted = old_text, json.dumps(rule, ensure_ascii=False)  # a JSON string is a double-quoted YAML string
+    try:
+        top = YAML(typ="rt").compose(text)
+    except YAMLError:
+        return None
+    if top is not None and not isinstance(top, MappingNode):
+        return None
+    rules = next((v for k, v in top.value if k.value == "writing_rules"), None) if top is not None else None
+    if rules is None:
+        new_text = _on_new_line(text) if text.strip() else ""
+        new_text += f"writing_rules:\n  - {quoted}\n"
+    elif not isinstance(rules, SequenceNode):
+        return None
+    elif rules.flow_style:
+        at = rules.value[-1].end_mark.index if rules.value else rules.start_mark.index + 1
+        new_text = f"{text[:at]}{', ' if rules.value else ''}{quoted}{text[at:]}"
+    else:
+        end = text.find("\n", rules.value[-1].end_mark.index - 1)
+        end = len(text) if end == -1 else end + 1
+        new_text = _on_new_line(text[:end]) + " " * rules.start_mark.column + f"- {quoted}\n" + text[end:]
+    try:
+        expected = YAML(typ="safe").load(old_text) or {}
+        expected["writing_rules"] = [*(expected.get("writing_rules") or []), rule]
+        return new_text if YAML(typ="safe").load(new_text) == expected else None
+    except (YAMLError, ValueError, TypeError):
+        return None
 
 
 def _ids_written(root: Path, section: str, entry_id: str) -> set[str]:
