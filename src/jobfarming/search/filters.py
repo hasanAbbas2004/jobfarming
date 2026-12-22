@@ -106,6 +106,9 @@ _GENERIC_SKILL = {
     "marketing", "management", "leadership", "related", "technical", "progressive", "prior", "total", "combined", "post",
     "backend", "frontend", "data", "research", "consulting", "operations", "finance", "program", "project", "customer",
     "business", "people", "team", "it", "security", "infrastructure", "analytics", "strategy", "startup", "enterprise",
+    # Fields, disciplines and roles written short or as a proper noun: "3+ years of PM experience" is the candidate's.
+    "pm", "tpm", "apm", "gpm", "pmm", "ux", "ui", "qa", "sre", "devops", "mlops", "devrel", "saas", "b2b", "b2c", "fintech",
+    "edtech", "healthtech", "ecommerce", "hr", "ml", "ai", "gtm", "revops", "bizops", "ops",
 }
 # "or an equivalent combination of education and experience": another way to qualify.
 _EQUIVALENT_COMBINATION = re.compile(r"\bequivalent combination\b|\bor (?:an? )?equivalent (?:amount|level|mix) of\b"

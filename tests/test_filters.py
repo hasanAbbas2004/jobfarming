@@ -69,6 +69,17 @@ PHRASINGS = [
     ("5+ years of hands-on Kubernetes experience", "skill-only", None, False, "skill 5+"),
     ("3+ years of experience in SQL", "skill-only", None, False, "skill 3+"),
     ("4+ years of C++ development", "skill-only", None, False, "skill 4+"),
+    # A field, discipline or role written as a short name is the candidate's experience, not a skill
+    ("3+ years of PM experience", "stated", 3, True, "3+"),
+    ("2+ years of TPM experience", "stated", 2, True, "2+"),
+    ("4+ years of UX experience", "stated", 4, True, "4+"),
+    ("3+ years of SaaS experience", "stated", 3, True, "3+"),
+    ("5+ years of DevOps experience", "stated", 5, True, "5+"),
+    ("3 years in product management", "stated", 3, True, "3+"),
+    ("3+ years of Product Management experience", "stated", 3, True, "3+"),
+    ("4+ years of software development", "stated", 4, True, "4+"),
+    ("5+ years of consulting experience", "stated", 5, True, "5+"),
+    ("3+ years as a PM", "stated", 3, True, "3+"),
     ("Must have 2+ years of Python and 6+ years of overall experience", "stated", 6, True, "6+"),
     # A part of the experience doesn't lower the overall figure
     ("7+ years of experience, including 2 years managing people", "stated", 7, True, "7+"),
@@ -208,6 +219,8 @@ def test_a_ceiling_someone_elses_experience_or_an_unclear_figure_is_never_over_t
     ("7 years of experience with a Bachelor’s degree, or 3 years with a Master’s degree", 3, False),
     ("5+ years of experience; 2+ years leading a team", 3, False),
     ("5+ years of experience in strategy; 9+ years in finance", 3, True),
+    ("3+ years of PM experience", 2, True),  # a job asking for 3+ is over a limit of 2
+    ("3+ years of PM experience", 3, False),
 ])
 def test_a_clear_required_figure_is_over_the_limit_only_when_even_its_lowest_reading_is(description, limit, over):
     assert over_limit(years_required(description), limit) is over
