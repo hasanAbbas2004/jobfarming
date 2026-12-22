@@ -61,17 +61,18 @@ NO_PROFILE = "No profile yet. In Claude Code, type `/jobfarming import` and give
 
 def _validate(root: Path) -> int:
     # Imported here, not at the top: it needs the dependencies, and `doctor` must still run without them.
-    from jobfarming.profile import load_profile, profile_folder, validate
+    from jobfarming.profile import ProfileInvalid, load_profile, profile_folder
 
     if not any(profile_folder(root).glob("*.yaml")):
         print(NO_PROFILE)
         return 0
-    problems = validate(root)
-    _print_problems(problems)
-    if problems:
-        print(f"{len(problems)} problem(s) in {profile_folder(root)}.")
+    try:
+        profile = load_profile(root)
+    except ProfileInvalid as e:
+        _print_problems(e.problems)
+        print(f"{len(e.problems)} problem(s) in {profile_folder(root)}.")
         return 1
-    count = sum(len(entries) for entries in load_profile(root).sections.values())
+    count = sum(len(entries) for entries in profile.sections.values())
     print(f"Profile is valid ({count} entries).")
     return 0
 

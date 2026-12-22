@@ -42,11 +42,13 @@ def slug_for(company: str, role: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:100].rstrip("-")
 
 
-def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
+def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
+            links: dict | None = None) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
     overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link
     names the same posting, or if one has the same company and role, unless both have links naming different postings
-    (one company can post one title twice, in two cities).
+    (one company can post one title twice, in two cities). `links`, from link_index, saves reading every job's state to
+    find one by its link, and is kept up to date.
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -55,7 +57,10 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if not slug_for(name, ""):
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     key = posting_key(url)
-    saved_job = find_by_link(root, url)
+    if links is None:
+        saved_job = find_by_link(root, url)
+    else:
+        saved_job = Job(links[key].name, links[key], created=False) if key in links else None
     if saved_job:
         return saved_job
     slug = slug_for(company, role)
@@ -69,6 +74,8 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
                 if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
                     state["url"] = url
                     _write_state(folder, state)
+                    if links is not None:
+                        links[key] = folder
                     return Job(slug, folder, created=False, link_added=True)
                 return Job(slug, folder, created=False)
         elif _free_or_interrupted_save(folder, description):
@@ -81,6 +88,8 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     if url:
         state["url"] = url
     _write_state(folder, state)
+    if links is not None and key:
+        links[key] = folder
     return Job(slug, folder, created=True)
 
 
@@ -96,7 +105,28 @@ def find_by_link(root: Path, url) -> Job | None:
 
 def saved_links(root: Path) -> list:
     """The link of every saved job that has one, as saved."""
-    return [link for state in _state_files(root) if (link := _saved_url(state.parent))]
+    return [state["url"] for state in saved_states(root) if state.get("url")]
+
+
+def saved_states(root: Path) -> list[dict]:
+    """The state of every saved job whose state file can be read, by folder name."""
+    states = []
+    for path in _state_files(root):
+        try:
+            states.append(load_job(path.parent))
+        except JobError:
+            continue
+    return states
+
+
+def link_index(root: Path) -> dict:
+    """Each posting the saved jobs' links name (see posting_key), with the folder of the first job that names it: what
+    find_by_link would find, for `add_job` to keep up to date while it saves many jobs."""
+    index = {}
+    for path in _state_files(root):
+        if key := posting_key(_saved_url(path.parent)):
+            index.setdefault(key, path.parent)
+    return index
 
 
 def find_job(root: Path, job: str) -> Path:

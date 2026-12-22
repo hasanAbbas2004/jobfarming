@@ -22,7 +22,7 @@ from jobfarming.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, 
 from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
 from jobfarming.filters import OWN_REASON, company_key, filter_result, passes_filters
 from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
-from jobfarming.jobs import bad_date, list_jobs, posting_key, saved_links, write_yaml
+from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, write_yaml
 
 
 class ScanError(Exception):
@@ -76,7 +76,9 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     return throttled
 
 
-SECONDS_BETWEEN_WRITES = 20.0  # a pipeline of thousands of postings takes seconds to write: once a board, it made a long scan longer
+# A pipeline of thousands of postings takes seconds to write: once a board, it made a long scan longer. A pipeline that
+# takes longer to write than this waits four times as long as its last write took.
+SECONDS_BETWEEN_WRITES = 20.0
 
 
 def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: threading.Event) -> list[Future]:
@@ -93,7 +95,8 @@ def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: thread
 
 
 def _read_in_turn(group: list, stop: threading.Event) -> None:
-    for read, future in group:
+    while group:  # each answer is let go once it is taken, so finished boards don't stay in memory
+        read, future = group.pop(0)
         if stop.is_set():
             future.cancel()
             continue
@@ -122,14 +125,19 @@ SEEN_HEADER = ("# Postings found before by career-ops' scans, one link a line: `
 
 
 def _seen_links(root: Path) -> list[str]:
-    return [line.strip() for line in _read_text(seen_file(root)).splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    return _links_in(_read_text(seen_file(root)))
+
+
+def _links_in(text: str) -> list[str]:
+    """The links in data/seen.txt's text, one a line: its comment lines aside."""
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
 
 
 def add_seen(root: Path, links: list[str]) -> int:
     """Add the links not in data/seen.txt yet to it, keeping every line already there. Returns how many were added."""
     path = seen_file(root)
     text = _read_text(path)
-    known = {posting_key(link) for link in _seen_links(root)}
+    known = {posting_key(link) for link in _links_in(text)}
     new = []
     for link in links:
         key = posting_key(link)
@@ -269,12 +277,14 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     path = pipeline_file(root)
     entries = _load_pipeline(path)
     found_on = (today or date.today()).isoformat()
-    seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)}
-    saved = {posting_key(link) for link in saved_links(root)}
-    earlier = {posting_key(e.get("url")): e for e in entries if _filtered_by_scan(e)}
+    keyed = [(posting_key(e.get("url")), e) for e in entries if isinstance(e, dict)]
+    seen = {key for key, _ in keyed}
+    earlier = {key: e for key, e in keyed if _filtered_by_scan(e)}
+    states = saved_states(root)
+    saved = {posting_key(state["url"]) for state in states if state.get("url")}
     seen |= saved | {posting_key(link) for link in _seen_links(root)}
     # The same job on a feed and on its company's board is one entry: postings are matched by company and role too.
-    saved_names = {same_job(job.company, job.role) for job in list_jobs(root) if job.company and job.role}
+    saved_names = {same_job(state["company"], state["role"]) for state in states}
     by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
     added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
 
@@ -364,7 +374,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         steps.append((FEEDS[fid].name, None, FEEDS[fid].name, len(reads) - 1))
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
-    unsaved, whole, written = False, True, time.monotonic()
+    unsaved, whole, written, took = False, True, time.monotonic(), 0.0
     try:
         for name, company, via, step in steps:
             if isinstance(step, str):
@@ -373,6 +383,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             if reading:
                 reading(via or f"{name}'s board")
             board = boards[step].result()
+            boards[step] = None  # its postings are taken next: then they can go
             if isinstance(board, BoardFailure):
                 report.failed.append((name, board.message))
                 continue
@@ -383,9 +394,11 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             for posting in board.postings:
                 unsaved |= take(posting, company or posting.company, via)
             whole = True
-            if unsaved and time.monotonic() - written >= SECONDS_BETWEEN_WRITES:  # so a scan stopped partway keeps what it found
+            if unsaved and time.monotonic() - written >= max(SECONDS_BETWEEN_WRITES, 4 * took):  # so a scan stopped partway keeps what it found
+                started = time.monotonic()
                 write_yaml(path, entries)
                 unsaved, written = False, time.monotonic()
+                took = written - started
     finally:
         stop.set()
         if unsaved and whole:  # nothing new: untouched
@@ -408,9 +421,10 @@ def _adopt_board_link(listed: CommentedMap, posting) -> None:
 
 def same_job(company, role) -> tuple[str, str] | None:
     """A posting by company and role, written either way: `Globex Inc.` and `Globex` are one company."""
-    if not isinstance(company, str) or not isinstance(role, str) or not company_key(company) or not role.strip():
+    key = company_key(company) if isinstance(company, str) else ""
+    if not key or not isinstance(role, str) or not role.strip():
         return None
-    return company_key(company), " ".join(role.casefold().split())
+    return key, " ".join(role.casefold().split())
 
 
 COMPANIES_HEADER = """\

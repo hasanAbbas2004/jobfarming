@@ -14,7 +14,18 @@ from ruamel.yaml import YAML, YAMLError
 
 from jobfarming.basics import is_number, iso_day
 from jobfarming.fetch import one_line
-from jobfarming.jobs import CAREER_OPS_SCORE, JobError, add_job, fill_state, jobs_folder, load_job, set_status, shown_status
+from jobfarming.jobs import (
+    CAREER_OPS_SCORE,
+    JobError,
+    add_job,
+    fill_state,
+    jobs_folder,
+    link_index,
+    load_job,
+    set_status,
+    shown_status,
+    slug_for,
+)
 
 
 class CareerOpsError(Exception):
@@ -328,6 +339,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
     # career-ops' scan history (link, ..., title, company) and its inbox (`- [ ] link | company | role | location`)
     history, inbox = (_optional(folder / "data" / name) for name in ("scan-history.tsv", "pipeline.md"))
     inbox_links = _inbox_links(inbox or "", history or "", rows)
+    links = link_index(root)
     for row in rows:
         num = row.get("num", "").strip()
         report_file = _report(folder, tracker, row.get("report", ""))
@@ -345,9 +357,10 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         unknown = None if status else row["status"]
         steps = _history(row, ledger.get(_number(row.get("num", "")), []), status, today)
         status = steps[-1][1]
-        had = {f"{path.parent.name}/{path.name}" for path in jobs_folder(root).glob("*/*")}  # what is there already is never removed
+        # What is there already is never removed: a job saved now is in a folder named after its company and role.
+        had = {f"{path.parent.name}/{path.name}" for path in jobs_folder(root).glob(f"{slug_for(row['company'], row['role'])}*/*")}
         try:  # a job already saved is never changed, except that one without a link gains it
-            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url)
+            job = add_job(root, row["company"], row["role"], text, today=steps[0][0], url=url, links=links)
         except JobError as e:
             report.skipped.append(Skipped(num, row["company"], row["role"], str(e)))
             report.kept_left += [not_imported] if not_imported else []
@@ -592,8 +605,8 @@ def _inbox_links(inbox: str, history: str, rows: list[dict]) -> dict:
     links: dict = {}
     for link, company, role in found_at:
         key = _name_key({"company": one_line(company), "role": one_line(role)})
-        if key is not None and link.startswith(("https://", "http://")) and posting_key(link):
-            links.setdefault(key, {}).setdefault(posting_key(link), link)
+        if key is not None and link.startswith(("https://", "http://")) and (posting := posting_key(link)):
+            links.setdefault(key, {}).setdefault(posting, link)
     in_rows = Counter(_name_key(row) for row in rows)
     return {key: next(iter(found.values())) for key, found in links.items() if len(found) == 1 and in_rows[key] == 1}
 

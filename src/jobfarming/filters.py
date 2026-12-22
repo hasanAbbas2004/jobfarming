@@ -254,8 +254,11 @@ def _mention_kind(sentence: str, at: int, fallback: str) -> str:
     return max(before)[1] if before else min(cues)[1]
 
 
+_UNIT = re.compile(r"y(?:ea)?rs?|months?", re.I)  # in every figure a mention can be: most sentences have none
+
+
 def _mentions_in(sentence: str, section: str) -> list[Mention]:
-    if _NOT_A_REQUIREMENT.search(sentence):
+    if not _UNIT.search(sentence) or _NOT_A_REQUIREMENT.search(sentence):
         return []
     if _COMPANY_VOICE.search(sentence) and not _CANDIDATE_VOICE.search(sentence):
         return []
@@ -407,7 +410,8 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
-    hits += [hit for hit in (_blocked_location(job, preferences), _blocked_phrase(job, preferences)) if hit]
+    lines = _location_lines(job)
+    hits += [hit for hit in (_blocked_location(lines, preferences), _blocked_phrase(job, lines, preferences)) if hit]
     posted = iso_day(job.get("posted"))
     age = ((today or date.today()) - posted).days if posted else None
     if age is not None and preferences.max_posting_age_days is not None and age > preferences.max_posting_age_days:
@@ -438,10 +442,10 @@ def _named(terms: list[str], text: str) -> str | None:
     return next((t for t in terms if t.strip() and re.search(_term(t), text, re.I)), None)
 
 
-def _blocked_location(job: dict, preferences) -> FilterHit | None:
-    """A posting ruled out by where it can be done from: each of its places names a blocked location, and none of them
-    one of the user's remote regions. A posting with no location, or "Remote" alone, is never ruled out."""
-    lines = _location_lines(job)
+def _blocked_location(lines: list[str], preferences) -> FilterHit | None:
+    """A posting ruled out by where it can be done from (`lines`, see _location_lines): each of its places names a blocked
+    location, and none of them one of the user's remote regions. A posting with no location, or "Remote" alone, is never
+    ruled out."""
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
     if not places or not preferences.blocked_locations or any(_named(preferences.remote_regions, p) for p in places):
         return None
@@ -452,20 +456,17 @@ def _blocked_location(job: dict, preferences) -> FilterHit | None:
     return _hit("blocked_locations", said, False, said=said, place=named[0].strip())
 
 
-def _blocked_phrase(job: dict, preferences) -> FilterHit | None:
+def _blocked_phrase(job: dict, lines: list[str], preferences) -> FilterHit | None:
     """The words of a description that rule out where it can be done from ("US only"), unless it or the posting's
-    location also names one of the user's remote regions: then it is left for the fit report to judge."""
+    location (`lines`) also names one of the user's remote regions: then it is left for the fit report to judge."""
     if not preferences.blocked_location_phrases:
         return None
     text = " ".join(re.sub(r"<[^<>]*>", " ", job["description"]).split())  # a description saved as markup reads the same
-    if _named(preferences.remote_regions, " ".join([text, *_location_lines(job)])):
+    patterns = (whole_words(phrase, r"[\s-]+") for phrase in preferences.blocked_location_phrases)
+    found = next((m for pattern in patterns if pattern and (m := re.search(pattern, text, re.I))), None)
+    if found is None or _named(preferences.remote_regions, " ".join([text, *lines])):
         return None
-    for phrase in preferences.blocked_location_phrases:
-        pattern = whole_words(phrase, r"[\s-]+")
-        found = re.search(pattern, text, re.I) if pattern else None
-        if found:
-            return _hit("blocked_location_phrases", found.group(), False, phrase=found.group())
-    return None
+    return _hit("blocked_location_phrases", found.group(), False, phrase=found.group())
 
 
 def title_word(word: str) -> tuple[bool, str]:

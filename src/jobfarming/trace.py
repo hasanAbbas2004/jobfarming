@@ -4,6 +4,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import lru_cache
 
 from jobfarming.basics import whole_words
 from jobfarming.profile import Profile
@@ -242,7 +243,7 @@ JOB_SOURCES = {
 }
 
 
-def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool, apart: tuple = ()) -> Result:
+def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work: bool, apart: tuple, skills: set[str]) -> Result:
     if not line.claim:
         return Result(line, "unchecked")
     if not line.cites:
@@ -264,7 +265,6 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
         reasons.append(f"cites `{alone}` together with {', '.join(others)}, so a fact from `{alone}` could read as something you did. "
                        "Split it into two lines.")
     cited = [i for i in line.cites if i not in unknown]
-    skills = {e.id for e in profile.sections.get("skills", [])}
     # A line that cites more than skills is about something the user did: a skill backs it only
     # if the line also cites an entry in the skill's proof. A list of skills is backed by the skills.
     unproven = set()
@@ -294,7 +294,8 @@ def check_lines(lines: list[Line], profile: Profile, extra_sources: dict | None 
     text whose words any line may use without citing it, such as a fit report's verdict words. With `work`,
     every line is about work done, so a skill backs it only with an entry in its proof (fit report evidence).
     `apart` names the extra sources that say nothing about what the user did: a line citing one may cite nothing else but `job`."""
-    return [_check(line, profile, extra_sources or {}, common, work, apart) for line in lines]
+    skills = {e.id for e in profile.sections.get("skills", [])}
+    return [_check(line, profile, extra_sources or {}, common, work, apart, skills) for line in lines]
 
 
 def as_line(node) -> Line | None:
@@ -323,6 +324,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     Returns each line's place in the document (like `sections[0].items[2].bullets[1]`) with its result."""
     found: list[tuple[str, Line | Result]] = []
     never_use = profile.preferences.never_use if profile.preferences else []
+    labels = {_plain(c) for c in profile.comments}  # the comment lines a label may be
 
     def malformed(where: str, node, why: str):
         found.append((where, Result(Line(str(node)), "fail", [why])))
@@ -343,7 +345,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
                 if isinstance(value, str) and QUESTION_PLACE.fullmatch(here):
                     continue  # the form's own words, shown above the answer: not something the user says
                 if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
-                    result = _with_never_used(_check_label(value, profile, heading=key == "heading"), never_use)
+                    result = _with_never_used(_check_label(value, labels, heading=key == "heading"), never_use)
                     if result.status == "fail":  # a heading is not a line: it is listed only when it fails
                         found.append((here, result))
                     continue
@@ -370,6 +372,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
 SPACE_OR_DASH = r"[\s\-‐‑‒–—]+"
 
 
+@lru_cache(maxsize=256)
 def _never_use_pattern(phrase: str) -> re.Pattern:
     """A word or phrase from `never_use`, matched whole and in any case, with any spacing or dash between its words,
     and in its plural or possessive too: `co-founder` matches "Co-Founders" and "co founder", but not "cofounder"."""
@@ -477,13 +480,13 @@ SECTION_WORDS = set(
 )
 
 
-def _check_label(text: str, profile: Profile, heading: bool) -> Result:
+def _check_label(text: str, labels: set[str], heading: bool) -> Result:
     """A heading or label cites nothing, so it may state nothing: it is either made only of usual CV section
     words (Technical Skills), or, for a label, exactly a comment line in the profile (a skill group, `# AI & LLMs`)."""
     words = [w.strip(EDGE_PUNCTUATION).lower() for w in _words(text) if w.strip(EDGE_PUNCTUATION) not in ("&", "and")]
     if words and all(w in SECTION_WORDS for w in words):
         return Result(Line(text, claim=False), "pass")
-    if not heading and _plain(text) in {_plain(c) for c in profile.comments}:
+    if not heading and _plain(text) in labels:
         return Result(Line(text, claim=False), "pass")
     if heading:
         why = "A heading can only name a usual CV section (like Experience or Technical Skills). Write anything else as a cited line."
