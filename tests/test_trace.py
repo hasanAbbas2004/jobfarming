@@ -617,6 +617,14 @@ def test_a_never_use_word_is_found_in_any_case_spacing_dash_plural_or_possessive
     assert result.status == "fail" and result.reasons[-1].startswith(f"uses `{used}`")
 
 
+def test_a_never_use_phrase_written_in_fullwidth_letters_still_rules_out_the_plain_word(tmp_path):
+    document = {"paragraphs": [{"text": "I was a Co-Founder", "cites": []}]}
+
+    [(_, result)] = check_document(document, profile(tmp_path, preferences='never_use: ["Ｃｏ－Ｆｏｕｎｄｅｒ"]\n'), letter=True)
+
+    assert result.status == "fail" and result.reasons[-1].startswith("uses `Co-Founder`")
+
+
 @pytest.mark.parametrize("text", ["Initechnology", "Founder", "Initeched", "cofoundry"])
 def test_a_never_use_word_inside_another_word_or_only_part_of_a_phrase_passes(tmp_path, text):
     document = {"paragraphs": [{"text": "I'd welcome the chance to talk about " + text.lower(), "cites": []}]}
