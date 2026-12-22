@@ -600,13 +600,28 @@ def test_a_board_that_answers_too_slowly_says_so_not_that_the_connection_is_down
     assert board.message.endswith("Its board may be very large, or Lever is slow right now: run this again later.")
 
 
+def test_a_scan_asks_once_more_when_a_board_stops_answering_partway(tmp_path):
+    root = tracked(tmp_path, CANONICAL + PALANTIR)
+    stalled = TimeoutError("The read operation timed out")
+
+    report = scan(root, by_system(greenhouse=saved("greenhouse-board.json"), lever=stalled), wait=lambda s: None, today=TODAY)
+    assert [name for name, _ in report.failed] == ["Palantir Technologies"]  # it stalled twice: it fails, with its fix
+
+    lever = answering(stalled, saved("lever-board.json"))  # stalls once, then answers
+
+    def opener(url):
+        return lever(url) if "lever" in url else saved("greenhouse-board.json")
+
+    assert scan(root, opener, wait=lambda s: None, today=TODAY).failed == []
+
+
 def test_a_whole_board_may_be_larger_and_slower_than_one_posting(monkeypatch):
     asked = []
     monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, **limits: asked.append(limits) or saved("lever-board.json"))
 
     read_board("https://jobs.lever.co/palantir")
 
-    assert asked == [{"max_bytes": 100_000_000, "timeout": 180}]
+    assert asked == [{"max_bytes": 100_000_000, "timeout": 60}]  # without a byte for a minute: Palantir's 6 MB stream in 90 s
 
 
 @pytest.mark.parametrize("link", ["https://job-boards.greenhouse.io/embed/job_board?for=canonical",

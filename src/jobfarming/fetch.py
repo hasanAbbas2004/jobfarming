@@ -39,7 +39,7 @@ JSON body (how a Workday board is read). Raises OSError when the job system can'
 USER_AGENT = "jobfarming (job description fetcher)"
 TIMEOUT_SECONDS = 20  # Ashby's board API is slow; the others answer well within this
 MAX_BYTES = 10_000_000  # a large Ashby board is a few MB
-BOARD_TIMEOUT_SECONDS = 180  # a whole board with its descriptions: Palantir's Lever board is 6 MB and takes about a minute
+BOARD_TIMEOUT_SECONDS = 60  # with no byte of a whole board for this long, it stalled: Palantir's 6 MB Lever board streams for 90 s
 BOARD_MAX_BYTES = 100_000_000  # OpenAI's Ashby board is over 10 MB
 
 
@@ -78,9 +78,13 @@ SECONDS_WHEN_BUSY = (10.0, 30.0)  # before asking again, when a job system says 
 
 
 def patient(opener: Opener, wait: Callable[[float], None]) -> Opener:
-    """The same opener, asking again after a pause when a job system is busy. Workday is, for a moment, after each request."""
+    """The same opener, asking again after a pause when a job system is busy (Workday is, for a moment, after each request),
+    and once more at once when an answer stalls: in a scan of a hundred boards a few stop sending partway, then answer."""
     def asking(url: str, *data: bytes) -> tuple[int, bytes]:
-        answer = opener(url, *data)
+        try:
+            answer = opener(url, *data)
+        except TimeoutError:
+            answer = opener(url, *data)
         for seconds in SECONDS_WHEN_BUSY:
             if answer[0] != 429:
                 break
