@@ -134,19 +134,24 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
     return 0
 
 
+JOBS_WIDTH = 100  # the widest line `jobs` prints, so its table fits a usual terminal
+
+
 def _jobs(root: Path) -> int:
     rows = list_jobs(root)
     if not rows:
         print(NO_JOBS)
         return 0
     readable = [r for r in rows if r.problem is None]
-    # The job's name is its company and role, and what `status`, `fit` and the rest take, so it is shown whole and once.
-    table = [("Job", "Verdict", "Status", "Changed")]
-    table += [(r.slug, r.verdict or (f"{r.score:.1f}/5 career-ops" if r.score is not None else "-"), r.status or "-", r.changed or "-")
+    # The job's name is its company and role, and what `status`, `fit` and the rest take, so it is shown whole and once:
+    # last, so the other columns line up whatever its length, and on a line of its own when the row would pass 100 columns.
+    table = [("Verdict", "Status", "Changed", "Job")]
+    table += [(r.verdict or (f"{r.score:.1f}/5 career-ops" if r.score is not None else "-"), r.status or "-", r.changed or "-", r.slug)
               for r in readable]
-    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
-    for row in table:
-        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    widths = [max(len(row[i]) for row in table) for i in range(3)]
+    for *cells, name in table:
+        start = "  ".join(cell.ljust(w) for cell, w in zip(cells, widths, strict=True))
+        print(f"{start}  {name}" if len(start) + 2 + len(name) <= JOBS_WIDTH else f"{start.rstrip()}\n  {name}")
     for r in rows:
         if r.problem is not None:
             print(f"[FAIL] {r.slug}: {r.problem}")
