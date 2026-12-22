@@ -163,15 +163,21 @@ def load_companies(root: Path, feeds: list | None = None) -> list:
 def _read_companies(path: Path) -> tuple[list | None, str]:
     """The companies file's list (None when it is missing or holds none) and its text. Raises ScanError when it can't be read."""
     text = _read_text(path)
+    return _read_list(text, "data/companies.yaml", "a list of companies", ENTRY_FIX), text
+
+
+def _read_list(text: str, file: str, what: str, fix: str) -> list | None:
+    """The list in the text of a data file the user may edit by hand, None when it holds nothing. Raises ScanError, with
+    `fix`, when it isn't `what`, a list."""
     try:
-        companies = YAML().load(text) if text.strip() else None
+        entries = YAML().load(text) if text.strip() else None
     except YAMLError as e:
-        raise ScanError(_yaml_problem("data/companies.yaml", e, ENTRY_FIX)) from e
+        raise ScanError(_yaml_problem(file, e, fix)) from e
     except ValueError as e:
-        raise ScanError(bad_date("data/companies.yaml", e)) from e
-    if companies is not None and not isinstance(companies, list):
-        raise ScanError(f"data/companies.yaml should be a list of companies. {ENTRY_FIX}")
-    return companies, text
+        raise ScanError(bad_date(file, e)) from e
+    if entries is not None and not isinstance(entries, list):
+        raise ScanError(f"{file} should be {what}. {fix}")
+    return entries
 
 
 def _read_text(path: Path) -> str:
@@ -206,19 +212,8 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
 
 
 def _load_pipeline(path: Path) -> CommentedSeq:
-    start_over = "or move the file away to start a new pipeline."
-    try:
-        text = _read_text(path)
-        entries = YAML().load(text) if text.strip() else None
-    except YAMLError as e:
-        raise ScanError(_yaml_problem("data/pipeline.yaml", e, f"Fix it, {start_over}")) from e
-    except ValueError as e:
-        raise ScanError(bad_date("data/pipeline.yaml", e)) from e
-    if entries is None:
-        return CommentedSeq()
-    if not isinstance(entries, list):
-        raise ScanError(f"data/pipeline.yaml should be a list of postings. Fix it, {start_over}")
-    return entries
+    entries = _read_list(_read_text(path), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
+    return CommentedSeq() if entries is None else entries
 
 
 def _recheck(entry: CommentedMap, now: Found) -> bool:
