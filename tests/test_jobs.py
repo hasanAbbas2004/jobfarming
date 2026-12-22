@@ -436,11 +436,27 @@ def test_a_name_no_job_has_lists_only_the_closest_few_one_per_line(tmp_path):
     with pytest.raises(JobError) as e:
         find_job(tmp_path, "toptol")
 
-    lines = str(e.value).splitlines()
-    assert lines[0] == "There's no saved job in `toptol`. Give the job's name or folder, like data/jobs/<company-role>. The closest are:"
-    assert lines[1] == "  toptal-senior-engineer"
-    assert 2 <= len(lines) <= 4
-    assert lines[-1] != "" and "company1-engineer" not in str(e.value).split("The closest are:")[0]
+    assert str(e.value) == ("There's no saved job in `toptol`. Give the job's name or folder, like data/jobs/<company-role>. "
+                            "The closest are:\n  toptal-senior-engineer")
+
+
+def test_the_closest_jobs_are_at_most_3_best_first(tmp_path):
+    saved(tmp_path, ("Globex", "Engineer"), ("Globe", "Engineer"), ("Glob", "Engineer"), ("Globexx", "Engineer"), ("Acme", "Engineer"))
+
+    with pytest.raises(JobError) as e:
+        find_job(tmp_path, "globox-engineer")
+
+    assert str(e.value).split("The closest are:\n")[1].splitlines() == [
+        "  globex-engineer", "  glob-engineer", "  globexx-engineer"]  # 4 are close: the best 3
+
+
+def test_a_whole_name_wins_over_a_longer_name_it_starts_and_words_need_not_be_at_the_start(tmp_path):
+    add_job(tmp_path, "Acme", "Engineer", DESCRIPTION, url="https://jobs.lever.co/acme/1")
+    assert add_job(tmp_path, "Acme", "Engineer", DESCRIPTION, url="https://jobs.lever.co/acme/2").slug == "acme-engineer-2"
+    saved(tmp_path, ("Globex", "Backend Engineer"))
+
+    assert find_job(tmp_path, "acme-engineer").name == "acme-engineer"
+    assert find_job(tmp_path, "backend engineer").name == "globex-backend-engineer"
 
 
 def test_the_job_list_gives_the_score_career_ops_gave_a_job(tmp_path):

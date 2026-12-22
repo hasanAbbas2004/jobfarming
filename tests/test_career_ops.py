@@ -555,6 +555,36 @@ def test_a_job_the_tracker_lists_twice_is_imported_once_and_the_second_row_says_
     assert state(root, "acme-backend-engineer")["status"] == "Applied"
 
 
+def test_two_rows_naming_one_posting_under_different_names_are_one_job_and_the_second_says_so(root, career_ops):
+    add_report(career_ops, "006-vandelay.md", "https://job-boards.greenhouse.io/vandelay/jobs/777")
+    add_report(career_ops, "007-vandelay.md", "https://boards.greenhouse.io/vandelay/jobs/777?gh_src=x")
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay | Importer | 4.0/5 | Evaluated | ❌ | [006](../reports/006-vandelay.md) |  |")
+    add_row(career_ops, "| 7 | 2026-11-07 | Vandelay Industries | Latex Importer | 4.0/5 | Evaluated | ❌ | [007](../reports/007-vandelay.md) |  |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [job.slug for job in report.imported if job.slug.startswith("vandelay")] == ["vandelay-importer"]
+    assert not (jobs_folder(root) / "vandelay-industries-latex-importer").exists()
+    assert [(row.row, row.reason) for row in report.skipped] == [
+        ("7", "the same job as row 6 (the same posting), imported as vandelay-importer")]
+
+
+@pytest.mark.parametrize("cell, report_line, score", [
+    ("**5/5**", "", 5.0),
+    ("N/A", "**Score:** 3.6/5\n", 3.6),
+    ("6/5", "", None),
+    ("4.5 / 5", "", 4.5),
+])
+def test_career_ops_scores_are_read_as_it_writes_them_and_one_over_5_is_none(root, career_ops, cell, report_line, score):
+    (career_ops / "reports" / "006-vandelay.md").write_text(f"# Evaluation\n\n{report_line}\n## Job Description\n\nText.\n",
+                                                            encoding="utf-8")
+    add_row(career_ops, f"| 6 | 2026-11-06 | Vandelay | Importer | {cell} | Evaluated | ❌ | [006](../reports/006-vandelay.md) |  |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "vandelay-importer").get("career_ops_score") == score
+
+
 def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_it(root, career_ops):
     from jobfarming.jobs import FIT_REPORT, record_output
 
@@ -728,6 +758,19 @@ def test_a_career_ops_filter_is_reported_only_while_its_preference_isnt_set(root
     assert _by_name(report) == {"titles to leave out": ["Clinical"]}  # an empty list isn't set
 
 
+@pytest.mark.parametrize("portals, reported", [
+    ("max_posting_age_days: 0\n", {}),
+    ("experience_filter: {enabled: true}\n", {"years of experience": ["4, plus 1 to stretch"]}),  # career-ops' default stretch
+])
+def test_a_posting_age_of_0_is_not_reported_and_experience_without_a_stretch_has_career_ops_default(root, career_ops, portals, reported):
+    (career_ops / "config").mkdir(exist_ok=True)
+    (career_ops / "config" / "profile.yml").write_text("candidate:\n  years_of_experience: 4\n", encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
+
+    assert _by_name(report) == reported
+
+
 def test_an_experience_filter_turned_off_is_not_reported(root, career_ops):
     portals = PORTALS.replace("enabled: true, stretch_years: 0", "enabled: false, stretch_years: 0")
 
@@ -791,12 +834,14 @@ def test_a_waiting_posting_without_a_company_or_role_is_listed_not_lost(root, ca
 
 
 def test_a_companies_or_pipeline_file_that_cant_be_written_is_noted_and_the_imported_jobs_are_still_reported(root, career_ops, monkeypatch):
-    import jobfarming.search.scan
+    replace = os.replace
 
-    def locked(path, data):
-        raise PermissionError(13, "Permission denied", str(path))
+    def locked(source, target):  # the disk refuses the two files, as a locked or read-only file would
+        if Path(target).name in ("companies.yaml", "pipeline.yaml"):
+            raise PermissionError(13, "Permission denied", str(target))
+        replace(source, target)
 
-    monkeypatch.setattr(jobfarming.search.scan, "write_yaml", locked)
+    monkeypatch.setattr("jobfarming.basics.os.replace", locked)
 
     report = import_career_ops(root, with_search(career_ops), today=TODAY)
 

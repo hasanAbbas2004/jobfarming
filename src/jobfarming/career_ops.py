@@ -413,8 +413,10 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             reports.append((report_file, job))
             report_of[job.slug] = num
         if job.slug in imported_rows:
-            same = f"the same job as row {imported_rows[job.slug]} (the same company and role), imported as {job.slug}"
-            report.skipped.append(Skipped(num, row["company"], row["role"], same if load_job(job.folder).get("status") == status
+            saved = load_job(job.folder)
+            why = "the same company and role" if same_job(saved["company"], saved["role"]) == _name_key(row) else "the same posting"
+            same = f"the same job as row {imported_rows[job.slug]} ({why}), imported as {job.slug}"
+            report.skipped.append(Skipped(num, row["company"], row["role"], same if saved.get("status") == status
                                           else f"{same}. It is {status} in this row: if that is where it stands now, run "
                                                f"`uv run jobfarming status {job.slug} {status}`"))
             continue
