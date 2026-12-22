@@ -594,7 +594,17 @@ def test_a_company_already_tracked_is_left_as_it_is_and_the_file_keeps_its_comme
     text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
     assert text.startswith("# my list\n- {name: ACME Inc, board: https://jobs.ashbyhq.com/ACME}\n")
     assert report.companies_tracked == ["Globex"]
-    assert ("Acme", "already tracked as ACME Inc") in report.companies_left
+    assert ("Acme", "already tracked as ACME Inc") in report.companies_left  # under another name, so still said
+
+
+def test_a_company_already_tracked_under_the_same_name_is_only_counted(root, career_ops):
+    import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert report.companies_tracked == []
+    assert report.companies_already_tracked == 2
+    assert not any(name in ("Acme", "Globex") for name, _ in report.companies_left)
 
 
 def test_postings_waiting_in_career_ops_inbox_go_to_the_pipeline_checked_by_the_search_filters(root, career_ops):

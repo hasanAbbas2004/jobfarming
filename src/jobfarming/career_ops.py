@@ -288,6 +288,7 @@ class ImportReport:
     companies_tracked: list[str] = field(default_factory=list)
     companies_left: list[tuple[str, str]] = field(default_factory=list)  # (company, why it isn't tracked)
     companies_disabled: int = 0  # turned off in career-ops, so left out
+    companies_already_tracked: int = 0  # tracked already under the same name, as by an earlier import
     inbox: list = field(default_factory=list)  # postings from career-ops' inbox added to the pipeline (scan.Found)
     inbox_left: list[str] = field(default_factory=list)  # links of waiting postings without a company or role, to add by hand
     career_ops_filters: dict[str, list[str]] = field(default_factory=dict)  # for the user to set, never copied
@@ -371,7 +372,9 @@ def _import_search(root: Path, folder: Path, report: ImportReport, today: date) 
     wanted = _companies(portals.get("tracked_companies"), report)
     try:
         report.companies_tracked, left = track_companies(root, wanted)
-        report.companies_left = left + report.companies_left
+        again = [(name, why) for name, why in left if why == f"already tracked as {name}"]  # from an earlier import: only counted
+        report.companies_already_tracked = len(again)
+        report.companies_left = [entry for entry in left if entry not in again] + report.companies_left
     except ScanError as e:
         report.notes.append(f"No company was brought over: {e}")
     except OSError as e:

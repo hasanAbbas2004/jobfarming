@@ -1980,6 +1980,24 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
     assert "[FAIL]" in out and "JSON" in out, out
 
 
+def test_importing_again_counts_the_companies_already_tracked_instead_of_listing_each(tmp_path, monkeypatch, capsys):
+    from test_career_ops import with_search
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    with_search(source)
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    assert main(["import-career-ops", str(source)]) == 0
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "[NOTE] 2 companies career-ops scans were already tracked." in out
+    assert not any(line.startswith(("[LEFT] Acme:", "[LEFT] Globex:", "[TRACK] Now tracking")) for line in out)
+    assert "[LEFT] Acme again: already tracked as Acme" in out  # another name for the same board, so still said
+
+
 def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
     from test_career_ops import with_search
 
@@ -1997,6 +2015,7 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     assert ("[LEFT] Initech: its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from "
             "there to add it") in out
     assert "[NOTE] 1 company turned off in career-ops was left out." in out
+    assert not any("already tracked" in line for line in out)
     assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
             "`/jobfarming scan` shows them.") in out
     assert ("[NOTE] career-ops' search filters weren't copied, since they're your settings: title keywords: Product Manager, AI; "
