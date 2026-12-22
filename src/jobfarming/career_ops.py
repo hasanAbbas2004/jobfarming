@@ -4,6 +4,7 @@ to the pipeline. Profile facts and search settings are never taken from career-o
 
 import re
 import shutil
+from collections import Counter
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import date
@@ -12,8 +13,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
-from jobfarming.basics import is_number, iso_day
-from jobfarming.fetch import one_line
+from jobfarming.basics import is_number, iso_day, one_line
 from jobfarming.jobs import (
     CAREER_OPS_SCORE,
     JobError,
@@ -21,10 +21,28 @@ from jobfarming.jobs import (
     fill_state,
     jobs_folder,
     link_index,
+    list_jobs,
     load_job,
+    posting_key,
     set_status,
     shown_status,
     slug_for,
+)
+from jobfarming.profile import ProfileInvalid, load_profile
+from jobfarming.search import (
+    FEEDS,
+    FeedError,
+    Found,
+    ScanError,
+    add_feed,
+    add_seen,
+    add_to_pipeline,
+    feed_id,
+    filter_result,
+    find_board,
+    passes_filters,
+    same_job,
+    track_companies,
 )
 
 
@@ -418,8 +436,6 @@ def _noted(report: ImportReport, failed: str, file: str, error: type[Exception])
 
 def _import_search(root: Path, folder: Path, inbox: str | None, report: ImportReport, today: date) -> None:
     """The companies career-ops scans, its search filters (reported only) and the postings waiting in its inbox."""
-    from jobfarming.scan import ScanError, add_to_pipeline, track_companies
-
     portals = _portals(folder, report)
     wanted = _companies(portals.get("tracked_companies"), report)
     with _noted(report, "No company was brought over", "data/companies.yaml", ScanError):
@@ -500,8 +516,6 @@ def _yaml_dict(path: Path) -> dict | None:
 
 def _feeds(root: Path, entries, report: ImportReport) -> None:
     """Read each job feed career-ops has turned on, if jobfarming reads it; the rest go in the report, with why."""
-    from jobfarming.feeds import FEEDS, FeedError, add_feed, feed_id
-
     with _noted(report, "No job feed was brought over", "data/feeds.yaml", FeedError):  # and none after it
         for entry in entries if isinstance(entries, list) else []:
             if not isinstance(entry, dict) or entry.get("enabled") is False or not isinstance(entry.get("name"), str):
@@ -549,8 +563,6 @@ def _portals(folder: Path, report: ImportReport) -> dict:
 
 def _companies(entries, report: ImportReport) -> list[tuple[str, str]]:
     """Each enabled company with a board on a job system jobfarming reads, as (name, link). The rest go in the report, with why."""
-    from jobfarming.job_systems import find_board
-
     wanted = []
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), (str, int)):
@@ -584,8 +596,6 @@ def _inbox_lines(inbox: str, waiting: bool) -> list[re.Match]:
 
 
 def _name_key(row: dict):
-    from jobfarming.scan import same_job
-
     return same_job(row.get("company"), row.get("role"))
 
 
@@ -593,10 +603,6 @@ def _inbox_links(inbox: str, history: str, rows: list[dict]) -> dict:
     """The link career-ops gives each company and role, in its inbox (`- [x] link | company | role`) or its scan history
     (data/scan-history.tsv: link, ..., title, company), when it gives one posting only and the tracker has one row for
     it: a link that might be another posting's is never guessed."""
-    from collections import Counter
-
-    from jobfarming.jobs import posting_key
-
     found_at = []  # (link, company, role)
     for found in _inbox_lines(inbox, waiting=False):
         cells = [one_line(cell) for cell in found[3].split("|")[1:]] + ["", ""]
@@ -614,8 +620,6 @@ def _inbox_links(inbox: str, history: str, rows: list[dict]) -> dict:
 def _seen(root: Path, text: str | None, report: ImportReport) -> None:
     """Keep the postings career-ops' scans had found (`text`, its data/scan-history.tsv) as seen, so a scan never lists them
     as new."""
-    from jobfarming.scan import ScanError, add_seen
-
     if text == "":
         return
     if text is None:
@@ -629,10 +633,6 @@ def _seen(root: Path, text: str | None, report: ImportReport) -> None:
 
 def _inbox(text: str | None, root: Path, today: date, report: ImportReport) -> list:
     """The postings still waiting in career-ops' inbox (`text`, its data/pipeline.md), checked by the search filters."""
-    from jobfarming.filters import filter_result, passes_filters
-    from jobfarming.profile import ProfileInvalid, load_profile
-    from jobfarming.scan import Found
-
     if text is None:
         report.notes.append("career-ops' data/pipeline.md isn't saved as UTF-8, so its postings weren't brought over: save it as UTF-8, "
                             "then import again.")
@@ -713,8 +713,6 @@ def _keep_files(root: Path, folder: Path, reports: list, report: ImportReport) -
     """Copy into each job's folder its report (career-ops-report.md) and what was sent for it, from career-ops'
     output/applied/<Company>/ (into sent/). A file already there is never replaced; what can't be matched to one job
     is listed with where it is."""
-    from jobfarming.jobs import list_jobs
-
     for source, job in reports:
         _keep(source, job.folder, "career-ops-report.md", report)
     applied = folder / "output" / "applied"

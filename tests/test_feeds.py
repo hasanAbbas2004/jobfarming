@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.feeds import FEEDS, FeedError, add_feed, read_feed
-from jobfarming.fetch import Board, BoardFailure
 from jobfarming.jobs import add_job
-from jobfarming.scan import scan
+from jobfarming.search.feeds import FEEDS, FeedError, add_feed, read_feed
+from jobfarming.search.fetch import Board, BoardFailure
+from jobfarming.search.scan import scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "feeds"
 

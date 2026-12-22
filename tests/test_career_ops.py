@@ -741,12 +741,12 @@ def test_a_waiting_posting_without_a_company_or_role_is_listed_not_lost(root, ca
 
 
 def test_a_companies_or_pipeline_file_that_cant_be_written_is_noted_and_the_imported_jobs_are_still_reported(root, career_ops, monkeypatch):
-    import jobfarming.scan
+    import jobfarming.search.scan
 
     def locked(path, data):
         raise PermissionError(13, "Permission denied", str(path))
 
-    monkeypatch.setattr(jobfarming.scan, "write_yaml", locked)
+    monkeypatch.setattr(jobfarming.search.scan, "write_yaml", locked)
 
     report = import_career_ops(root, with_search(career_ops), today=TODAY)
 

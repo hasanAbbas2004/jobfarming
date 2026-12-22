@@ -5,8 +5,9 @@ from html import escape
 from pathlib import Path
 
 from jobfarming.profile import Contact
+from jobfarming.search import web_address
 
-TEMPLATES = Path(__file__).parent / "templates"
+TEMPLATES = Path(__file__).parents[1] / "templates"
 
 
 def _text(line) -> str:
@@ -141,8 +142,6 @@ def render_fit_report(report: dict, company: str, role: str, url: str | None = N
     """A checked fit report as one HTML page to read in a browser: verdict first, then each requirement. Links to the
     posting when `url` is a web address (never a `javascript:` or other link from a hand-edited state file). `reasons`
     gives, by preference, why a search filter failed, shown with its deal-breaker."""
-    from jobfarming.fetch import web_address
-
     link = web_address(url) if isinstance(url, str) else None
     posting = f'<p class="posting"><a href="{escape(link, quote=True)}">Open the job</a></p>\n' if link else ""
     verdict = escape(str(report.get("verdict", "")))

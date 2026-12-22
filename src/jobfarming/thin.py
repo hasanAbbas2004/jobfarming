@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from jobfarming.documents import has_count
 from jobfarming.profile import Entry, Preferences, Profile
-from jobfarming.trace import has_count
 
 JUDGED_BY = ("target_roles", "locations", "min_salary", "work_authorization")  # what a job is compared with
 # The search filters a scan applies on its own: title_keywords and blocked_companies are for some users only.

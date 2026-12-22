@@ -5,9 +5,9 @@ Both hold two kinds of text: lines about the user, each citing the profile and c
 can back and the page marks as unchecked. In a mock summary the user's answers are kept in their own words and the feedback
 is advice, so neither is checked; a better answer is something the user may say about themselves, so each of its lines is."""
 
-from jobfarming.fit import gaps
+from jobfarming.documents.fit import gaps
+from jobfarming.documents.trace import Line, Result, as_line, check_lines
 from jobfarming.profile import Profile
-from jobfarming.trace import Line, Result, as_line, check_lines
 
 
 class CoachingCheck:

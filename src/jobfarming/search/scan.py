@@ -16,13 +16,13 @@ from urllib.parse import urlsplit
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from jobfarming import fetch
-from jobfarming.basics import at_line, write_atomic
-from jobfarming.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
-from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
-from jobfarming.filters import OWN_REASON, company_key, filter_result, passes_filters
-from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
+from jobfarming.basics import at_line, one_line, write_atomic
 from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, write_yaml
+from jobfarming.search import fetch
+from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
+from jobfarming.search.fetch import BoardFailure, Opener, patient, read_board
+from jobfarming.search.filters import OWN_REASON, company_key, filter_result, passes_filters
+from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 
 
 class ScanError(Exception):

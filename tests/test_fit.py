@@ -2,7 +2,7 @@ import textwrap
 
 import pytest
 
-from jobfarming.fit import check_fit
+from jobfarming.documents.fit import check_fit
 from jobfarming.profile import load_profile
 
 EXPERIENCE = """\

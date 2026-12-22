@@ -18,7 +18,7 @@ from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 
 from jobfarming.basics import at_line, is_number, write_atomic
-from jobfarming.filters import title_word
+from jobfarming.search import title_word
 
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 

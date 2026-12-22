@@ -99,9 +99,9 @@ def _parse_json(text: str):
 def _load_checked(root: Path, file: str, rendering: bool = False):
     """The document in `file` and its trace results, or None after printing what's wrong and how to fix it.
     With `rendering`, a document that itself is broken also loses the files rendered from it before."""
+    from jobfarming.documents.trace import check_document
     from jobfarming.jobs import JobError, load_job
     from jobfarming.profile import ProfileInvalid, load_profile
-    from jobfarming.trace import check_document
 
     path = _user_path(root, file)
     try:
@@ -303,8 +303,8 @@ def _trace(root: Path, file: str) -> int:
 
 
 def _render(root: Path, file: str) -> int:
+    from jobfarming.documents.render import render_answers, render_cover_letter, render_cv
     from jobfarming.jobs import record_output
-    from jobfarming.render import render_answers, render_cover_letter, render_cv
 
     if Path(file).suffix.lower() != ".json":
         print(f"[FAIL] {file} should be the document, a .json file. What is rendered from it is written next to it.")
@@ -359,7 +359,7 @@ def _print_pdf(html: str, page: Path) -> int:
 
 def _print_lengths(document: dict) -> None:
     """The length of each answer as it will be pasted: forms often set a limit in words or characters."""
-    from jobfarming.fetch import one_line
+    from jobfarming.basics import one_line
 
     for item in document["answers"]:
         answer = "\n\n".join(line["text"] for line in item["answer"])
@@ -367,8 +367,8 @@ def _print_lengths(document: dict) -> None:
 
 
 def _check_import(root: Path) -> int:
+    from jobfarming.documents.trace import check_source
     from jobfarming.profile import ProfileInvalid, load_profile, profile_folder
-    from jobfarming.trace import check_source
 
     if not any(profile_folder(root).glob("*.yaml")):
         print(NO_PROFILE)
@@ -430,7 +430,7 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         return 1
     company, role = company or names.get("company"), role or names.get("role")
     if url is not None:
-        from jobfarming.fetch import Closed, Fetched, fetch_job, posting_link
+        from jobfarming.search import Closed, Fetched, fetch_job, posting_link
 
         if not url.strip():
             print("[FAIL] The link is empty. Give the link to one job posting.")
@@ -462,7 +462,7 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
             print(f"[FAIL] {path} is empty. Save the job description in it first.")
             return 1
         if link and link.strip():
-            from jobfarming.fetch import web_address
+            from jobfarming.search import web_address
 
             url = web_address(link)
             if url is None:
@@ -500,8 +500,8 @@ def _already_saved(job) -> int:
 
 
 def _check_open(root: Path, job: str) -> int:
-    from jobfarming.fetch import Closed, Open, check_open
     from jobfarming.jobs import JobError, find_job, load_job, record_check
+    from jobfarming.search import Closed, Open, check_open
 
     try:
         folder = find_job(root, job)
@@ -621,9 +621,9 @@ JOB_FILES_UNREADABLE = ("files in {folder} ({e}). Close them if they're open in 
 def _filters(root: Path, job: str) -> int:
     import json
 
-    from jobfarming.filters import passes_filters
     from jobfarming.jobs import load_job
     from jobfarming.profile import load_profile
+    from jobfarming.search.filters import passes_filters
 
     opened = _open_job(root, job, lambda folder: (load_job(folder), _description(folder), load_profile(root)),
                        "Add the job again with add-job, pasting its description.",
@@ -643,11 +643,11 @@ def _filters(root: Path, job: str) -> int:
 
 
 def _fit(root: Path, job: str) -> int:
-    from jobfarming.filters import passes_filters
-    from jobfarming.fit import check_fit
+    from jobfarming.documents.fit import check_fit
+    from jobfarming.documents.render import render_fit_report
     from jobfarming.jobs import FIT_REPORT, load_job, record_output
     from jobfarming.profile import load_profile
-    from jobfarming.render import render_fit_report
+    from jobfarming.search.filters import passes_filters
 
     opened = _open_job(root, job, lambda folder: ((folder / "fit.json").read_bytes(), _description(folder), load_job(folder),
                                                   load_profile(root)),
@@ -700,12 +700,12 @@ def _json_object(content: bytes | None) -> dict | None:
 
 
 def _prep(root: Path, job: str) -> int:
-    from jobfarming.coaching import check_prep
-    from jobfarming.filters import passes_filters
-    from jobfarming.fit import check_requirements, unlisted_deal_breakers
+    from jobfarming.documents.coaching import check_prep
+    from jobfarming.documents.fit import check_requirements, unlisted_deal_breakers
+    from jobfarming.documents.render import render_prep
     from jobfarming.jobs import load_job, record_output
     from jobfarming.profile import load_profile
-    from jobfarming.render import render_prep
+    from jobfarming.search.filters import passes_filters
 
     opened = _open_job(root, job, lambda folder: (load_job(folder), load_profile(root), _description(folder),
                                                   _bytes_if_there(folder / "fit.json"), _bytes_if_there(folder / "prep.json")),
@@ -789,7 +789,7 @@ def _log(root: Path, file: str) -> int:
 
 
 def _log_preference(root: Path, file: str, logged: dict) -> int:
-    from jobfarming.fetch import one_line
+    from jobfarming.basics import one_line
     from jobfarming.profile import LOGGED_PREFERENCES, AlreadyThere, ProfileInvalid
 
     key = next(k for k in LOGGED_PREFERENCES if k in logged)
@@ -843,10 +843,10 @@ MOCK_FILE = re.compile(r"mock-(\d{4}-\d\d-\d\d)(?:-\d+)?\.json")  # one file for
 def _mock(root: Path, file: str) -> int:
     from datetime import date
 
-    from jobfarming.coaching import check_mock
+    from jobfarming.documents.coaching import check_mock
+    from jobfarming.documents.render import render_mock
     from jobfarming.jobs import JobError, find_job, load_job, record_output
     from jobfarming.profile import ProfileInvalid, load_profile
-    from jobfarming.render import render_mock
 
     path = _user_path(root, file)
     named = MOCK_FILE.fullmatch(path.name)
@@ -894,7 +894,7 @@ def _mock(root: Path, file: str) -> int:
 
 
 def _add_company(root: Path, link: str, name: str | None) -> int:
-    from jobfarming.scan import BoardFailure, ScanError, add_company
+    from jobfarming.search.scan import BoardFailure, ScanError, add_company
 
     try:
         tracked = add_company(root, link, name)
@@ -918,7 +918,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
 
 
 def _add_feed(root: Path, name: str) -> int:
-    from jobfarming.feeds import FEEDS, FeedError, add_feed
+    from jobfarming.search.feeds import FEEDS, FeedError, add_feed
 
     try:
         fid, added = add_feed(root, name)
@@ -939,7 +939,7 @@ def _add_feed(root: Path, name: str) -> int:
 
 def _scan(root: Path) -> int:
     from jobfarming.profile import ProfileInvalid
-    from jobfarming.scan import ScanError, scan
+    from jobfarming.search.scan import ScanError, scan
 
     try:
         report = scan(root, reading=lambda what: print(f"Reading {what}...", flush=True))
@@ -984,8 +984,8 @@ def _split(found: list) -> tuple[int, int]:
 
 
 def _import_career_ops(root: Path, path: str) -> int:
+    from jobfarming.basics import one_line
     from jobfarming.career_ops import CareerOpsError, import_career_ops
-    from jobfarming.fetch import one_line
 
     try:
         report = import_career_ops(root, Path(path))
@@ -1031,7 +1031,7 @@ def _import_career_ops(root: Path, path: str) -> int:
 
 def _print_kept(report) -> None:
     """The files copied from career-ops into job folders (each job's report and what was sent), and those left where they are."""
-    from jobfarming.fetch import one_line
+    from jobfarming.basics import one_line
 
     if report.kept:
         by_job = {}
@@ -1046,7 +1046,7 @@ def _print_kept(report) -> None:
 
 def _print_search(report) -> None:
     """What the import brought over of career-ops' search: the companies it scans and the postings waiting in its inbox."""
-    from jobfarming.fetch import one_line
+    from jobfarming.basics import one_line
 
     tracked = report.companies_tracked
     if tracked:

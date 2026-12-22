@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobfarming.coaching import check_prep
+from jobfarming.documents.coaching import check_prep
 from jobfarming.profile import load_profile
 
 EXPERIENCE = """\

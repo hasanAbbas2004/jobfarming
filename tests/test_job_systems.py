@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.fetch import (
+from jobfarming.jobs import posting_key
+from jobfarming.search.fetch import (
     BoardFailure,
     Closed,
     Fetched,
@@ -21,9 +22,8 @@ from jobfarming.fetch import (
     open_board,
     read_board,
 )
-from jobfarming.filters import over_limit, years_required
-from jobfarming.jobs import posting_key
-from jobfarming.scan import add_company, scan
+from jobfarming.search.filters import over_limit, years_required
+from jobfarming.search.scan import add_company, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "systems"
 
@@ -484,9 +484,9 @@ def test_a_scan_asks_again_after_a_pause_when_a_job_system_says_it_is_asked_too_
 def test_one_posting_is_asked_for_again_after_a_pause_when_its_system_is_busy(monkeypatch):
     """Workday refuses a request that comes right after another, such as adding a job just after a scan."""
     waits, url = [], f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
-    monkeypatch.setattr("jobfarming.fetch.time.sleep", waits.append)
+    monkeypatch.setattr("jobfarming.search.fetch.time.sleep", waits.append)
     answers = [(429, b""), saved("workday-posting.json")]
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: answers.pop(0))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: answers.pop(0))
 
     assert check_open(url) == Open()
     assert waits == [10.0]

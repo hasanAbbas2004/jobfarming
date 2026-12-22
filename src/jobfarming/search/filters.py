@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from jobfarming.basics import iso_day, whole_words
+from jobfarming.search.job_systems import html_to_text
 
 WORD_NUMBERS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -200,7 +201,6 @@ def _lines(text: str) -> list[tuple[str, bool]]:
     """Each non-empty line, without its list marker, and whether it was a list item. A marker alone on its line (an
     item whose text starts the next line) makes the next line the item."""
     if _MARKUP.search(text or ""):  # not any `<word>`: `Map<String>` or `<jobs@acme.example>` is plain text
-        from jobfarming.job_systems import html_to_text
         text = html_to_text(text)
     lines, marker = [], False
     for raw in re.split(r"\r?\n", re.sub(r"[^\S\r\n]+", " ", (text or "").replace("’", "'").replace("‘", "'"))):

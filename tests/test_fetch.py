@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.fetch import Closed, Fetched, NotSupported, Unreadable, fetch_job
+from jobfarming.search.fetch import Closed, Fetched, NotSupported, Unreadable, fetch_job
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fetch"
 

@@ -2,6 +2,7 @@
 
 import os
 import re
+import unicodedata
 from datetime import date
 from pathlib import Path
 
@@ -31,6 +32,18 @@ def at_line(error) -> str:
     """Where a YAML error is, ` at line 3`, or '' when the parser doesn't say."""
     mark = getattr(error, "problem_mark", None)
     return f" at line {mark.line + 1}" if mark else ""
+
+
+_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x1f\x7f-\x9f]")
+
+
+def one_line(text) -> str:
+    """Board text as one plain line: no line breaks, terminal escapes or other control characters, so a title can't pass for
+    a line of jobfarming's own output or be shown in another order."""
+    if not isinstance(text, str):
+        return ""
+    visible = "".join(c for c in text if unicodedata.category(c) != "Cf")  # zero-width and text-direction characters
+    return " ".join(_ESCAPE.sub(" ", visible).split())
 
 
 def write_atomic(path: Path, content: bytes) -> None:

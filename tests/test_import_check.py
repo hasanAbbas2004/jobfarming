@@ -2,8 +2,8 @@ import textwrap
 
 import pytest
 
+from jobfarming.documents.trace import Unsupported, check_source
 from jobfarming.profile import load_profile
-from jobfarming.trace import Unsupported, check_source
 
 CV = """\
 MAYA LIN

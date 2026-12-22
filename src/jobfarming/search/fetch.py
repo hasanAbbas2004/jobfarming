@@ -13,7 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from jobfarming.job_systems import (
+from jobfarming.basics import one_line
+from jobfarming.search.job_systems import (
     BoardAt,
     Closed,
     Gone,
@@ -23,14 +24,9 @@ from jobfarming.job_systems import (
     Unreadable,
     find_board,
     find_posting,
-    one_line,
-    posting_link,
     system_names,
-    web_address,
     with_meta,
 )
-
-__all__ = ["Closed", "Posting", "Unreadable", "one_line", "posting_link", "web_address"]  # used through this module too
 
 Opener = Callable[..., tuple[int, bytes]]
 """Called with an address, sends one GET request and returns (HTTP status, body); called with an address and a body, POSTs that

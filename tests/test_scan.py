@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.fetch import Board, BoardFailure, TooLarge, read_board
 from jobfarming.jobs import add_job
-from jobfarming.scan import ScanError, scan
+from jobfarming.search.fetch import Board, BoardFailure, TooLarge, read_board
+from jobfarming.search.scan import ScanError, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scan"
 SYSTEMS = "Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR or Gem"
@@ -648,7 +648,7 @@ def test_a_scan_asks_once_more_when_a_board_stops_answering_partway(tmp_path):
 
 def test_a_whole_board_may_be_larger_and_slower_than_one_posting(monkeypatch):
     asked = []
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, **limits: asked.append(limits) or saved("lever-board.json"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, **limits: asked.append(limits) or saved("lever-board.json"))
 
     read_board("https://jobs.lever.co/palantir")
 

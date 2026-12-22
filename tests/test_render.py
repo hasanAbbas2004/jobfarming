@@ -2,8 +2,8 @@ import re
 
 import pytest
 
+from jobfarming.documents.render import render_answers, render_cover_letter, render_cv, render_fit_report, render_prep
 from jobfarming.profile import Contact, Link
-from jobfarming.render import render_answers, render_cover_letter, render_cv, render_fit_report, render_prep
 
 CONTACT = Contact(
     name="Maya Lin",

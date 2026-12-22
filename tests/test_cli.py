@@ -376,7 +376,7 @@ FETCH_FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures" / "fet
 def answer_with(monkeypatch, name, status=200):
     """The job systems' API answers every request with a saved response (the network is the only thing replaced)."""
     body = (FETCH_FIXTURES / name).read_bytes()
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: (status, body))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: (status, body))
 
 
 def test_add_job_from_a_greenhouse_link_saves_the_fetched_posting_and_its_link(tmp_path, monkeypatch, capsys):
@@ -520,7 +520,7 @@ def test_check_open_without_a_checkable_link_says_to_check_by_hand_and_changes_n
     root = repo(tmp_path, monkeypatch)
     folder = saved_job(root, url=url)
     before = (folder / "state.yaml").read_bytes()
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("no request should be sent"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: pytest.fail("no request should be sent"))
     capsys.readouterr()
 
     assert main(["check-open", str(folder)]) == 1
@@ -539,7 +539,7 @@ def test_check_open_on_a_folder_that_is_not_a_job_says_how_to_fix_it(tmp_path, m
 def test_add_job_from_a_pasted_description_keeps_the_link_it_was_read_from(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     (root / "data" / "jobs" / "_pasted.txt").write_text("We need Python.\n", encoding="utf-8")
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("a link given with a description is not fetched"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: pytest.fail("a link given with a description is not fetched"))
 
     assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Globex", "--role", "Dev",
                  "--link", "careers.globex.com/jobs/42"]) == 0
@@ -561,7 +561,7 @@ ASHBY_LINK = "https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b
 def board_without_the_job(monkeypatch):
     board = json.loads((FETCH_FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
     board["jobs"] = board["jobs"][1:]
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: (200, json.dumps(board).encode()))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: (200, json.dumps(board).encode()))
 
 
 def test_a_job_added_from_its_link_is_noted_open_and_an_ashby_job_dropped_from_its_board_later_is_closed(tmp_path, monkeypatch, capsys):
@@ -692,7 +692,7 @@ def test_check_open_on_a_broken_or_mistyped_job_says_how_to_fix_it(tmp_path, mon
 def test_add_job_from_the_link_of_a_saved_job_reuses_it_without_asking_for_the_company(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     folder = saved_job(root, url="https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd")
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("a saved job is not fetched again"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: pytest.fail("a saved job is not fetched again"))
     capsys.readouterr()
 
     assert main(["add-job", "--url", "jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply"]) == 0
@@ -985,8 +985,8 @@ def boards(monkeypatch, *answers):
         status, name = queue.pop(0)
         return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
 
-    monkeypatch.setattr("jobfarming.fetch._urlopen", opener)
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
     return asked
 
 
@@ -998,8 +998,8 @@ def boards_by_system(monkeypatch, **answers):
         status, name = next(queue for system, queue in queues.items() if system in url).pop(0)
         return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
 
-    monkeypatch.setattr("jobfarming.fetch._urlopen", opener)
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
 
 
 def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypatch, capsys):
@@ -1068,8 +1068,8 @@ def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys
     (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://globex.wd5.myworkdayjobs.com/Careers}\n", encoding="utf-8")
     page = json.dumps({"total": 40, "jobPostings": [{"title": "Dev", "externalPath": "/job/Lisbon/Dev_JR1"}] * 20}).encode()
     answers = [(200, page), (503, b"")]
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, data, **limits: answers.pop(0))
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, data, **limits: answers.pop(0))
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
     capsys.readouterr()
 
     assert main(["scan"]) == 0
@@ -1144,7 +1144,7 @@ def test_scan_waits_a_second_between_two_boards_on_the_same_job_system(tmp_path,
         encoding="utf-8")
     boards(monkeypatch, (200, "greenhouse-board.json"), (200, "greenhouse-board.json"))
     slept = []
-    monkeypatch.setattr("jobfarming.scan.time.sleep", slept.append)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", slept.append)
 
     assert main(["scan"]) == 0
     assert slept == [1.0]
@@ -2166,9 +2166,9 @@ def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_
 
 def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(tmp_path, monkeypatch, capsys):
     repo(tmp_path, monkeypatch)
-    monkeypatch.setattr("jobfarming.fetch._urlopen",
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen",
                         lambda url, *a, **k: (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes()))
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda s: None)
     capsys.readouterr()
 
     assert main(["add-feed", "Remotive"]) == 0
@@ -2209,8 +2209,8 @@ def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path,
     data = _json.loads((Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_text(encoding="utf-8"))
     data["jobs"] = data["jobs"][:1]
     data["jobs"][0]["candidate_required_location"] = ""
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: (200, _json.dumps(data).encode()))
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: (200, _json.dumps(data).encode()))
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda s: None)
     assert main(["add-feed", "remotive"]) == 0
     capsys.readouterr()
 
@@ -2222,12 +2222,12 @@ def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path,
 def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_postings(tmp_path, monkeypatch, capsys):
     remotive = (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes())
     repo(tmp_path, monkeypatch)
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: remotive)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: remotive)
     assert main(["add-feed", "remotive"]) == 0
     assert main(["scan"]) == 0
     assert main(["add-feed", "remoteok"]) == 0
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: (503, b"") if "remoteok" in url else remotive)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: (503, b"") if "remoteok" in url else remotive)
     capsys.readouterr()
 
     assert main(["scan"]) == 1

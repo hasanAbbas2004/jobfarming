@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.fetch import Closed, NotSupported, Open, Unreadable, check_open
+from jobfarming.search.fetch import Closed, NotSupported, Open, Unreadable, check_open
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fetch"
 LEVER = "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd"

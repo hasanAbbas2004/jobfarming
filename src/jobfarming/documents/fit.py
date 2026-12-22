@@ -1,9 +1,9 @@
 import json
 import re
 
-from jobfarming.filters import FilterHit, company_key, passes_filters
+from jobfarming.documents.trace import Line, Result, as_line, check_lines, quoted_in, unbacked
 from jobfarming.profile import STYLE_ONLY, Profile
-from jobfarming.trace import Line, Result, as_line, check_lines, quoted_in, unbacked
+from jobfarming.search import FilterHit, company_key, passes_filters
 
 VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)

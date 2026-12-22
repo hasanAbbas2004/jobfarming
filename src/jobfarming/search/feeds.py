@@ -14,9 +14,10 @@ from urllib.parse import unquote_plus, urlsplit
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedSeq
 
-from jobfarming.fetch import Board, BoardFailure, Opener, TooLarge, open_board
-from jobfarming.job_systems import Posting, html_to_text, one_line
+from jobfarming.basics import one_line
 from jobfarming.jobs import tells_jobs_apart, write_yaml
+from jobfarming.search.fetch import Board, BoardFailure, Opener, TooLarge, open_board
+from jobfarming.search.job_systems import Posting, html_to_text
 
 
 class FeedError(Exception):

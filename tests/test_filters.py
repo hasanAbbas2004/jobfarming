@@ -6,7 +6,7 @@ figure. Preferred-only, skill-only, ceilings, other people's experience and uncl
 
 import pytest
 
-from jobfarming.filters import over_limit, years_required
+from jobfarming.search.filters import over_limit, years_required
 
 # (description, status, gating minimum, confident, display)
 PHRASINGS = [
@@ -254,7 +254,7 @@ DESCRIPTION = "Requirements:\n- 5+ years of experience in program management.\n-
 
 
 def test_a_blocked_company_or_too_many_years_fails_and_forces_skip_with_the_reason_and_the_jobs_words():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Initech", "role": "Program Manager", "description": DESCRIPTION}
     prefs = preferences(max_years_required=3, blocked_companies=[{"name": "initech, inc.", "reason": "The process was a mess"}])
 
@@ -270,7 +270,7 @@ def test_a_blocked_company_or_too_many_years_fails_and_forces_skip_with_the_reas
 
 
 def test_a_title_without_your_keywords_is_only_a_warning_and_no_filters_set_passes_everything():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Senior Data Engineer", "description": DESCRIPTION}
 
     ok, hits = passes_filters(job, preferences(title_keywords=["product", "program"], max_years_required=5))
@@ -292,13 +292,13 @@ def test_a_title_without_your_keywords_is_only_a_warning_and_no_filters_set_pass
     ("AT&T", "AT and T"),
 ])
 def test_a_blocked_company_matches_whatever_its_case_accents_spacing_punctuation_or_legal_suffix(blocked, company):
-    from jobfarming.filters import company_key
+    from jobfarming.search.filters import company_key
     assert company_key(blocked) == company_key(company)
 
 
 @pytest.mark.parametrize("blocked, company", [("Acme", "Acme Bank"), ("Meta", "Metabase"), ("Co", "Coinbase")])
 def test_a_different_company_is_not_blocked(blocked, company):
-    from jobfarming.filters import company_key
+    from jobfarming.search.filters import company_key
     assert company_key(blocked) != company_key(company)
 
 
@@ -315,7 +315,7 @@ def test_a_different_company_is_not_blocked(blocked, company):
     (["program manager"], "Senior Program Manager", False),
 ])
 def test_a_title_keyword_counts_only_at_the_start_of_a_word(keywords, role, warned):
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     _, hits = passes_filters({"company": "Globex", "role": role, "description": ""}, preferences(title_keywords=keywords))
     assert bool(hits) is warned
 
@@ -325,7 +325,7 @@ def test_a_single_year_is_counted_once():
 
 
 def test_the_blocked_company_counts_once_and_its_reason_ends_with_one_full_stop():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Initech", "role": "Engineer", "description": ""}
     blocked = [{"name": "Initech", "reason": "No."}, {"name": "initech", "reason": "b"}]
 
@@ -340,21 +340,21 @@ def test_the_blocked_company_counts_once_and_its_reason_ends_with_one_full_stop(
     ("Ｉｎｉｔｅｃｈ", "Initech", True),  # full-width letters
 ])
 def test_a_blocked_company_is_matched_on_its_letters(company, blocked, hit):
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": company, "role": "Engineer", "description": ""}
     _, hits = passes_filters(job, preferences(blocked_companies=[{"name": blocked, "reason": "x"}]))
     assert bool(hits) is hit
 
 
 def test_blank_title_keywords_are_ignored():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Data Engineer", "description": ""}
     _, hits = passes_filters(job, preferences(title_keywords=["", "  ", "product"]))
     assert [h.reason for h in hits] == ["The title has none of your title keywords: product."]
 
 
 def test_a_years_limit_of_zero_counts_and_the_quote_is_the_lowest_figures_sentence():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Engineer", "description": "- 2+ years of experience in finance\n- 6+ years of experience in strategy"}
 
     _, zero = passes_filters({**job, "description": "Requirements:\n- 2+ years of experience."}, preferences(max_years_required=0))
@@ -380,7 +380,7 @@ def test_a_years_limit_of_zero_counts_and_the_quote_is_the_lowest_figures_senten
     (["Senior"], "Product Manager", None),
 ])
 def test_a_blocked_title_word_counts_at_the_start_of_a_word_or_as_a_whole_word_with_word_prefix(words, role, says):
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     ok, hits = passes_filters({"company": "Globex", "role": role, "description": ""}, preferences(blocked_title_words=words))
 
     assert ok  # a warning in a fit report: the user chose the job; a scan skips it
@@ -410,7 +410,7 @@ BLOCKED = ["United States", "US", "U.S.", "Europe", "San Francisco", "EU -"]
     ("Remote, Worldwide (US preferred)", None),
 ])
 def test_a_posting_whose_every_place_is_a_blocked_location_and_none_your_regions_is_ruled_out(location, blocked):
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": location}
 
     ok, hits = passes_filters(job, preferences(blocked_locations=BLOCKED, remote_regions=["Worldwide", "EMEA"]))
@@ -422,7 +422,7 @@ def test_a_posting_whose_every_place_is_a_blocked_location_and_none_your_regions
 
 
 def test_a_saved_job_is_checked_by_the_location_lines_its_fetched_description_starts_with():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     description = "Location: Remote - US\nAdditional locations: San Francisco\nTeam: Product\n\nAbout us. Location: anywhere."
     job = {"company": "Globex", "role": "Product Manager", "description": description}
 
@@ -448,7 +448,7 @@ PHRASES = ["US only", "must be based in the US", "US-based candidates"]
     ("Fully remote.", None),
 ])
 def test_a_description_with_a_blocked_location_phrase_and_none_of_your_regions_is_ruled_out(description, says):
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Product Manager", "description": description, "location": "Remote"}
 
     ok, hits = passes_filters(job, preferences(blocked_location_phrases=PHRASES, remote_regions=["Pakistan", "anywhere in the world"]))
@@ -460,7 +460,7 @@ def test_a_description_with_a_blocked_location_phrase_and_none_of_your_regions_i
 
 
 def test_a_blocked_location_phrase_counts_once_and_the_location_filter_on_its_own():
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Product Manager", "description": "US only. Really, US only.", "location": "Remote - US"}
 
     _, hits = passes_filters(job, preferences(blocked_location_phrases=PHRASES, blocked_locations=["US"]))
@@ -479,7 +479,7 @@ def test_a_blocked_location_phrase_counts_once_and_the_location_filter_on_its_ow
 def test_a_posting_older_than_your_limit_is_ruled_out_and_one_without_a_date_never(posted, days):
     from datetime import date
 
-    from jobfarming.filters import passes_filters
+    from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Product Manager", "description": "", "posted": posted}
 
     ok, hits = passes_filters(job, preferences(max_posting_age_days=45), today=date(2026, 12, 22))

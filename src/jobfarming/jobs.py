@@ -17,7 +17,6 @@ from ruamel.yaml.scalarstring import LiteralScalarString
 from ruamel.yaml.tokens import CommentToken
 
 from jobfarming.basics import at_line, is_number, write_atomic
-from jobfarming.job_systems import find_posting, greenhouse_key
 
 
 class JobError(Exception):
@@ -241,6 +240,8 @@ def posting_key(url) -> str:
     host = (parts.hostname or "").lower().removeprefix("www.")
     if parts.scheme.lower() not in ("http", "https") or not host:
         return ""
+    from jobfarming.search import find_posting, greenhouse_key  # here: the search package uses the job store
+
     path = parts.path.rstrip("/")
     if found := find_posting(f"https://{host}{path}"):
         return found[1].key

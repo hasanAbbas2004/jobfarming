@@ -2,8 +2,8 @@ import textwrap
 
 import pytest
 
+from jobfarming.documents.trace import Line, check_document, check_lines
 from jobfarming.profile import load_profile
-from jobfarming.trace import Line, check_document, check_lines
 
 EXPERIENCE = """\
 - id: acme
