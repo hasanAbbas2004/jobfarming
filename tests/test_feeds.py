@@ -79,6 +79,7 @@ def test_a_feeds_posting_keeps_its_text_and_says_the_location_came_from_the_feed
 @pytest.mark.parametrize("link", [
     "https://evil.example/remote-jobs/x", "https://remotive.com.evil.example/x", "http://user@remotive.com/x",
     "https://remotive.com:8443/x", "javascript:alert(1)", "/remote-jobs/x", "https://remotive.com/x y\n[NEW] fake", "",
+    "https://remotive.com/remote-jobs/a b",
 ])
 def test_a_feed_cant_put_a_link_to_anywhere_else_in_the_pipeline(link):
     data = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
@@ -273,3 +274,44 @@ def test_a_feed_listed_twice_is_read_once(tmp_path):
     scan(tmp_path, opener, wait=lambda s: None)
 
     assert opener.asked == ["https://remotive.com/api/remote-jobs"]
+
+
+def asking_for_years(years: int) -> tuple[int, bytes]:
+    """Remotive's answer, with Globex's posting asking for that many years."""
+    data = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
+    data["jobs"][0]["description"] = f"<p>Requirements: {years}+ years of professional experience.</p>"
+    return 200, json.dumps(data).encode()
+
+
+def test_a_feed_posting_that_takes_the_boards_link_is_checked_with_the_boards_text(tmp_path):
+    setup(tmp_path, ["remotive"], preferences="max_years_required: 3\n")
+    scan(tmp_path, answering(asking_for_years(8)), wait=lambda s: None)
+    (tmp_path / "data" / "companies.yaml").write_text("- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n", encoding="utf-8")
+
+    report = scan(tmp_path, by_host(greenhouse_io=(200, json.dumps(COMPANY_BOARD).encode()), remotive_com=asking_for_years(8)),
+                  wait=lambda s: None)
+
+    globex = [e for e in pipeline(tmp_path) if e["company"] == "Globex"]
+    assert [(e["url"], e["filter"], e.get("reason"), e.get("via")) for e in globex] == [
+        ("https://job-boards.greenhouse.io/globex/jobs/7", "passed", None, None)]
+    assert [(f.url, f.location, f.filter, f.via) for f in report.rechecked] == [
+        ("https://job-boards.greenhouse.io/globex/jobs/7", "Lisbon", "passed", None)]
+
+
+def test_a_feed_posting_found_earlier_is_checked_again_with_the_filters_as_they_are_now(tmp_path):
+    setup(tmp_path, ["remotive"], preferences="blocked_companies:\n  - {name: Initech, reason: Not again}\n")
+    scan(tmp_path, answering(saved("remotive.json")), wait=lambda s: None)
+    (tmp_path / "data" / "profile" / "preferences.yaml").write_text("", encoding="utf-8")
+
+    report = scan(tmp_path, answering(saved("remotive.json")), wait=lambda s: None)
+
+    assert [(f.company, f.filter, f.via) for f in report.rechecked] == [("Initech", "passed", "Remotive")]
+    assert [e["filter"] for e in pipeline(tmp_path) if e["company"] == "Initech"] == ["passed"]
+
+
+def test_a_scan_notes_a_feed_read_only_in_part(tmp_path):
+    setup(tmp_path, ["himalayas"])
+
+    report = scan(tmp_path, answering(saved("himalayas-1.json")), wait=lambda s: None)  # always another page
+
+    assert report.partial == [("Himalayas", "Read the newest 100 postings; Himalayas lists more.")]

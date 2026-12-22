@@ -944,7 +944,7 @@ def _scan(root: Path) -> int:
         print(f"{len(report.added)} new posting{'s' if len(report.added) != 1 else ''}: {passed} passed your search filters, and "
               f"{skipped} {'was' if skipped == 1 else 'were'} skipped by them (each with its reason in data/pipeline.yaml).")
     elif report.failed and not report.read:
-        print("No board could be read, so nothing was added.")
+        print("No board or feed could be read, so nothing was added.")
     else:
         print("No new postings since your last scan.")
     if report.rechecked:
@@ -1027,6 +1027,9 @@ def _print_search(report) -> None:
     if report.companies_disabled:
         n = report.companies_disabled
         print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} turned off in career-ops {'were' if n != 1 else 'was'} left out.")
+    if report.companies_already_tracked:
+        n = report.companies_already_tracked
+        print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} career-ops scans {'were' if n != 1 else 'was'} already tracked.")
     if report.inbox:
         n, passed = len(report.inbox), sum(p.filter == "passed" for p in report.inbox)
         print(f"[PIPELINE] {n} posting{'s' if n != 1 else ''} waiting in career-ops' inbox {'were' if n != 1 else 'was'} added to "

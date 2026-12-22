@@ -1187,7 +1187,7 @@ def test_scan_where_every_board_failed_says_none_was_read_and_an_empty_board_get
         "[OK] Tracking Spotify (https://jobs.lever.co/spotify): 0 open postings right now. If the company is hiring, its jobs may "
         "have moved to another job system: check its careers page, and track that board instead.\n")
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.endswith("\nNo board could be read, so nothing was added.\n")
+    assert capsys.readouterr().out.endswith("\nNo board or feed could be read, so nothing was added.\n")
     assert not (root / "data" / "pipeline.yaml").exists()
 
 
@@ -1980,6 +1980,24 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
     assert "[FAIL]" in out and "JSON" in out, out
 
 
+def test_importing_again_counts_the_companies_already_tracked_instead_of_listing_each(tmp_path, monkeypatch, capsys):
+    from test_career_ops import with_search
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    with_search(source)
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    assert main(["import-career-ops", str(source)]) == 0
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "[NOTE] 2 companies career-ops scans were already tracked." in out
+    assert not any(line.startswith(("[LEFT] Acme:", "[LEFT] Globex:", "[TRACK] Now tracking")) for line in out)
+    assert "[LEFT] Acme again: already tracked as Acme" in out  # another name for the same board, so still said
+
+
 def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
     from test_career_ops import with_search
 
@@ -1997,6 +2015,7 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     assert ("[LEFT] Initech: its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from "
             "there to add it") in out
     assert "[NOTE] 1 company turned off in career-ops was left out." in out
+    assert not any("already tracked" in line for line in out)
     assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
             "`/jobfarming scan` shows them.") in out
     assert ("[NOTE] career-ops' search filters weren't copied, since they're your settings: title keywords: Product Manager, AI; "
@@ -2097,3 +2116,18 @@ def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path,
     assert main(["scan"]) == 0
     assert ("[NEW] Globex: Backend Engineer (says Remotive) "
             "https://remotive.com/remote-jobs/software-development/backend-engineer-101") in capsys.readouterr().out.splitlines()
+
+
+def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_postings(tmp_path, monkeypatch, capsys):
+    remotive = (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes())
+    repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: remotive)
+    assert main(["add-feed", "remotive"]) == 0
+    assert main(["scan"]) == 0
+    assert main(["add-feed", "remoteok"]) == 0
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: (503, b"") if "remoteok" in url else remotive)
+    capsys.readouterr()
+
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n")
