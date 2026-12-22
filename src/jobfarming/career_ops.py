@@ -519,20 +519,27 @@ def _name_key(row: dict):
 
 
 def _inbox_links(folder: Path, rows: list[dict]) -> dict:
-    """The link career-ops' inbox (`- [x] link | company | role`) gives each company and role, when it gives one posting
-    only and the tracker has one row for it: a link that might be another posting's is never guessed."""
+    """The link career-ops gives each company and role, in its inbox (`- [x] link | company | role`) or its scan history
+    (data/scan-history.tsv: link, ..., title, company), when it gives one posting only and the tracker has one row for
+    it: a link that might be another posting's is never guessed."""
     from collections import Counter
 
     from jobfarming.jobs import posting_key
 
+    found_at = []  # (link, company, role)
     path = folder / "data" / "pipeline.md"
     text = (_text(path) or "") if path.is_file() else ""
-    links: dict = {}
     for found in (m for line in text.splitlines() if (m := _PROCESSED.match(line.strip()))):
         cells = [one_line(cell) for cell in found.group(2).split("|")[1:]] + ["", ""]
-        key = _name_key({"company": cells[0], "role": cells[1]})
-        if key is not None and posting_key(found.group(1)):
-            links.setdefault(key, {}).setdefault(posting_key(found.group(1)), found.group(1))
+        found_at.append((found.group(1), cells[0], cells[1]))
+    path = folder / "data" / "scan-history.tsv"
+    text = (_text(path) or "") if path.is_file() else ""
+    found_at += [(cells[0].strip(), cells[4], cells[3]) for line in text.splitlines() if len(cells := line.split("\t")) > 4]
+    links: dict = {}
+    for link, company, role in found_at:
+        key = _name_key({"company": one_line(company), "role": one_line(role)})
+        if key is not None and link.startswith(("https://", "http://")) and posting_key(link):
+            links.setdefault(key, {}).setdefault(posting_key(link), link)
     in_rows = Counter(_name_key(row) for row in rows)
     return {key: next(iter(found.values())) for key, found in links.items() if len(found) == 1 and in_rows[key] == 1}
 

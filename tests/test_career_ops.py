@@ -955,6 +955,14 @@ def test_two_rows_for_one_company_and_role_take_no_link_from_the_inbox(root, car
     assert "url" not in state(root, "globex-data-engineer")
 
 
+def test_a_job_career_ops_found_in_a_scan_takes_the_link_its_scan_history_gives(root, career_ops):
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay Industries | Latex Importer | 3.0/5 | Evaluated | ❌ | — |  |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "vandelay-industries-latex-importer")["url"] == "https://job-boards.greenhouse.io/vandelay/jobs/501"
+
+
 def test_the_postings_career_ops_scans_had_found_are_kept_as_seen(root, career_ops):
     report = import_career_ops(root, career_ops, today=TODAY)
 
