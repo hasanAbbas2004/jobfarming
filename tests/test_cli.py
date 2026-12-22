@@ -8,6 +8,7 @@ import pytest
 from jobfarming.cli import main
 from jobfarming.jobs import load_job, set_status
 from jobfarming.profile import load_profile
+from jobfarming.search.scan import SEEN_HEADER
 
 
 def repo(tmp_path, monkeypatch, **profile_files):
@@ -1289,6 +1290,20 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
         "career-ops: run `uv run jobfarming status acme-backend-engineer Applied` to match",
         "[SKIP] 4 rows were already saved as jobs, by an earlier import or by you: each was left as it was."]
     assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above)."
+
+
+def test_import_career_ops_says_how_many_postings_only_career_ops_filters_dropped_it_took_out_of_seen(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True)
+    repo(root, monkeypatch)
+    (root / "data" / "seen.txt").write_text(SEEN_HEADER + "https://jobs.lever.co/vandelay/cccc-0001\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    assert ("[SEEN] 1 posting only career-ops' own search filters had dropped was taken out of data/seen.txt: a scan checks "
+            "it against yours.") in capsys.readouterr().out.splitlines()
 
 
 def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tmp_path, monkeypatch, capsys):

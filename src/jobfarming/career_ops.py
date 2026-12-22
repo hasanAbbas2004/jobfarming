@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
-from jobfarming.basics import file_trouble, is_number, iso_day, not_utf8, one_line
+from jobfarming.basics import file_trouble, is_number, iso_day, not_utf8, one_line, write_atomic
 from jobfarming.jobs import (
     CAREER_OPS_SCORE,
     JobError,
@@ -45,6 +45,7 @@ from jobfarming.search import (
     same_job,
     track_companies,
 )
+from jobfarming.search.scan import SEEN_HEADER, seen_file
 
 
 class CareerOpsError(Exception):
@@ -340,6 +341,7 @@ class ImportReport:
     kept_left: list[tuple[str, str]] = field(default_factory=list)  # (file or folder in career-ops, why it wasn't copied)
     links_added: list[str] = field(default_factory=list)  # jobs saved earlier without a link, which now have one
     seen: int = 0  # postings career-ops' scans had found, now in data/seen.txt
+    seen_dropped: int = 0  # postings an earlier import put in data/seen.txt that only career-ops' own filters had dropped
 
 
 def import_career_ops(root: Path, path: Path, today: date | None = None) -> ImportReport:
@@ -616,18 +618,62 @@ def _inbox_links(inbox: str, history: str, rows: list[dict]) -> dict:
     return {key: next(iter(found.values())) for key, found in links.items() if len(found) == 1 and in_rows[key] == 1}
 
 
+# The statuses career-ops' scan history gives a posting only its own search filters dropped (its
+# OBSERVATIONAL_SCAN_HISTORY_STATUSES, plus skipped_experience): career-ops itself offers them again when a setting changes,
+# so they aren't seen here either, and jobfarming's own filters check them.
+_FILTERED_OUT = {"skipped_title", "skipped_location", "skipped_age", "skipped_no_apply_control", "skipped_content", "skipped_visa",
+                 "skipped_country_eligibility", "skipped_experience"}
+
+
+def _scan_history(text: str) -> tuple[list[str], list[str]]:
+    """The links in career-ops' scan history: those it found (added, or skipped for what the posting is, such as expired),
+    and those only its own filters dropped. Its status is the column its header names, or the sixth in a file with none."""
+    lines = text.splitlines()
+    header = lines[0].split("\t") if lines and lines[0].startswith("url\t") else None
+    at = header.index("status") if header and "status" in header else 5
+    found, filtered = [], []
+    for line in lines[1 if header else 0:]:
+        cells = [cell.strip() for cell in line.split("\t")]
+        if cells[0].startswith(("https://", "http://")):
+            (filtered if len(cells) > at and cells[at] in _FILTERED_OUT else found).append(cells[0])
+    return found, filtered
+
+
+def _unsee(root: Path, filtered: list[str], found: list[str]) -> int:
+    """Take out of data/seen.txt the postings only career-ops' filters dropped, which an earlier import put there. Only in
+    a seen.txt the import wrote (it starts with the import's header), and only lines naming such a posting: every other
+    line, the user's own included, stays as written. Returns how many were taken out."""
+    path = seen_file(root)
+    if not path.is_file():
+        return 0
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ScanError(not_utf8("data/seen.txt")) from e
+    if not text.startswith(SEEN_HEADER.splitlines()[0]):
+        return 0
+    drop = {posting_key(link) for link in filtered} - {posting_key(link) for link in found} - {""}
+    lines = text.splitlines(keepends=True)
+    kept = [line for line in lines if line.lstrip().startswith("#") or posting_key(line.strip()) not in drop]
+    if len(kept) < len(lines):
+        write_atomic(path, "".join(kept).encode("utf-8"))
+    return len(lines) - len(kept)
+
+
 def _seen(root: Path, text: str | None, report: ImportReport) -> None:
     """Keep the postings career-ops' scans had found (`text`, its data/scan-history.tsv) as seen, so a scan never lists them
-    as new."""
+    as new; not those only its own filters dropped, which jobfarming's filters check (and a seen.txt an earlier import
+    wrote loses them)."""
     if text == "":
         return
     if text is None:
         report.notes.append("career-ops' data/scan-history.tsv isn't saved as UTF-8, so the postings its scans had found may come "
                             "back as new: save it as UTF-8, then import again.")
         return
-    links = [cells[0].strip() for line in text.splitlines() if (cells := line.split("\t"))[0].strip().startswith(("https://", "http://"))]
+    found, filtered = _scan_history(text)
     with _noted(report, "The postings career-ops' scans had found weren't brought over", "data/seen.txt", ScanError):
-        report.seen = add_seen(root, links)
+        report.seen_dropped = _unsee(root, filtered, found)
+        report.seen = add_seen(root, found)
 
 
 def _inbox(text: str | None, root: Path, today: date, report: ImportReport) -> list:
@@ -773,6 +819,10 @@ def _import_career_ops(root: Path, path: str) -> int:
     if report.seen:
         print(f"[SEEN] {plural(report.seen, 'posting')} career-ops' scans had found {verb(report.seen, 'is', 'are')} "
               "in data/seen.txt: a scan won't list them as new.")
+    if report.seen_dropped:
+        n = report.seen_dropped
+        print(f"[SEEN] {plural(n, 'posting')} only career-ops' own search filters had dropped {verb(n, 'was', 'were')} taken out "
+              f"of data/seen.txt: a scan checks {verb(n, 'it', 'them')} against yours.")
     _print_kept(report)
     _print_search(report)
     summary = f"Imported {plural(len(report.imported), 'application')} from career-ops"

@@ -1011,12 +1011,12 @@ def test_a_job_career_ops_found_in_a_scan_takes_the_link_its_scan_history_gives(
     assert state(root, "vandelay-industries-latex-importer")["url"] == "https://job-boards.greenhouse.io/vandelay/jobs/501"
 
 
-def test_the_postings_career_ops_scans_had_found_are_kept_as_seen(root, career_ops):
+def test_the_postings_career_ops_scans_had_found_are_kept_as_seen_unless_only_its_own_filters_dropped_them(root, career_ops):
     report = import_career_ops(root, career_ops, today=TODAY)
 
     lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if not line.startswith("#")] == [
-        "https://job-boards.greenhouse.io/vandelay/jobs/501", "https://jobs.lever.co/vandelay/cccc-0001"]
+    assert [line for line in lines if not line.startswith("#")] == [  # added, and expired; not skipped_title
+        "https://job-boards.greenhouse.io/vandelay/jobs/501", "https://jobs.lever.co/vandelay/cccc-0002"]
     assert report.seen == 2
     assert import_career_ops(root, career_ops, today=TODAY).seen == 0
     assert (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines() == lines
@@ -1044,3 +1044,48 @@ def test_a_job_imported_before_scores_were_kept_gains_its_score_and_one_already_
 
     assert path.read_text(encoding="utf-8") == before + "career_ops_score: 4.2\n"
     assert "career_ops_score: 3.5  # mine" in globex.read_text(encoding="utf-8")
+
+
+SEEN_BY_AN_OLD_IMPORT = (
+    "# Postings found before by career-ops' scans, one link a line: `uv run jobfarming scan` never lists them as new.\n"
+    "# Delete a line to see that posting again.\n"
+    "https://job-boards.greenhouse.io/vandelay/jobs/501\n"
+    "https://jobs.lever.co/vandelay/cccc-0001\n"
+    "# mine\n"
+    "https://example.com/jobs/7\n"
+)
+
+
+def test_a_reimport_takes_out_of_seen_only_the_postings_career_ops_own_filters_dropped_and_keeps_the_users_lines(root, career_ops):
+    (root / "data").mkdir()
+    (root / "data" / "seen.txt").write_bytes(SEEN_BY_AN_OLD_IMPORT.replace("\n", "\r\n").encode("utf-8"))
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert (root / "data" / "seen.txt").read_bytes().decode("utf-8").splitlines() == [
+        *SEEN_BY_AN_OLD_IMPORT.replace("https://jobs.lever.co/vandelay/cccc-0001\n", "").splitlines(),
+        "https://jobs.lever.co/vandelay/cccc-0002"]
+    assert (report.seen, report.seen_dropped) == (1, 1)
+    assert import_career_ops(root, career_ops, today=TODAY).seen_dropped == 0
+
+
+def test_a_seen_file_without_the_imports_header_keeps_every_line(root, career_ops):
+    (root / "data").mkdir()
+    mine = SEEN_BY_AN_OLD_IMPORT.split("\n", 2)[2]
+    (root / "data" / "seen.txt").write_text(mine, encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert (root / "data" / "seen.txt").read_text(encoding="utf-8") == mine + "https://jobs.lever.co/vandelay/cccc-0002\n"
+    assert report.seen_dropped == 0
+
+
+def test_a_scan_history_that_isnt_utf8_is_noted_and_the_rest_imports(root, career_ops):
+    (career_ops / "data" / "scan-history.tsv").write_bytes("url\tfirst_seen\nhttps://x.example/caf\xe9\t2026-11-16\n".encode("latin-1"))
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5 and report.seen == 0
+    assert report.notes == ["career-ops' data/scan-history.tsv isn't saved as UTF-8, so the postings its scans had found may come "
+                            "back as new: save it as UTF-8, then import again."]
+    assert not (root / "data" / "seen.txt").exists()
