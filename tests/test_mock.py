@@ -4,7 +4,7 @@ import pytest
 from test_prep import failures, profile  # noqa: F401  the same sample profile
 from test_profile import write_profile
 
-from jobfarming.mock import check_mock
+from jobfarming.coaching import check_mock
 from jobfarming.profile import load_profile
 from jobfarming.render import render_mock
 

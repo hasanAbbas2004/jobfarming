@@ -6,8 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from jobfarming.health import health_check
-from jobfarming.setup import SetupError, run_setup
+from jobfarming.setup import SetupError, health_check, run_setup
 
 
 def _repo_root(start: Path) -> Path | None:
@@ -701,10 +700,10 @@ def _json_object(content: bytes | None) -> dict | None:
 
 
 def _prep(root: Path, job: str) -> int:
+    from jobfarming.coaching import check_prep
     from jobfarming.filters import passes_filters
     from jobfarming.fit import check_requirements, unlisted_deal_breakers
     from jobfarming.jobs import load_job, record_output
-    from jobfarming.prep import check_prep
     from jobfarming.profile import load_profile
     from jobfarming.render import render_prep
 
@@ -844,8 +843,8 @@ MOCK_FILE = re.compile(r"mock-(\d{4}-\d\d-\d\d)(?:-\d+)?\.json")  # one file for
 def _mock(root: Path, file: str) -> int:
     from datetime import date
 
+    from jobfarming.coaching import check_mock
     from jobfarming.jobs import JobError, find_job, load_job, record_output
-    from jobfarming.mock import check_mock
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.render import render_mock
 

@@ -11,11 +11,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from pypdf import PdfReader
 
-from jobfarming.health import health_check
 from jobfarming.pdf import PdfError, install_chromium, print_pdf
 from jobfarming.profile import Contact
 from jobfarming.render import render_cover_letter, render_cv
-from jobfarming.setup import run_setup
+from jobfarming.setup import health_check, run_setup
 
 pytestmark = pytest.mark.chromium
 CONTACT = Contact(name="Maya Lin", email="maya@example.com")
