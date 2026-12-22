@@ -944,7 +944,7 @@ def _scan(root: Path) -> int:
         print(f"{len(report.added)} new posting{'s' if len(report.added) != 1 else ''}: {passed} passed your search filters, and "
               f"{skipped} {'was' if skipped == 1 else 'were'} skipped by them (each with its reason in data/pipeline.yaml).")
     elif report.failed and not report.read:
-        print("No board could be read, so nothing was added.")
+        print("No board or feed could be read, so nothing was added.")
     else:
         print("No new postings since your last scan.")
     if report.rechecked:

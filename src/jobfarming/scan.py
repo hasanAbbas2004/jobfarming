@@ -214,6 +214,13 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     saved_names = {_same_job(job.company, job.role) for job in list_jobs(root) if job.company and job.role}
     by_name = {_same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
 
+    def checked(posting, company_name: str, found: str, via: str | None) -> Found:
+        """The posting as the pipeline lists it, checked with the search filters as they are now."""
+        job = {"company": company_name, "role": posting.role, "description": posting.description}
+        hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
+        reason = " ".join(h.reason for h in hits) or None
+        return Found(posting.url, company_name, posting.role, posting.location, found, "skipped" if hits else "passed", reason, via)
+
     def take(posting, company_name: str, via: str | None) -> bool:
         """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""
         key, same = posting_key(posting.url), _same_job(company_name, posting.role)
@@ -226,6 +233,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         if same_job is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
         if same_job is not None and same_job.get("via"):  # found on a feed first: the company's own board has the better link
+            earlier.pop(posting_key(same_job.get("url")), None)  # the feed's copy, read later in this scan, has no say
+            by_scan = _filtered_by_scan(same_job)
             same_job["url"] = posting.url  # and location: the feed's was often too broad
             if posting.location:
                 same_job["location"] = posting.location
@@ -235,14 +244,15 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             del same_job["via"]
             _keep_trailing_comments(same_job, last)
             seen.add(key)
+            if by_scan:  # checked again with the board's text, which may differ from the feed's
+                now = checked(posting, str(same_job.get("company") or company_name), str(same_job.get("found")), None)
+                if now.filter != same_job["filter"]:
+                    report.rechecked.append(now)
+                _recheck(same_job, now)
             return True
         seen.add(key)
         company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
-        job = {"company": company_name, "role": posting.role, "description": posting.description}
-        hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
-        reason = " ".join(h.reason for h in hits) or None
-        entry = Found(posting.url, company_name, posting.role, posting.location, str(known.get("found")) if known else found_on,
-                      "skipped" if hits else "passed", reason, via)
+        entry = checked(posting, company_name, str(known.get("found")) if known else found_on, via)
         if known:
             was = known["filter"]
             if entry.filter != was:

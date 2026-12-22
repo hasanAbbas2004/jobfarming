@@ -1187,7 +1187,7 @@ def test_scan_where_every_board_failed_says_none_was_read_and_an_empty_board_get
         "[OK] Tracking Spotify (https://jobs.lever.co/spotify): 0 open postings right now. If the company is hiring, its jobs may "
         "have moved to another job system: check its careers page, and track that board instead.\n")
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.endswith("\nNo board could be read, so nothing was added.\n")
+    assert capsys.readouterr().out.endswith("\nNo board or feed could be read, so nothing was added.\n")
     assert not (root / "data" / "pipeline.yaml").exists()
 
 
@@ -2116,3 +2116,18 @@ def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path,
     assert main(["scan"]) == 0
     assert ("[NEW] Globex: Backend Engineer (says Remotive) "
             "https://remotive.com/remote-jobs/software-development/backend-engineer-101") in capsys.readouterr().out.splitlines()
+
+
+def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_postings(tmp_path, monkeypatch, capsys):
+    remotive = (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes())
+    repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: remotive)
+    assert main(["add-feed", "remotive"]) == 0
+    assert main(["scan"]) == 0
+    assert main(["add-feed", "remoteok"]) == 0
+    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: (503, b"") if "remoteok" in url else remotive)
+    capsys.readouterr()
+
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n")
