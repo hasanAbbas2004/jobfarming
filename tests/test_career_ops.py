@@ -133,8 +133,8 @@ def test_a_reimport_fills_an_empty_description_from_the_jds_file_and_never_repla
 
 @pytest.mark.parametrize("notes", ["JD in jds/a.txt and jds/b.txt", "JD in jds/umbrella.pdf", "JD in jds/../../secret.txt"])
 def test_notes_naming_two_jds_files_a_pdf_or_a_file_outside_career_ops_give_no_posting_text(root, career_ops, tmp_path, notes):
-    for name in ("a.txt", "b.txt"):
-        (career_ops / "jds" / name).write_text("A posting.\n", encoding="utf-8")
+    for name in ("a.txt", "b.txt", "umbrella.pdf"):  # the PDF is text, so only its suffix rules it out
+        (career_ops / "jds" / name).write_text("%PDF-1.4 A posting.\n" if name.endswith(".pdf") else "A posting.\n", encoding="utf-8")
     (tmp_path / "secret.txt").write_text("secret\n", encoding="utf-8")
     set_cell(career_ops, "| Backfilled rejection |", f"| {notes} |")
 
