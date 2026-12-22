@@ -342,6 +342,8 @@ class ImportReport:
     skipped: list[Skipped] = field(default_factory=list)  # each with why: a job already saved is never changed
     companies_tracked: list[str] = field(default_factory=list)
     companies_left: list[tuple[str, str]] = field(default_factory=list)  # (company, why it isn't tracked)
+    companies_unreadable: list[tuple[str, str]] = field(default_factory=list)  # (company, the site its jobs are on, which
+    # jobfarming can't read): many, and the same each run, so said in one line
     companies_disabled: int = 0  # turned off in career-ops, so left out
     companies_already_tracked: int = 0  # tracked already under the same name, as by an earlier import
     inbox: list = field(default_factory=list)  # postings from career-ops' inbox added to the pipeline (scan.Found)
@@ -350,7 +352,7 @@ class ImportReport:
     # user to set, never copied
     notes: list[str] = field(default_factory=list)  # a part that couldn't be brought over, with the fix
     feeds_tracked: list[str] = field(default_factory=list)  # job feeds career-ops reads, now read by each scan
-    feeds_left: list[tuple[str, str]] = field(default_factory=list)  # (feed, why it isn't read)
+    feeds_left: list[str] = field(default_factory=list)  # job feeds career-ops reads that jobfarming can't read yet
     kept: list[tuple[str, str]] = field(default_factory=list)  # (job, file in its folder) copied from career-ops
     kept_left: list[tuple[str, str]] = field(default_factory=list)  # (file or folder in career-ops, why it wasn't copied)
     links_added: list[str] = field(default_factory=list)  # jobs saved earlier without a link, which now have one
@@ -464,7 +466,7 @@ def _import_search(root: Path, folder: Path, inbox: str | None, report: ImportRe
         report.companies_already_tracked = len(already)  # from an earlier import: only counted
         report.companies_left = left + report.companies_left
     _feeds(root, portals.get("job_boards"), report)
-    report.career_ops_filters = _search_filters(folder, portals)
+    report.career_ops_filters = _unset(root, _search_filters(folder, portals))
     postings = _inbox(inbox, root, today, report)
     with _noted(report, "The postings in career-ops' inbox weren't brought over", "data/pipeline.yaml", ScanError):
         report.inbox = add_to_pipeline(root, postings) if postings else []
@@ -519,6 +521,16 @@ def _search_filters(folder: Path, portals: dict) -> list[tuple[str, str, list[st
     return [(name, FILTER_FIELDS[name], value) for name, value in found.items() if value]
 
 
+def _unset(root: Path, filters: list) -> list:
+    """career-ops' filters whose preference the user hasn't set yet (all of them while the profile can't be read): one
+    already set was offered before, or is the user's own, and a re-run needn't list it again."""
+    try:
+        preferences = load_profile(root).preferences
+    except ProfileInvalid:
+        return filters
+    return [f for f in filters if preferences is None or getattr(preferences, f[1]) in (None, [])]
+
+
 def _career_profile(folder: Path) -> dict:
     """career-ops' config/profile.yml, read only for the user's years of experience and country; {} when it can't be read."""
     path = folder / "config" / "profile.yml"
@@ -544,7 +556,7 @@ def _feeds(root: Path, entries, report: ImportReport) -> None:
             name = one_line(entry["name"])
             fid = feed_id(entry.get("provider") or "") or feed_id(name)
             if fid is None or entry.get("provider") is not None and feed_id(entry["provider"]) != fid:  # a provider with settings of its own, such as startup.jobs
-                report.feeds_left.append((name, "jobfarming can't read that job feed yet"))
+                report.feeds_left.append(name)
                 continue
             if add_feed(root, fid)[1]:
                 report.feeds_tracked.append(FEEDS[fid].name)
@@ -600,7 +612,7 @@ def _companies(entries, report: ImportReport) -> list[tuple[str, str]]:
                                                 "`uv run jobfarming add-company <board link>`"))
         elif links:
             host = urlsplit(links[0]).hostname or links[0]
-            report.companies_left.append((name, f"its jobs are on {host}, which jobfarming can't read yet: paste a posting from there to add it"))
+            report.companies_unreadable.append((name, host))
         else:
             report.companies_left.append((name, "career-ops has no link to its jobs"))
     return wanted
@@ -880,8 +892,16 @@ def _print_search(report) -> None:
         n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
         print(f"[TRACK] Now reading {plural(n, 'job feed')} career-ops reads: {names}. `uv run jobfarming scan` reads "
               f"{verb(n, 'it', 'them')} after the boards.")
-    for name, why in report.companies_left + report.feeds_left:
+    for name, why in report.companies_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")
+    if report.companies_unreadable:
+        n, names = len(report.companies_unreadable), ", ".join(f"{one_line(c)} ({one_line(h)})" for c, h in report.companies_unreadable)
+        print(f"[LEFT] {plural(n, 'company', 'companies')} career-ops scans {verb(n, 'has its', 'have their')} jobs on a site "
+              f"jobfarming can't read yet, so {verb(n, 'it isn', 'they aren')}'t tracked: {names}. Paste a posting from there to add it.")
+    if report.feeds_left:
+        n = len(report.feeds_left)
+        print(f"[LEFT] {plural(n, 'job feed')} career-ops reads {verb(n, 'is one', 'are ones')} jobfarming can't read yet: "
+              f"{', '.join(one_line(name) for name in report.feeds_left)}.")
     if report.companies_disabled:
         n = report.companies_disabled
         print(f"[NOTE] {plural(n, 'company', 'companies')} turned off in career-ops {verb(n, 'was', 'were')} left out.")

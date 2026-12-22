@@ -623,10 +623,8 @@ def test_companies_career_ops_tracks_on_a_job_system_jobfarming_reads_are_tracke
         {"name": "Globex", "board": "https://job-boards.greenhouse.io/globex"},
     ]
     assert report.companies_tracked == ["Acme", "Globex"]
-    assert report.companies_left == [
-        ("Acme again", "the same board as Acme"),
-        ("Initech", "its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from there to add it"),
-    ]
+    assert report.companies_left == [("Acme again", "the same board as Acme")]
+    assert report.companies_unreadable == [("Initech", "careers.initech.example")]  # said in one line with the rest
     assert report.companies_disabled == 1
 
 
@@ -718,6 +716,16 @@ experience_filter: {enabled: true, stretch_years: 0, action: drop}
     }
     assert all(preference == FILTER_FIELDS[name] for name, preference, _ in report.career_ops_filters)
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_a_career_ops_filter_is_reported_only_while_its_preference_isnt_set(root, career_ops):
+    (root / "data" / "profile").mkdir(parents=True)
+    (root / "data" / "profile" / "preferences.yaml").write_text("title_keywords: [Product]\nmax_years_required: 3\nblocked_title_words: []\n",
+                                                              encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    assert _by_name(report) == {"titles to leave out": ["Clinical"]}  # an empty list isn't set
 
 
 def test_an_experience_filter_turned_off_is_not_reported(root, career_ops):
@@ -1004,7 +1012,7 @@ job_boards:
     report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
 
     assert report.feeds_tracked == ["Remotive", "We Work Remotely"]
-    assert report.feeds_left == [("HN Who's Hiring", "jobfarming can't read that job feed yet")]
+    assert report.feeds_left == ["HN Who's Hiring"]
     assert (root / "data" / "feeds.yaml").read_text(encoding="utf-8").endswith("- remotive\n- weworkremotely\n")
 
     again = import_career_ops(root, career_ops, today=TODAY)

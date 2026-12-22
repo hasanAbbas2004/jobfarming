@@ -2095,8 +2095,8 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     out = capsys.readouterr().out.splitlines()
     assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
     assert "[LEFT] Acme again: the same board as Acme" in out
-    assert ("[LEFT] Initech: its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from "
-            "there to add it") in out
+    assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
+            "Initech (careers.initech.example). Paste a posting from there to add it.") in out
     assert "[NOTE] 1 company turned off in career-ops was left out." in out
     assert not any("already tracked" in line for line in out)
     assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
@@ -2217,7 +2217,7 @@ def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkey
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
     assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `uv run jobfarming scan` reads it after the boards." in out
-    assert "[LEFT] NoDesk: jobfarming can't read that job feed yet" in out
+    assert "[LEFT] 1 job feed career-ops reads is one jobfarming can't read yet: NoDesk." in out
 
 
 def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path, monkeypatch, capsys):
