@@ -28,6 +28,7 @@ from jobfarming.jobs import (
     shown_status,
     slug_for,
 )
+from jobfarming.output import fail, passed_and_skipped, plural, read_only, verb
 from jobfarming.profile import ProfileInvalid, load_profile
 from jobfarming.search import (
     FEEDS,
@@ -741,3 +742,97 @@ def _keep_files(root: Path, folder: Path, reports: list, report: ImportReport) -
                 report.kept_left.append((str(file), "it links outside the career-ops folder, so it wasn't read"))
                 continue
             _keep(file, jobs_folder(root) / matches[0].slug, "sent/" + file.relative_to(path).as_posix(), report)
+
+
+def _import_career_ops(root: Path, path: str) -> int:
+    try:
+        report = import_career_ops(root, Path(path))
+    except CareerOpsError as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(read_only(f"read or write {e.filename or 'a file'} ({e.strerror})")
+                    + " The jobs imported so far are kept, and a second import skips them.")
+    named = [(job, f"{one_line(job.company)}: {one_line(job.role)}") for job in report.imported]
+    for job, name in named:
+        print(f"[NEW] {name} ({job.status}) as {job.slug}")
+    for job, name in named:
+        if job.no_text:
+            print(f"[NOTE] {name} has no posting text: paste it into data/jobs/{job.slug}/description.txt before its fit report.")
+        if job.unknown_status:
+            print(f"[NOTE] {name} was `{one_line(job.unknown_status)}` in career-ops, which jobfarming has no status for, so it "
+                  f"is {job.status}: set it with `uv run jobfarming status {job.slug} <status>`.")
+    for row in report.skipped:
+        if not row.plain:
+            print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
+    plain = sum(row.plain for row in report.skipped)
+    if plain:
+        print(f"[SKIP] {plural(plain, 'row')} {verb(plain, 'was', 'were')} already saved as jobs, by an earlier import or by you: "
+              f"{verb(plain, 'it', 'each')} was left as it was.")
+    if report.links_added:
+        n = len(report.links_added)
+        print(f"[LINK] {plural(n, 'job')} saved without a link now {verb(n, 'has its', 'have their')} posting's "
+              f"link from career-ops: {', '.join(report.links_added)}.")
+    if report.seen:
+        print(f"[SEEN] {plural(report.seen, 'posting')} career-ops' scans had found {verb(report.seen, 'is', 'are')} "
+              "in data/seen.txt: a scan won't list them as new.")
+    _print_kept(report)
+    _print_search(report)
+    summary = f"Imported {plural(len(report.imported), 'application')} from career-ops"
+    if report.skipped:
+        rows = len(report.skipped)
+        summary += f"; {plural(rows, 'row')} {verb(rows, 'was', 'were')} skipped (above)"
+    print(summary + ".")
+    return 0
+
+
+def _print_kept(report) -> None:
+    """The files copied from career-ops into job folders (each job's report and what was sent), and those left where they are."""
+    if report.kept:
+        by_job = {}
+        for slug, name in report.kept:
+            by_job.setdefault(slug, []).append(one_line(name))
+        jobs = ", ".join(f"{slug} ({', '.join(names)})" for slug, names in by_job.items())
+        print(f"[KEPT] {plural(len(report.kept), 'file')} from career-ops copied into job folders: {jobs}.")
+    for where, why in report.kept_left:
+        print(f"[LEFT] {one_line(where)}: {one_line(why)}. Copy it into the job's folder by hand, or keep it somewhere else "
+              "before career-ops is removed.")
+
+
+def _print_search(report) -> None:
+    """What the import brought over of career-ops' search: the companies it scans and the postings waiting in its inbox."""
+    tracked = report.companies_tracked
+    if tracked:
+        names = ", ".join(one_line(name) for name in tracked)
+        print(f"[TRACK] Now tracking {plural(len(tracked), 'company', 'companies')} career-ops scans: {names}. "
+              "`uv run jobfarming scan` reads their boards.")
+    for name, why in report.companies_left:
+        print(f"[LEFT] {one_line(name)}: {one_line(why)}")
+    if report.feeds_tracked:
+        n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
+        print(f"[TRACK] Now reading {plural(n, 'job feed')} career-ops reads: {names}. `uv run jobfarming scan` reads "
+              f"{verb(n, 'it', 'them')} after the boards.")
+    for name, why in report.feeds_left:
+        print(f"[LEFT] {one_line(name)}: {one_line(why)}")
+    if report.companies_disabled:
+        n = report.companies_disabled
+        print(f"[NOTE] {plural(n, 'company', 'companies')} turned off in career-ops {verb(n, 'was', 'were')} left out.")
+    if report.companies_already_tracked:
+        n = report.companies_already_tracked
+        print(f"[NOTE] {plural(n, 'company', 'companies')} career-ops scans {verb(n, 'was', 'were')} already tracked.")
+    if report.inbox:
+        n, (passed, _) = len(report.inbox), passed_and_skipped(report.inbox)
+        print(f"[PIPELINE] {plural(n, 'posting')} waiting in career-ops' inbox {verb(n, 'was', 'were')} added to "
+              f"data/pipeline.yaml; {passed} passed your search filters. `/jobfarming scan` shows them.")
+    for link in report.inbox_left:
+        print(f"[LEFT] {one_line(link)}: waiting in career-ops' inbox with no company or role, so it isn't in the pipeline. "
+              "Add it with `/jobfarming add-job` and this link.")
+    if report.career_ops_filters:
+        print("[NOTE] career-ops' search filters weren't copied, since they're your settings. Set the ones you want in "
+              "data/profile/preferences.yaml, in the preference after each:")
+        for name, preference, words in report.career_ops_filters:
+            print(f"[NOTE]   {name} ({preference}): {', '.join(one_line(w) for w in words)}")
+    for note in report.notes:
+        print(f"[NOTE] {one_line(note)}")
+
+
+COMMANDS = {"import-career-ops": lambda root, args: _import_career_ops(root, args.path)}

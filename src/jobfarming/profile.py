@@ -207,6 +207,14 @@ def profile_folder(root: Path) -> Path:
     return Path(root) / "data" / "profile"
 
 
+NO_PROFILE = "No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV."
+
+
+def has_profile(root: Path) -> bool:
+    """Whether the profile has a file yet: until the first import there is nothing to check."""
+    return any(profile_folder(root).glob("*.yaml"))
+
+
 @dataclass(frozen=True)
 class Problem:
     """One thing wrong with the profile: which file, which entry (if known) and what."""

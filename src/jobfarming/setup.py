@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from jobfarming import pdf
+
 TEMPLATE = Path(__file__).parent / "templates" / "data"
 
 
@@ -67,17 +69,15 @@ def health_check(root: Path, required_modules: Iterable[str] = REQUIRED_MODULES)
 
 
 def _chromium() -> Check:
-    from jobfarming.pdf import chromium_problem  # needs the dependencies, which are checked first
-
-    problem = chromium_problem()
+    problem = pdf.chromium_problem()  # needs the dependencies, which are checked first
     return Check("Chromium (prints PDFs)", problem is None, problem or "")
 
 
 def _profile(root: Path) -> Check:
-    from jobfarming.profile import profile_folder, validate  # needs the dependencies, which are checked first
+    from jobfarming.profile import NO_PROFILE, has_profile, validate  # needs the dependencies, which are checked first
 
-    if not any(profile_folder(root).glob("*.yaml")):
-        return Check("profile", True, note="No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV.")
+    if not has_profile(root):
+        return Check("profile", True, note=NO_PROFILE)
     problems = validate(root)
     if not problems:
         return Check("profile", True)
@@ -104,3 +104,30 @@ def _data_area(root: Path) -> Check:
             "data area", False, f"`{data}` exists but is not a folder. Move or rename it, then run setup."
         )
     return Check("data area", False, "Run `uv run jobfarming setup` to create it.")
+
+
+def _report(root: Path) -> int:
+    checks = health_check(root)
+    for c in checks:
+        line = f"[ok]   {c.name}" if c.ok else f"[FAIL] {c.name}: {c.fix}"
+        print(line)
+        if c.ok and c.note:
+            print(f"       {c.note}")
+    failed = sum(not c.ok for c in checks)
+    print("All checks passed." if not failed else f"{failed} check(s) failed.")
+    return 1 if failed else 0
+
+
+def _setup(root: Path) -> int:
+    try:
+        run_setup(root)
+    except SetupError as e:
+        print(f"[FAIL] setup: {e}")
+        return 1
+    print(f"Data area ready at {root / 'data'}", flush=True)  # before the download's own output
+    if not pdf.install_chromium():
+        print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again.")
+    return _report(root)
+
+
+COMMANDS = {"setup": lambda root, args: _setup(root), "doctor": lambda root, args: _report(root)}

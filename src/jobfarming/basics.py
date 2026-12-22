@@ -6,6 +6,8 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
+NAMES_EXAMPLE = '{"company": "Globex", "role": "Data Engineer"}'  # a names file, as add-job's help and its errors show it
+
 
 def is_number(value) -> bool:
     """Whether a value read from YAML or JSON is a number: True and False are not."""
