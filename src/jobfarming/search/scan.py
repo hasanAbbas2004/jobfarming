@@ -55,6 +55,7 @@ class ScanReport:
     partial: list[tuple[str, str]] = field(default_factory=list)  # (company, how much of its board was read, and why not all)
     closed: int = 0  # postings in the pipeline whose board or feed, read in full, no longer lists them
     dropped: int = 0  # postings closed CLOSED_KEPT_DAYS ago or more, removed from the pipeline
+    saved_roles: int = 0  # new postings left out because a saved job has their company and role
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
@@ -297,6 +298,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     saved_names = {same_job(state["company"], state["role"]) for state in states}
     by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
     added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
+    left_for_saved: set[str] = set()  # postings left out for a saved job's role, by key: one on a feed and a board counts once
 
     def checked(posting, company_name: str, found: str, via: str | None) -> Found:
         """The posting as the pipeline lists it, checked with the search filters as they are now."""
@@ -313,8 +315,10 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             return False
         named = same if not known else None  # one found earlier is already its entry
         listed = by_name.get(named) if named else None
-        if named and named in saved_names:
-            return False  # a job already saved, posted again under another link or in another place
+        if named and named in saved_names:  # a job already saved, posted again under another link or in another place
+            left_for_saved.add(key)
+            report.saved_roles = len(left_for_saved)
+            return False
         if listed is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
         if listed is not None and listed.get("via"):  # found on a feed first: the company's own board has the better link

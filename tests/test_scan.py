@@ -491,6 +491,7 @@ def test_a_role_saved_as_a_job_is_not_new_under_another_link(tmp_path):
                   wait=lambda s: None, today=TODAY)
 
     assert [f.role for f in report.added] == ["Data Engineer"]
+    assert report.saved_roles == 1  # counted, so the user can look: it may be a second opening
 
 
 def test_a_posting_another_tool_had_already_found_is_not_new(tmp_path):

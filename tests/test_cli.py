@@ -2248,3 +2248,16 @@ def test_scan_counts_the_postings_taken_down_and_those_closed_long_ago_it_remove
     assert capsys.readouterr().out.endswith(
         "1 posting in your pipeline was taken down from its board: it is marked `closed:` in data/pipeline.yaml.\n"
         "1 posting closed 30 or more days ago was removed from data/pipeline.yaml.\n")
+
+
+def test_scan_counts_the_postings_left_out_for_roles_already_saved(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    add_job(root, "Canonical", "Senior Data Engineer", "Saved earlier.\n", url="https://job-boards.greenhouse.io/canonical/jobs/1")
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out.endswith(
+        "1 posting for a role you've already saved was left out: a saved job has the same company and role (`uv run jobfarming jobs`).\n")

@@ -99,6 +99,10 @@ def _scan(root: Path) -> int:
         passed, skipped = passed_and_skipped(report.rechecked)
         print(f"Postings found earlier, checked again with your search filters: {passed} {verb(passed, 'passes', 'pass')} now, and "
               f"{skipped} {verb(skipped, 'is', 'are')} skipped now (each with its reason in data/pipeline.yaml).")
+    if report.saved_roles:
+        n = report.saved_roles
+        print(f"{plural(n, 'posting')} for {verb(n, 'a role', 'roles')} you've already saved {verb(n, 'was', 'were')} left out: a saved "
+              "job has the same company and role (`uv run jobfarming jobs`).")
     if report.closed:
         print(f"{plural(report.closed, 'posting')} in your pipeline {verb(report.closed, 'was', 'were')} taken down from "
               f"{verb(report.closed, 'its board', 'their boards')}: {verb(report.closed, 'it is', 'each is')} marked `closed:` in "
