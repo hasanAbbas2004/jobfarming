@@ -433,6 +433,7 @@ TITLE_WORD = "write each as a word or words from a job title, like `- Senior`, o
     ("never_use:\n  - ''\n", NEVER_USE),
     ("never_use:\n  - '--'\n", NEVER_USE),
     ("never_use:\n  - {Initech: client}\n", NEVER_USE),
+    ("never_use:\n  - " + "x" * 101 + "\n", NEVER_USE),
 ])
 def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
     valid_profile(tmp_path)
@@ -824,6 +825,39 @@ def test_a_rule_or_word_already_in_preferences_is_refused_and_nothing_is_written
         add(tmp_path, rule)
 
     assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("phrase", ["co founder", "Cofounder", "CO-FOUNDERS", "co-founded", "Ｃｏ－Ｆｏｕｎｄｅｒ"])
+def test_a_never_use_phrase_an_existing_one_already_matches_is_refused_naming_it(tmp_path, phrase):
+    valid_profile(tmp_path)
+    text = PREFERENCES + "never_use: [Initech, Co-Founder]\n"
+    path = write_profile(tmp_path, preferences=text) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match=r"^`Co-Founder` is already in preferences.yaml, under `never_use`, and it already matches `"):
+        add_never_use(tmp_path, phrase)
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_never_use_phrase_is_saved_without_the_spaces_around_it(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    assert add_never_use(tmp_path, "  Co-Founder ") == "Co-Founder"
+
+    assert path.read_text(encoding="utf-8") == PREFERENCES + 'never_use:\n  - "Co-Founder"\n'
+
+
+def test_a_never_use_phrase_of_up_to_100_characters_is_saved_and_a_longer_one_refused(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences=PREFERENCES)
+    add_never_use(tmp_path, "x" * 100)
+
+    with pytest.raises(ProfileInvalid) as e:
+        add_never_use(tmp_path, "y" * 101)
+
+    assert e.value.problems[0].message.endswith(NEVER_USE)
+    assert load_profile(tmp_path).preferences.never_use == ["x" * 100]
 
 
 def test_a_hand_written_rule_with_a_colon_says_to_quote_it_and_counts_its_place_from_one(tmp_path):

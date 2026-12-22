@@ -603,6 +603,11 @@ def test_a_line_using_a_word_from_never_use_fails_even_when_its_cited_entry_hold
     ("Initech's billing service", "Initech's"),
     ("Two CO FOUNDERS", "CO FOUNDERS"),
     ("Co–Founder", "Co–Founder"),
+    ("a Cofounder", "Cofounder"),
+    ("two cofounders", "cofounders"),
+    ("I co-founded it", "co-founded"),
+    ("Co founding it", "Co founding"),
+    ("Ｃｏ-Ｆｏｕｎｄｅｒ", "Co-Founder"),
 ])
 def test_a_never_use_word_is_found_in_any_case_spacing_dash_plural_or_possessive(tmp_path, text, used):
     document = {"paragraphs": [{"text": text, "cites": []}]}
@@ -612,7 +617,7 @@ def test_a_never_use_word_is_found_in_any_case_spacing_dash_plural_or_possessive
     assert result.status == "fail" and result.reasons[-1].startswith(f"uses `{used}`")
 
 
-@pytest.mark.parametrize("text", ["Initechnology", "cofounder", "Founder"])
+@pytest.mark.parametrize("text", ["Initechnology", "Founder", "Initeched", "cofoundry"])
 def test_a_never_use_word_inside_another_word_or_only_part_of_a_phrase_passes(tmp_path, text):
     document = {"paragraphs": [{"text": "I'd welcome the chance to talk about " + text.lower(), "cites": []}]}
 

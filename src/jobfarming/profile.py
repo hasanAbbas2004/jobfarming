@@ -5,9 +5,11 @@ import io
 import json
 import re
 import textwrap
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -132,6 +134,26 @@ def _title_word(value: str) -> str:
 
 TitleWord = Annotated[str, AfterValidator(_title_word)]  # matches at the start of a word; `word: Lead` only the whole word
 NeverUse = Annotated[str, Field(pattern=r"^[^\n\r\x85\u2028\u2029]*\w[^\n\r\x85\u2028\u2029]*$", max_length=100)]
+_SPACE_OR_DASH = r"[\s\-‐‑‒–—]"
+
+
+@lru_cache(maxsize=256)
+def never_use_pattern(phrase: str) -> re.Pattern:
+    """A word or phrase from `never_use`, matched whole and in any case (text is compared NFKC-normalized, so fullwidth
+    letters count), and in its plural or possessive. A phrase of two or more words also matches with any spacing or dash
+    between its words or none (`co-founder`: "co founder", "Cofounder"), and its last word with -ed or -ing, after the
+    -er or -or of a name for someone is dropped ("co-founded", "co-founding"). A single word takes no other endings, so
+    `Bluth` never matches "Bluthton"."""
+    words = [re.escape(w) for w in re.split(f"{_SPACE_OR_DASH}+", unicodedata.normalize("NFKC", phrase).strip()) if w]
+    if not words:
+        return re.compile(r"(?!)")
+    ending = r"(?:['’]s|s)?"
+    *first, last = words
+    if first:
+        stem = re.sub(r"(?:er|or)$", "", last)
+        last = f"(?:{last}{ending}|{last}(?:ed|ing)" + (f"|{stem}(?:ed|ing)" if stem != last else "") + ")"
+        ending = ""
+    return re.compile(rf"(?<!\w){f'{_SPACE_OR_DASH}*'.join([*first, last])}{ending}(?!\w)", re.IGNORECASE)
 
 
 class BlockedCompany(_Model):
@@ -562,11 +584,14 @@ def add_writing_rule(root: Path, rule: str) -> str:
 
 def add_never_use(root: Path, phrase: str) -> str:
     """Add a word or phrase no document may use to `never_use` in preferences.yaml, as `add_writing_rule` adds a rule.
-    Returns the phrase as saved, without the spaces around it."""
+    Returns the phrase as saved, without the spaces around it. One that a phrase already there matches (the same words in
+    any case, with any space or dash, or a form `never_use_pattern` already catches) is refused, naming that phrase."""
     if not any(c.isalnum() for c in phrase) or any(c in phrase for c in LINE_BREAKS):
         raise ValueError("A word never to use is one word or phrase on one line, like `Co-Founder`.")
-    _add_to_preferences(root, "never_use", phrase.strip())
-    return phrase.strip()
+    phrase = phrase.strip()
+    _add_to_preferences(root, "never_use", phrase, same=lambda saved, new: bool(
+        never_use_pattern(saved).fullmatch(unicodedata.normalize("NFKC", new))))
+    return phrase
 
 
 # What `log` may add to preferences: the key in the logged file, the field in preferences.yaml, the function that adds
@@ -578,7 +603,7 @@ LOGGED_PREFERENCES = {
 }
 
 
-def _add_to_preferences(root: Path, field: str, value: str) -> None:
+def _add_to_preferences(root: Path, field: str, value: str, same=None) -> None:
     """Add a line of text after the others in a list in preferences.yaml, changing nothing else in the file (which is made
     if there is none). Raises ProfileInvalid, with the file left untouched, if it adds a problem or the file is written in
     a way this can't extend."""
@@ -588,8 +613,10 @@ def _add_to_preferences(root: Path, field: str, value: str) -> None:
     if there := [p for p in before if p.file == path.name]:  # fixed first: they may be why it can't be read
         raise ProfileInvalid(there)
     if preferences := singles.get("preferences"):  # the same line again, in another case or with spaces, would add nothing
-        if same := next((v for v in getattr(preferences, field) if _same_text(v, value)), None):
-            raise AlreadyThere(f"`{same}` is already in preferences.yaml, under `{field}`.")
+        if there := next((v for v in getattr(preferences, field) if _same_text(v, value)), None):
+            raise AlreadyThere(f"`{there}` is already in preferences.yaml, under `{field}`.")
+        if same and (there := next((v for v in getattr(preferences, field) if same(v, value)), None)):
+            raise AlreadyThere(f"`{there}` is already in preferences.yaml, under `{field}`, and it already matches `{value}`.")
     old_text = path.read_bytes().decode("utf-8") if path.exists() else ""
     _write_if_valid(root, path, _with_item_added(old_text, field, value), None, before, today)
 

@@ -4,10 +4,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
-from functools import lru_cache
 
-from jobfarming.basics import whole_words
-from jobfarming.profile import Profile
+from jobfarming.profile import Profile, never_use_pattern
 
 
 @dataclass(frozen=True)
@@ -369,16 +367,6 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     return [(where, _with_never_used(next(checked), never_use) if isinstance(item, Line) else item) for where, item in found]
 
 
-SPACE_OR_DASH = r"[\s\-‐‑‒–—]+"
-
-
-@lru_cache(maxsize=256)
-def _never_use_pattern(phrase: str) -> re.Pattern:
-    """A word or phrase from `never_use`, matched whole and in any case, with any spacing or dash between its words,
-    and in its plural or possessive too: `co-founder` matches "Co-Founders" and "co founder", but not "cofounder"."""
-    return re.compile(whole_words(phrase, SPACE_OR_DASH, suffix="(?:['’]s|s)?"), re.IGNORECASE)
-
-
 def _with_never_used(result: Result, never_use: list[str]) -> Result:
     """The result, failed with a reason for each word or phrase from `never_use` its text uses (a heading or a line
     that states nothing included: the word would still be printed)."""
@@ -386,7 +374,7 @@ def _with_never_used(result: Result, never_use: list[str]) -> Result:
     reasons = [
         f"uses `{m.group(0)}`, which your preferences say a document must never use (`never_use`). Reword it, or remove "
         f"`{phrase}` from `never_use` in preferences.yaml."
-        for phrase in never_use if (m := _never_use_pattern(phrase).search(text))
+        for phrase in never_use if (m := never_use_pattern(phrase).search(text))
     ]
     return Result(result.line, "fail", [*result.reasons, *reasons]) if reasons else result
 
