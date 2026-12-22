@@ -4,6 +4,8 @@ Each board is read through its job system's public API, the way career-ops'
 scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
+import errno
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -169,6 +171,8 @@ def add_seen(root: Path, links: list[str]) -> int:
     if new:
         start = text or SEEN_HEADER
         start += "" if start.endswith("\n") else "\n"
+        if path.exists() and not os.access(path, os.W_OK):  # as write_yaml: replacing would get round a read-only file
+            raise PermissionError(errno.EACCES, "the file is read-only", str(path))
         write_atomic(path, (start + "\n".join(new) + "\n").encode("utf-8"))
     return len(new)
 

@@ -962,3 +962,19 @@ def test_a_job_system_reads_only_a_few_boards_ahead_of_the_one_the_scan_is_takin
 
     assert when_lever_answered == [2]  # the others' answers wait in memory only two at a time
     assert len(greenhouse_asked) == 5 and report.failed == []
+
+
+def test_a_read_only_seen_list_is_never_replaced(tmp_path):
+    import stat
+
+    from jobfarming.search import add_seen
+    (tmp_path / "data").mkdir()
+    seen = tmp_path / "data" / "seen.txt"
+    seen.write_text("https://jobs.lever.co/acme/1\n", encoding="utf-8")
+    seen.chmod(stat.S_IREAD)
+    try:
+        with pytest.raises(PermissionError, match="read-only"):
+            add_seen(tmp_path, ["https://jobs.lever.co/acme/2"])
+        assert seen.read_text(encoding="utf-8") == "https://jobs.lever.co/acme/1\n"
+    finally:
+        seen.chmod(stat.S_IREAD | stat.S_IWRITE)
