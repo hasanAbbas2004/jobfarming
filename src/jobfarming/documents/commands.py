@@ -24,8 +24,9 @@ from jobfarming.output import (
     cant,
     fail,
     json_object,
+    load_object,
+    not_json,
     open_job,
-    parse_json,
     profile_invalid,
     read_description,
     user_path,
@@ -45,14 +46,12 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
             _discard_outputs(root, path)
 
     try:
-        document = parse_json(path.read_text(encoding="utf-8-sig"))
+        document = load_object(path.read_bytes())
     except OSError as e:
         return refuse(cant("read", e, path))
     except ValueError as e:
-        return refuse(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.", broken=True)
-    if not isinstance(document, dict):
-        return refuse(f"[FAIL] {path} should hold one JSON object: `headline` and `sections` for a CV, `paragraphs` for a cover letter, "
-                      "`answers` for application answers.", broken=True)
+        return refuse(not_json(path, "`headline` and `sections` for a CV, `paragraphs` for a cover letter, `answers` for application "
+                               "answers", e), broken=True)
     try:
         profile = load_profile(root)
         job = load_job(path.parent) if (path.parent / "state.yaml").exists() else None
@@ -197,6 +196,22 @@ def _print_failures(results) -> int:
     return len(failed)
 
 
+def _not_rendered(file, removed: str = "") -> str:
+    return f"[FAIL] Not rendered{removed}: fix the problems above in {file}, then run this again."
+
+
+def _passing(content: bytes, path: Path, holding: str, check, removed: str = "") -> dict | None:
+    """The document in `content` if every line `check` finds in it passes, or None after printing what's wrong and its fix.
+    `holding` is what the document holds, and `removed` says what the failure took away."""
+    try:
+        document = load_object(content)
+    except ValueError as e:
+        return print(not_json(path, holding, e))
+    if _print_failures(check(document)):
+        return print(_not_rendered(path.name, removed))
+    return document
+
+
 def _trace(root: Path, file: str) -> int:
     loaded = _load_checked(root, file)
     if loaded is None:
@@ -222,7 +237,7 @@ def _render(root: Path, file: str) -> int:
     document, profile, job, kind, results = loaded
     name, out = _output(user_path(root, file))
     if _print_failures(results):
-        print("[FAIL] Not rendered: every line must pass the trace check first. Fix or remove the lines above.")
+        print(_not_rendered(file))
         _discard_outputs(root, user_path(root, file))
         return 1
     try:
@@ -277,31 +292,20 @@ def _fit(root: Path, job: str) -> int:
     for hit in hits:
         if not hit.forces_skip:
             print(f"[WARN] {hit.reason}")
-    report, unreadable, passed = None, None, False
-    try:
-        report = parse_json(report_bytes.decode("utf-8-sig"))
-    except ValueError as e:
-        unreadable = e
     out = folder / "fit.html"
-    had_report = out.exists()
+    removed = ", and the old fit.html was removed because it no longer matches" if out.exists() else ""
+    report = _passing(report_bytes, folder / "fit.json", "requirements, deal_breakers, verdict and reason",
+                      lambda r: check_fit(r, profile, description, state), removed)
     try:
-        if unreadable:
-            print(f"[FAIL] {folder / 'fit.json'} can't be read as JSON ({unreadable}). Write it again as JSON.")
-        elif not isinstance(report, dict):
-            print("[FAIL] fit.json should be one JSON object with requirements, deal_breakers, verdict and reason.")
-        elif _print_failures(check_fit(report, profile, description, state)):
-            removed = ", and the old fit.html was removed because it no longer matches" if had_report else ""
-            print(f"[FAIL] Not rendered{removed}: fix the problems above in fit.json, then run this again.")
-        else:
+        if report is not None:
             reasons = {h.preference: h.reason for h in hits}
             _publish(out, render_fit_report(report, state["company"], state["role"], state.get("url"), reasons))
-            passed = True
-        record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
-        if not passed:
+        record_output(folder, FIT_REPORT, done=report is not None, verdict=report["verdict"] if report is not None else None)
+        if report is None:
             _clear(out)  # an old report would no longer match fit.json
     except OSError as e:
         return fail(cant("write", e, out))
-    if not passed:
+    if report is None:
         return 1
     print(f"Verdict: {report['verdict']}. Written to {out}")
     return 0
@@ -325,13 +329,8 @@ def _prep(root: Path, job: str) -> int:
     elif prep_bytes is None:
         print(f"[FAIL] {folder / 'prep.json'} doesn't exist. In Claude Code, type `/jobfarming prep {folder.name}` to have it written.")
     else:
-        document = json_object(prep_bytes)
-        if document is None:
-            print(f"[FAIL] {folder / 'prep.json'} can't be read as JSON, or isn't one JSON object with guidelines, prepare, revise, learn and "
-                  "questions. Write it again as JSON.")
-        elif _print_failures(check_prep(document, report, profile)):
-            print("[FAIL] Not rendered: fix the problems above in prep.json, then run this again.")
-            document = None
+        document = _passing(prep_bytes, folder / "prep.json", "guidelines, prepare, revise, learn and questions",
+                            lambda d: check_prep(d, report, profile))
     passed = document is not None
     try:  # an old page may no longer match the profile, the fit report or prep.json
         _publish(out, render_prep(document, state["company"], state["role"]) if passed else None)
@@ -369,12 +368,8 @@ def _mock(root: Path, file: str) -> int:
         return fail(profile_invalid(e))
     except OSError as e:
         return fail(cant("read", e, path))
-    out, document = path.with_suffix(".html"), json_object(content)
-    if document is None:
-        print(f"[FAIL] {path} can't be read as JSON, or isn't one JSON object with questions, went_well and to_fix. Write it again as JSON.")
-    elif _print_failures(check_mock(document, profile)):
-        print(f"[FAIL] Not rendered: fix the problems above in {path.name}, then run this again.")
-        document = None
+    out = path.with_suffix(".html")
+    document = _passing(content, path, "questions, went_well and to_fix", lambda d: check_mock(d, profile))
     try:
         _publish(out, render_mock(document, state["company"], state["role"], named[1]) if document is not None else None)
         record_output(folder, "mock", done=any(MOCK_FILE.fullmatch(p.with_suffix(".json").name) for p in folder.glob("mock-*.html")))

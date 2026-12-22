@@ -58,13 +58,25 @@ def parse_json(text: str):
     return value
 
 
+def load_object(content: bytes | None) -> dict:
+    """The JSON object in a file's content. Raises ValueError, saying why, if it holds anything else."""
+    value = parse_json((content or b"").decode("utf-8-sig"))  # text that isn't UTF-8 raises a ValueError too
+    if not isinstance(value, dict):
+        raise ValueError(f"it holds {'a list' if isinstance(value, list) else 'a single value'}")
+    return value
+
+
 def json_object(content: bytes | None) -> dict | None:
     """The JSON object in a file's content, or None if it holds anything else."""
     try:
-        value = parse_json((content or b"").decode("utf-8-sig"))
+        return load_object(content)
     except ValueError:
         return None
-    return value if isinstance(value, dict) else None
+
+
+def not_json(path, holding: str, error: ValueError) -> str:
+    """A document that isn't one JSON object, with what it should hold."""
+    return f"[FAIL] {path} isn't one JSON object ({error}). Write it again as JSON: one object with {holding}."
 
 
 # What to do about a job's file that isn't there. The job's state file has its own fix, from the job store.

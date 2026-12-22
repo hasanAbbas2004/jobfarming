@@ -366,8 +366,8 @@ def test_a_document_that_is_not_one_json_object_fails_with_a_message(tmp_path, m
     capsys.readouterr()
 
     assert main(["trace", "cv.json"]) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("[FAIL]") and "one JSON object" in out
+    assert capsys.readouterr().out == ("[FAIL] cv.json isn't one JSON object (it holds a list). Write it again as JSON: one object with "
+                                       "`headline` and `sections` for a CV, `paragraphs` for a cover letter, `answers` for application answers.\n")
 
 
 FETCH_FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures" / "fetch"
