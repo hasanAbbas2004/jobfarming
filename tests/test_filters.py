@@ -488,3 +488,69 @@ def test_a_posting_older_than_your_limit_is_ruled_out_and_one_without_a_date_nev
     assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("max_posting_age_days", posted, False)] if days else [])
     if days:
         assert hits[0].reason == f"The posting is {days} days old; your limit is 45."
+
+
+REGIONS = ["Worldwide", "Global", "Anywhere", "Pakistan", "EMEA", "APAC", "Asia"]
+
+
+@pytest.mark.parametrize("location, ruled_out", [
+    ("Romania", True),
+    ("Prague, Czech Republic", True),
+    ("Austin, Texas", True),
+    ("Remote - US", True),
+    ("Remote; Poland", True),  # a place, and none of your regions
+    ("Home Based - Americas", True),
+    ("Remote", False),  # names no place at all
+    ("Hybrid", False),
+    ("Remote - Anywhere", False),
+    ("", False),
+    (None, False),
+    ("Worldwide", False),
+    ("Remote - US or EMEA", False),  # one of its places is a region of yours
+    ("Remote - US or Lahore, Pakistan", False),
+    ("Home Based - APAC", False),
+    ("Remote (Asia)", False),
+])
+def test_with_only_remote_regions_a_posting_must_name_one_of_your_regions_or_no_place(location, ruled_out):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": location}
+
+    ok, hits = passes_filters(job, preferences(remote_regions=REGIONS, only_remote_regions=True))
+
+    assert ok  # a warning in a fit report, like the other location filters; a scan skips it
+    assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("remote_regions", location, False)] if ruled_out else [])
+    if ruled_out:
+        assert hits[0].reason == (f"The posting's location, {location}, names none of your remote regions "
+                                  "(Worldwide, Global, Anywhere, Pakistan, EMEA, APAC, Asia).")
+
+
+def test_without_only_remote_regions_a_place_you_did_not_block_still_passes():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": "Romania"}
+
+    assert passes_filters(job, preferences(remote_regions=REGIONS, blocked_locations=["US"]))[1] == []
+    assert passes_filters(job, preferences(only_remote_regions=True))[1] == []  # no regions listed: nothing to allow, so it does nothing
+
+
+def test_only_remote_regions_and_a_blocked_location_give_one_reason():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": "Remote - US"}
+
+    _, hits = passes_filters(job, preferences(remote_regions=REGIONS, only_remote_regions=True, blocked_locations=["US"]))
+
+    assert [h.preference for h in hits] == ["remote_regions"]
+
+
+@pytest.mark.parametrize("description, location, says", [
+    ("This role is US only. We are a global team.", "Remote", "US only"),  # a region named in another sentence doesn't count
+    ("US only. Our customers are across Asia.", "Remote", "US only"),
+    ("This role is US only, or remote from Pakistan.", "Remote", None),  # in the same sentence
+    ("This role is US only.", "Remote - EMEA", None),  # or in the posting's location
+])
+def test_a_blocked_phrase_is_let_through_only_by_a_region_in_its_own_sentence_or_the_location(description, location, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": description, "location": location}
+
+    _, hits = passes_filters(job, preferences(blocked_location_phrases=PHRASES, remote_regions=REGIONS))
+
+    assert [h.job_says for h in hits] == ([says] if says else [])

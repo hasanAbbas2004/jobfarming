@@ -776,3 +776,15 @@ def test_a_date_that_does_not_exist_is_reported_with_its_file(tmp_path, file):
 
     with pytest.raises(ScanError, match=rf"{file}.*date that doesn't exist"):
         scan(tmp_path, opener=lambda *_: (200, b"[]"), wait=lambda _: None)
+
+
+def test_with_only_remote_regions_a_scan_skips_a_posting_that_names_none_of_them(tmp_path):
+    root = tracked(tmp_path, CANONICAL, "remote_regions: [EMEA]\nonly_remote_regions: true\n")
+
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [(e["role"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
+        ("Junior Project Manager", "skipped", "The posting's location, Home Based - Americas; Home Based - APAC, names none of your "
+         "remote regions (EMEA)."),
+        ("Senior Data Engineer", "passed", None),
+    ]

@@ -366,6 +366,7 @@ REASONS = {
     "max_years_required": "The job asks for {years} years of experience; your limit is {limit}.",
     "title_keywords": "The title has none of your title keywords: {keywords}.",
     "blocked_locations": "The posting's location, {said}, names {place}, one of your blocked locations.",
+    "remote_regions": "The posting's location, {said}, names none of your remote regions ({regions}).",
     "blocked_location_phrases": "The description says “{phrase}”, one of your blocked location phrases.",
     "max_posting_age_days": "The posting is {days} days old; your limit is {limit}.",
     "blocked_title_words": "The title has {term}, one of your blocked title words.",
@@ -411,7 +412,8 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
     lines = _location_lines(job)
-    hits += [hit for hit in (_blocked_location(lines, preferences), _blocked_phrase(job, lines, preferences)) if hit]
+    where = _outside_regions(lines, preferences) or _blocked_location(lines, preferences)
+    hits += [hit for hit in (where, _blocked_phrase(job, lines, preferences)) if hit]
     posted = iso_day(job.get("posted"))
     age = ((today or date.today()) - posted).days if posted else None
     if age is not None and preferences.max_posting_age_days is not None and age > preferences.max_posting_age_days:
@@ -456,15 +458,42 @@ def _blocked_location(lines: list[str], preferences) -> FilterHit | None:
     return _hit("blocked_locations", said, False, said=said, place=named[0].strip())
 
 
+# Words that say how or where in general a job is done, not a place: "Remote", "Hybrid", "Home Based", "Multiple locations".
+_NOT_A_PLACE = re.compile(r"\b(?:remote(?:ly)?|hybrid|home|based|homebased|work(?:ing)?|from|wfh|telecommute|virtual|distributed"
+                          r"|flexible|fully|full|time|first|friendly|optional|office|in-office|on-?site|anywhere|worldwide"
+                          r"|global(?:ly)?|any|multiple|various|locations?)\b", re.I)
+
+
+def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
+    """With `only_remote_regions`, a posting ruled out by where it can be done from: it names a place, and none of its
+    places names one of the user's remote regions. "Remote" alone, or no location, names no place."""
+    regions = [r for r in preferences.remote_regions if r.strip()]
+    if not preferences.only_remote_regions or not regions:
+        return None
+    places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
+    if any(_named(regions, p) for p in places) or not any(re.search(r"\w", _NOT_A_PLACE.sub(" ", p)) for p in places):
+        return None
+    said = "; ".join(lines)
+    return _hit("remote_regions", said, False, said=said, regions=", ".join(regions))
+
+
+def _sentence_at(text: str, start: int, end: int) -> str:
+    """The sentence of the text that holds text[start:end]."""
+    before = max(text.rfind(mark, 0, start) for mark in ".!?;")
+    after = [i for i in (text.find(mark, end) for mark in ".!?;") if i >= 0]
+    return text[before + 1:min(after) if after else len(text)]
+
+
 def _blocked_phrase(job: dict, lines: list[str], preferences) -> FilterHit | None:
-    """The words of a description that rule out where it can be done from ("US only"), unless it or the posting's
-    location (`lines`) also names one of the user's remote regions: then it is left for the fit report to judge."""
+    """The words of a description that rule out where it can be done from ("US only"), unless their own sentence or the
+    posting's location (`lines`) also names one of the user's remote regions: then it is left for the fit report to judge.
+    A region named elsewhere in the description ("a global team") doesn't count: such words are common."""
     if not preferences.blocked_location_phrases:
         return None
     text = " ".join(re.sub(r"<[^<>]*>", " ", job["description"]).split())  # a description saved as markup reads the same
     patterns = (whole_words(phrase, r"[\s-]+") for phrase in preferences.blocked_location_phrases)
     found = next((m for pattern in patterns if pattern and (m := re.search(pattern, text, re.I))), None)
-    if found is None or _named(preferences.remote_regions, " ".join([text, *lines])):
+    if found is None or _named(preferences.remote_regions, " ".join([_sentence_at(text, found.start(), found.end()), *lines])):
         return None
     return _hit("blocked_location_phrases", found.group(), False, phrase=found.group())
 
