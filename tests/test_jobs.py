@@ -123,6 +123,14 @@ def test_a_job_added_from_a_link_keeps_the_link_in_its_state_file(tmp_path):
     assert load_job(job.folder)["url"] == url
 
 
+def test_a_long_link_stays_on_one_line_in_the_state_file(tmp_path):
+    url = "https://jobs.example-careers.com/en-us/positions/" + "senior-backend-engineer-platform-" * 4 + "12345?gh_src=x"
+
+    job = add_job(tmp_path, "Acme Corp", "Senior Backend Engineer", DESCRIPTION, url=url)
+
+    assert f"url: {url}\n" in (job.folder / "state.yaml").read_text(encoding="utf-8")
+
+
 def test_two_postings_with_the_same_title_are_two_jobs_but_one_posting_is_one_job_however_its_link_is_written(tmp_path):
     london = add_job(tmp_path, "Acme", "Engineer", "London.\n", url="https://job-boards.greenhouse.io/acme/jobs/111")
     berlin = add_job(tmp_path, "Acme", "Engineer", "Berlin.\n", url="https://boards.greenhouse.io/acme/jobs/222?gh_src=x")

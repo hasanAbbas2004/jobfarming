@@ -347,8 +347,9 @@ def _write_state(folder: Path, state: dict) -> None:
 
 def write_yaml(path: Path, data) -> None:
     """Write a YAML file whole or not at all: a crash or a full disk mid-write leaves the old file as it was."""
-    out = io.StringIO()
-    YAML().dump(data, out)
+    out, yaml = io.StringIO(), YAML()
+    yaml.width = 1 << 30  # never fold a long value, such as a link, onto the next line
+    yaml.dump(data, out)
     if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
         raise PermissionError(errno.EACCES, "the file is read-only", str(path))
     write_atomic(path, out.getvalue().replace("\n", os.linesep).encode("utf-8"))
