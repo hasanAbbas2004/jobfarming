@@ -4,6 +4,7 @@ The career-ops folder is a made-up sample (tests/fixtures/career-ops/), copied i
 
 import os
 import shutil
+import stat
 from datetime import date
 from pathlib import Path
 
@@ -1175,6 +1176,34 @@ def test_a_reimport_takes_out_of_seen_only_the_postings_career_ops_own_filters_d
         "https://jobs.lever.co/vandelay/cccc-0002"]
     assert (report.seen, report.seen_dropped) == (1, 1)
     assert import_career_ops(root, career_ops, today=TODAY).seen_dropped == 0
+
+
+def test_a_reimport_keeps_the_users_own_line_naming_a_posting_only_career_ops_filters_dropped(root, career_ops):
+    (root / "data").mkdir()
+    old = SEEN_BY_AN_OLD_IMPORT + "https://jobs.lever.co/vandelay/cccc-0001/apply\n"  # the user's, written another way
+    (root / "data" / "seen.txt").write_text(old, encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert "https://jobs.lever.co/vandelay/cccc-0001" not in lines  # the import's own line
+    assert "https://jobs.lever.co/vandelay/cccc-0001/apply" in lines
+    assert report.seen_dropped == 1
+
+
+def test_a_read_only_seen_file_is_never_replaced_and_the_rest_imports(root, career_ops):
+    (root / "data").mkdir()
+    seen = root / "data" / "seen.txt"
+    seen.write_text(SEEN_BY_AN_OLD_IMPORT, encoding="utf-8")
+    seen.chmod(stat.S_IREAD)
+    try:
+        report = import_career_ops(root, career_ops, today=TODAY)
+
+        assert seen.read_text(encoding="utf-8") == SEEN_BY_AN_OLD_IMPORT
+        assert len(report.imported) == 5 and report.seen_dropped == 0
+        assert len(report.notes) == 1 and "(the file is read-only)" in report.notes[0]
+    finally:
+        seen.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_a_seen_file_without_the_imports_header_keeps_every_line(root, career_ops):

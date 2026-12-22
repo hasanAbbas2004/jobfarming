@@ -673,9 +673,10 @@ def _scan_history(text: str) -> tuple[list[str], list[str]]:
 
 
 def _unsee(root: Path, filtered: list[str], found: list[str]) -> int:
-    """Take out of data/seen.txt the postings only career-ops' filters dropped, which an earlier import put there. Only in
-    a seen.txt the import wrote (it starts with the import's header), and only lines naming such a posting: every other
-    line, the user's own included, stays as written. Returns how many were taken out."""
+    """Take out of data/seen.txt the lines an earlier import added for postings only career-ops' filters dropped: only in
+    a seen.txt the import wrote (it starts with the import's header), and only a line written exactly as the import writes
+    such a posting's link. Every other line stays as written, the user's own included, even one naming the same posting
+    another way. Returns how many were taken out."""
     path = seen_file(root)
     if not path.is_file():
         return 0
@@ -685,9 +686,10 @@ def _unsee(root: Path, filtered: list[str], found: list[str]) -> int:
         raise ScanError(not_utf8("data/seen.txt")) from e
     if not text.startswith(SEEN_HEADER.splitlines()[0]):
         return 0
-    drop = {posting_key(link) for link in filtered} - {posting_key(link) for link in found} - {""}
+    still_found = {posting_key(link) for link in found}
+    drop = {one_line(link) for link in filtered if posting_key(link) not in still_found}  # as add_seen wrote them
     lines = text.splitlines(keepends=True)
-    kept = [line for line in lines if line.lstrip().startswith("#") or posting_key(line.strip()) not in drop]
+    kept = [line for line in lines if line.strip() not in drop]
     if len(kept) < len(lines):
         write_atomic(path, "".join(kept).encode("utf-8"))
     return len(lines) - len(kept)

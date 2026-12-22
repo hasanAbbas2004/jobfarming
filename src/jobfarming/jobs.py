@@ -1,5 +1,4 @@
 import difflib
-import errno
 import io
 import json
 import os
@@ -352,8 +351,6 @@ def write_yaml(path: Path, data) -> None:
     out, yaml = io.StringIO(), YAML()
     yaml.width = 1 << 30  # never fold a long value, such as a link, onto the next line
     yaml.dump(data, out)
-    if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
-        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
     write_atomic(path, out.getvalue().replace("\n", os.linesep).encode("utf-8"))
 
 
