@@ -113,3 +113,64 @@ def test_no_network_says_to_check_the_connection():
 
     assert isinstance(result, Unreadable)
     assert "If the internet connection is down, connect and run this again; otherwise: Open the link to check by hand." in result.reason
+
+
+FEEDS = Path(__file__).parent / "fixtures" / "feeds"
+
+
+def feed(name: str):
+    return answering(200, (FEEDS / name).read_bytes())
+
+
+@pytest.mark.parametrize("url, listing", [
+    ("https://remoteok.com/remote-jobs/remote-backend-engineer-umbrella-201", "remoteok.json"),
+    ("https://weworkremotely.com/remote-jobs/tyrell-backend-engineer?utm_source=x", "weworkremotely.rss"),
+    ("https://www.workingnomads.com/job/go/401/", "workingnomads.json"),
+])
+def test_a_posting_on_a_feed_that_lists_only_its_newest_is_open_while_listed_and_unknown_after(url, listing):
+    opener = feed(listing)
+
+    assert isinstance(check_open(url, opener=opener), Open)
+    assert len(opener.asked) == 1  # one read of the feed's listing
+
+    gone = check_open(url.replace("201", "999").replace("tyrell", "nobody").replace("401", "999"), opener=feed(listing))
+    assert isinstance(gone, Unreadable)  # the listing holds only its newest postings: an older one may still be open
+    assert "newest" in gone.reason and "by hand" in gone.reason
+
+
+@pytest.mark.parametrize("url, asked", [
+    ("https://jobicy.com/jobs/301-backend-engineer", "https://jobicy.com/api/jobs?jobId=301"),
+    ("https://himalayas.app/companies/hooli/jobs/backend-engineer", "https://himalayas.app/jobs/api/companies/hooli/jobs/backend-engineer"),
+])
+def test_a_posting_on_jobicy_or_himalayas_is_looked_up_by_itself(url, asked):
+    opener = answering(200, b"{}")
+    assert isinstance(check_open(url, opener=opener), Open)
+    assert opener.asked == [asked]
+
+    closed = check_open(url, opener=answering(410, b""))
+    assert isinstance(closed, Closed) and "no longer" in closed.reason
+
+    for status in (404, 503):
+        unknown = check_open(url, opener=answering(status, b""))
+        assert isinstance(unknown, Unreadable) and "by hand" in unknown.reason
+
+
+def test_a_remotive_posting_is_not_checked_since_remotive_allows_only_a_few_reads_a_day():
+    opener = answering(200, b"{}")
+
+    result = check_open("https://remotive.com/remote-jobs/software-development/backend-engineer-101", opener=opener)
+
+    assert isinstance(result, Unreadable)
+    assert "Remotive" in result.reason and "a day" in result.reason and "by hand" in result.reason
+    assert opener.asked == []
+
+
+@pytest.mark.parametrize("url", ["https://startup.jobs/backend-engineer-globex-123", "https://jobspresso.co/job/backend-engineer/"])
+def test_a_posting_on_another_job_site_is_not_checked_and_says_why(url):
+    opener = answering(200, b"{}")
+
+    result = check_open(url, opener=opener)
+
+    assert isinstance(result, NotSupported)
+    assert "isn't on a job system or job feed jobfarming reads" in result.reason and "by hand" in result.reason
+    assert opener.asked == []

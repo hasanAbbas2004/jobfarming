@@ -15,9 +15,9 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedSeq
 
 from jobfarming.basics import one_line
-from jobfarming.jobs import tells_jobs_apart, write_yaml
-from jobfarming.search.fetch import Board, BoardFailure, Opener, TooLarge, open_board
-from jobfarming.search.job_systems import Posting, html_to_text
+from jobfarming.jobs import posting_key, tells_jobs_apart, write_yaml
+from jobfarming.search.fetch import CHECK_BY_HAND, Board, BoardFailure, Open, Opener, TooLarge, open_board
+from jobfarming.search.job_systems import Closed, Posting, Unreadable, html_to_text
 
 
 class FeedError(Exception):
@@ -44,6 +44,18 @@ class Feed:
     next_page: Callable[[object], str | None] = lambda data: None
     rss: bool = False
     complete: bool = False  # one answer lists every posting it has: one missing from it was taken down
+    lookup: Callable[[str], str | None] | None = None  # the API address of one posting, from its link's path
+    not_checked: str | None = None  # why check-open doesn't ask it about a posting
+
+
+def _jobicy_lookup(path: str) -> str | None:
+    found = re.fullmatch(r"/jobs/(\d+)(?:-[\w-]*)?/?", path)
+    return f"https://jobicy.com/api/jobs?jobId={found[1]}" if found else None
+
+
+def _himalayas_lookup(path: str) -> str | None:
+    found = re.fullmatch(r"/companies/([\w-]+)/jobs/([\w-]+)/?", path)
+    return f"https://himalayas.app/jobs/api/companies/{found[1]}/jobs/{found[2]}" if found else None
 
 
 def _remotive(data) -> list[Item]:
@@ -86,11 +98,13 @@ def _workingnomads(data) -> list[Item]:
 
 FEEDS: dict[str, Feed] = {
     "remotive": Feed("Remotive", "https://remotive.com", "remotive.com", "https://remotive.com/api/remote-jobs", _remotive,
-                     complete=True),  # "all active remote job listings", its API says; the others list a window or their newest
+                     complete=True,  # "all active remote job listings", its API says; the others list a window or their newest
+                     not_checked="Remotive asks that its listing be read only a few times a day, which scans use"),
     "himalayas": Feed("Himalayas", "https://himalayas.app", "himalayas.app", "https://himalayas.app/jobs/api?limit=20", _himalayas,
-                      _himalayas_next),
+                      _himalayas_next, lookup=_himalayas_lookup),
     "remoteok": Feed("RemoteOK", "https://remoteok.com", "remoteok.com", "https://remoteok.com/api", _remoteok),
-    "jobicy": Feed("Jobicy", "https://jobicy.com", "jobicy.com", "https://jobicy.com/api/jobs?count=100", _jobicy),
+    "jobicy": Feed("Jobicy", "https://jobicy.com", "jobicy.com", "https://jobicy.com/api/jobs?count=100", _jobicy,
+                   lookup=_jobicy_lookup),
     "weworkremotely": Feed("We Work Remotely", "https://weworkremotely.com", "weworkremotely.com",
                            "https://weworkremotely.com/remote-jobs.rss", _weworkremotely, rss=True),
     "workingnomads": Feed("Working Nomads", "https://www.workingnomads.com", "workingnomads.com",
@@ -191,6 +205,40 @@ def _posting(feed: Feed, item: Item) -> Posting | None:
     text = html_to_text(item.text) if isinstance(item.text, str) else ""
     where = f"Location (as {feed.name} gives it, often too broad): {location}\n\n" if location else ""
     return Posting(link, role, company, location, where + text)
+
+
+def check_posting(url: str, opener: Opener) -> Open | Closed | Unreadable | None:
+    """Whether a posting on a job feed is still open, for check-open; None for a link on no feed jobfarming reads. Jobicy
+    and Himalayas are asked about the posting itself. RemoteOK, We Work Remotely and Working Nomads list only their newest
+    postings, so one listed is open and one missing has no verdict. Remotive isn't asked: scans use its few reads a day."""
+    feed = next((feed for feed in FEEDS.values() if _link(feed, url)), None)
+    if feed is None:
+        return None
+    link, name = _link(feed, url), feed.name
+    if feed.not_checked:
+        return Unreadable(f"{feed.not_checked}. {CHECK_BY_HAND}")
+    if feed.lookup:
+        address = feed.lookup(urlsplit(link).path)
+        if address is None:
+            return Unreadable(f"This isn't a link to one {name} posting. {CHECK_BY_HAND}")
+        try:
+            status, _ = opener(address)
+        except (OSError, http.client.HTTPException) as e:
+            return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run this "
+                              f"again; otherwise: {CHECK_BY_HAND}")
+        if status == 200:
+            return Open()
+        if status == 410:
+            return Closed(f"{name} no longer lists this posting: it expired or was taken down.")
+        return Unreadable(f"{name} answered HTTP {status} instead of the posting. {CHECK_BY_HAND}")
+    answer = _ask(feed, feed.first, opener)
+    if isinstance(answer, BoardFailure):
+        return Unreadable(f"{answer.message} Or: {CHECK_BY_HAND}")
+    listed = {posting_key(posting.url) for item in answer[1] if (posting := _posting(feed, item))}
+    if posting_key(link) in listed:
+        return Open()
+    return Unreadable(f"{name} lists only its newest postings, and this one isn't among them: it may be older and still open, or "
+                      f"taken down. {CHECK_BY_HAND}")
 
 
 # Tracking feeds: data/feeds.yaml, a list of feed names.

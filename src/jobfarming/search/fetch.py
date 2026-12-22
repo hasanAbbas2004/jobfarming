@@ -137,7 +137,15 @@ def check_open(url: str, opener: Opener | None = None, now: datetime | None = No
     """Whether a saved job is still open, by career-ops' rules: taken down or past its deadline is closed, and so is a job
     its Ashby board no longer lists, if an earlier answer (`was_listed`) found it listed. Never seen listed, it may be
     unlisted but open by its link, or the link may be wrong: no verdict, as is anything else the job system can't answer
-    for certain. A job the system still serves is open, even with no description."""
+    for certain. A job the system still serves is open, even with no description. A posting on a job feed is checked as
+    `feeds.check_posting` says."""
+    if find_posting(url) is None:
+        from jobfarming.search.feeds import check_posting, feed_names  # feeds builds on this module
+        on_feed = check_posting(url, opener or _open_posting)
+        if on_feed is not None:
+            return on_feed
+        return NotSupported(f"This link isn't on a job system or job feed jobfarming reads: it reads {system_names()} posting links, "
+                            f"and postings on the job feeds {feed_names()}. {CHECK_BY_HAND}")
     found = _fetch(url, opener, now)
     if isinstance(found, NotOnBoard) or isinstance(found, Fetched) and not found.listed:
         if was_listed:
