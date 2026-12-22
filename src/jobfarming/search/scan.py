@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future
+from concurrent.futures import wait as wait_for
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
@@ -94,6 +95,13 @@ def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: thread
     for group in groups.values():  # daemon threads: a scan stopped with Ctrl+C stops at once
         threading.Thread(target=_read_in_turn, args=(group, stop), daemon=True).start()
     return futures
+
+
+def _answer(future: Future):
+    """A read's answer, once it is in. Waits in short steps: on Windows Ctrl+C can't stop a wait without a time limit."""
+    while not wait_for([future], timeout=0.2).done:
+        pass
+    return future.result()
 
 
 def _read_in_turn(group: list, stop: threading.Event) -> None:
@@ -392,7 +400,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 continue
             if reading:
                 reading(via or f"{name}'s board")
-            board = boards[step].result()
+            board = _answer(boards[step])
             boards[step] = None  # its postings are taken next: then they can go
             if isinstance(board, BoardFailure):
                 report.failed.append((name, board.message))

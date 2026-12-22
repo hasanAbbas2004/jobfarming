@@ -922,3 +922,23 @@ def test_a_posting_closed_a_month_ago_is_dropped_unless_the_user_wrote_on_it(tmp
 
     assert report.dropped == 1
     assert [e["url"][-1] for e in pipeline(root)] == ["3", "4", "5", "1"]
+
+
+def test_ctrl_c_stops_a_scan_at_once_while_it_waits_for_a_slow_board(tmp_path):
+    import _thread
+    import time
+    root = tracked(tmp_path, CANONICAL)
+    answered = threading.Event()
+
+    def slow(url):
+        answered.wait(timeout=10)
+        return saved("greenhouse-board.json")
+
+    threading.Timer(0.3, _thread.interrupt_main).start()  # Ctrl+C, as the console sends it
+    start = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            scan(root, slow, wait=lambda s: None, today=TODAY)
+        assert time.monotonic() - start < 3  # not once the board answers: on Windows a wait without a timeout can't be interrupted
+    finally:
+        answered.set()
