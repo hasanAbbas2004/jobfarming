@@ -17,7 +17,7 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 
-from jobfarming.basics import at_line, is_number, write_atomic
+from jobfarming.basics import at_line, is_number, not_utf8, write_atomic
 from jobfarming.search import title_word
 
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
@@ -243,7 +243,7 @@ def _read(path: Path, problems: list[Problem], draft: str | None = None):
     try:
         return YAML(typ="rt").load(path.read_text(encoding="utf-8") if draft is None else draft)
     except UnicodeDecodeError:
-        problems.append(Problem(path.name, None, "This file isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding."))
+        problems.append(Problem(path.name, None, not_utf8("This file")))
         return None
     except OSError as e:
         problems.append(Problem(path.name, None, f"This file can't be read ({e.strerror})."))

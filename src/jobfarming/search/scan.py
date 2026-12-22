@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from jobfarming.basics import at_line, one_line, write_atomic
+from jobfarming.basics import at_line, not_utf8, one_line, write_atomic
 from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, write_yaml
 from jobfarming.search import fetch
 from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
@@ -185,7 +185,7 @@ def _read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8") if path.exists() else ""
     except UnicodeDecodeError as e:
-        raise ScanError(f"data/{path.name} isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding.") from e
+        raise ScanError(not_utf8(f"data/{path.name}")) from e
 
 
 def _company(entry) -> tuple[str, str, str | None]:

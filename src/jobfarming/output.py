@@ -30,10 +30,14 @@ def cant(doing: str, e: OSError | UnicodeDecodeError, path) -> str:
     return f"[FAIL] {file_trouble(doing, path, e)}"
 
 
+def place(found) -> str:
+    """Where in the profile a problem or a fact is: its file, and its entry if it has one."""
+    return f"{found.file} > {found.entry}" if found.entry else found.file
+
+
 def print_problems(problems) -> None:
     for p in problems:
-        where = f"{p.file} > {p.entry}" if p.entry else p.file
-        print(f"[FAIL] {where}: {p.message}")
+        print(f"[FAIL] {place(p)}: {p.message}")
 
 
 def user_path(root: Path, file: str) -> Path:

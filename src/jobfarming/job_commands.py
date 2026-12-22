@@ -3,7 +3,7 @@
 from datetime import date
 from pathlib import Path
 
-from jobfarming.basics import NAMES_EXAMPLE
+from jobfarming.basics import NAMES_EXAMPLE, NO_JOBS
 from jobfarming.jobs import JobError, add_job, find_by_link, find_job, fit_status, list_jobs, load_job, record_check, set_status
 from jobfarming.output import cant, fail, parse_json, user_path
 from jobfarming.search import Closed, Fetched, Open, check_open, fetch_job, posting_link, web_address
@@ -137,7 +137,7 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
 def _jobs(root: Path) -> int:
     rows = list_jobs(root)
     if not rows:
-        print("No job is saved yet: add one with add-job.")
+        print(NO_JOBS)
         return 0
     readable = [r for r in rows if r.problem is None]
     table = [("Job", "Company", "Role", "Verdict", "Status", "Changed")]

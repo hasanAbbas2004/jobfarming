@@ -512,7 +512,7 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
 
 
 @pytest.mark.parametrize("url, expected", [
-    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem links. "
+    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem posting links. "
                                                "Open the link to check by hand. Nothing was changed.\n"),
     (None, "[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: run add-job again with --link. Nothing was changed.\n"),
 ])
@@ -828,7 +828,8 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
 
     assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "data/jobs/_note.txt"]) == 1
     out = capsys.readouterr().out
-    assert out == "[FAIL] Can't read data/jobs/_note.txt: it isn't UTF-8 text. Save it again as UTF-8 text, then run this again.\n"
+    assert out == ("[FAIL] data/jobs/_note.txt isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding, "
+                   "then run this again.\n")
 
     state.chmod(stat.S_IREAD)
     try:
@@ -1120,7 +1121,7 @@ def test_add_company_says_how_to_fix_a_companies_file_it_cant_read_and_starts_an
 
     assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 1
     assert capsys.readouterr().out == ("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 "
-                                       "encoding.\n")
+                                       "encoding, then run this again.\n")
 
     path.write_text("[]\n", encoding="utf-8")
     assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
@@ -1184,7 +1185,7 @@ def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_pa
     companies.write_bytes("- {name: Café, board: https://jobs.lever.co/a}\n".encode("cp1252"))
     assert main(["scan"]) == 1
     assert capsys.readouterr().out == ("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor "
-                                       "and save it with UTF-8 encoding.\n")
+                                       "and save it with UTF-8 encoding, then run this again.\n")
 
     companies.write_text("- {name: Acme\n", encoding="utf-8")
     assert main(["add-company", "https://jobs.lever.co/palantir"]) == 1

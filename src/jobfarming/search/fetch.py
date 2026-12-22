@@ -125,10 +125,8 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
     found = _fetch(url, opener, now)
     if isinstance(found, NotOnBoard):  # unlisted postings can still be open by their link: only the page can tell
         return Unreadable(f"{found.reason} An unlisted posting can still be open by its link. {READ_PAGE}")
-    if isinstance(found, NotSupported):
-        return NotSupported(f"{found.reason} {READ_PAGE}")
-    if isinstance(found, Unreadable):
-        return Unreadable(f"{found.reason} {READ_PAGE}")
+    if isinstance(found, (NotSupported, Unreadable)):
+        return type(found)(f"{found.reason} {READ_PAGE}")
     if isinstance(found, Gone):
         return Closed(f"{found.reason} Check the link; if the posting is still open, paste its text instead.")
     return found
@@ -146,12 +144,10 @@ def check_open(url: str, opener: Opener | None = None, now: datetime | None = No
             return Closed("The company's Ashby board no longer lists this job.")
         return Unreadable("The company's Ashby board doesn't list this job: it may be unlisted but still open by its link, "
                           f"or the link is wrong. {CHECK_BY_HAND}")
-    if isinstance(found, NotSupported):
-        return NotSupported(f"jobfarming can check only {system_names()} links. {CHECK_BY_HAND}")
     if isinstance(found, (Fetched, _Blank)):
         return Open()
-    if isinstance(found, Unreadable):
-        return Unreadable(f"{found.reason} {CHECK_BY_HAND}")
+    if isinstance(found, (NotSupported, Unreadable)):
+        return type(found)(f"{found.reason} {CHECK_BY_HAND}")
     return Closed(found.reason)
 
 

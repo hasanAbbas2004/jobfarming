@@ -4,7 +4,7 @@ from pathlib import Path
 
 from jobfarming.basics import one_line
 from jobfarming.documents import check_source
-from jobfarming.output import cant, fail, json_object, print_problems, user_path
+from jobfarming.output import cant, fail, json_object, place, print_problems, user_path
 from jobfarming.profile import (
     LOGGED_PREFERENCES,
     NO_PROFILE,
@@ -23,9 +23,6 @@ from jobfarming.thin import thin_entries
 
 
 def _validate(root: Path) -> int:
-    if not has_profile(root):
-        print(NO_PROFILE)
-        return 0
     try:
         profile = load_profile(root)
     except ProfileInvalid as e:
@@ -37,9 +34,6 @@ def _validate(root: Path) -> int:
 
 
 def _check_import(root: Path) -> int:
-    if not has_profile(root):
-        print(NO_PROFILE)
-        return 0
     source = profile_folder(root) / "source"
     files = sorted(source.glob("*.txt"))  # every imported CV: cv.txt, cv-2.txt, ...
     if not files:
@@ -55,8 +49,7 @@ def _check_import(root: Path) -> int:
         return fail(f"[FAIL] The saved CV text in {source} is empty. Run `/jobfarming import` again, or paste your CV's text into cv.txt.")
     unsupported = check_source(profile, text)
     for u in unsupported:
-        where = f"{u.file} > {u.entry}" if u.entry else u.file
-        print(f"[??]   {where}: `{u.fact}` is not in your CV.")
+        print(f"[??]   {place(u)}: `{u.fact}` is not in your CV.")
     if unsupported:
         return fail(f"{len(unsupported)} fact(s) not found in your imported CV text ({source}). Fix any the import got wrong; ones you added yourself are fine.")
     print("Every fact in the profile is in your CV.")
@@ -120,9 +113,6 @@ def _log_preference(root: Path, file: str, logged: dict) -> int:
 
 
 def _thin(root: Path) -> int:
-    if not has_profile(root):
-        print(NO_PROFILE)
-        return 0
     try:
         found = thin_entries(load_profile(root))
     except ProfileInvalid as e:
@@ -134,9 +124,14 @@ def _thin(root: Path) -> int:
     return 0
 
 
+def _with_profile(command):
+    """A command that reads the profile, which says there's none yet instead of failing."""
+    return lambda root, args: command(root) if has_profile(root) else print(NO_PROFILE) or 0
+
+
 COMMANDS = {
-    "validate": lambda root, args: _validate(root),
+    "validate": _with_profile(_validate),
     "log": lambda root, args: _log(root, args.file),
-    "thin": lambda root, args: _thin(root),
-    "check-import": lambda root, args: _check_import(root),
+    "thin": _with_profile(_thin),
+    "check-import": _with_profile(_check_import),
 }

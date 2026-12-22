@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 NAMES_EXAMPLE = '{"company": "Globex", "role": "Data Engineer"}'  # a names file, as add-job's help and its errors show it
+NO_JOBS = "No job is saved yet: add one with add-job."
 
 
 def is_number(value) -> bool:
@@ -48,11 +49,16 @@ def one_line(text) -> str:
     return " ".join(_ESCAPE.sub(" ", visible).split())
 
 
+def not_utf8(path) -> str:
+    """A text file saved in another encoding, with the fix."""
+    return f"{path} isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding, then run this again."
+
+
 def file_trouble(doing: str, path, error: OSError | UnicodeDecodeError) -> str:
     """Why a file can't be used, with the fix: the one wording for every command and module. `doing` is what failed, such as
     `read`, `write` or `remove`; `path` names the file when the error doesn't."""
     if isinstance(error, UnicodeDecodeError):
-        return f"Can't read {path}: it isn't UTF-8 text. Save it again as UTF-8 text, then run this again."
+        return not_utf8(path)
     where = error.filename or path
     if isinstance(error, FileNotFoundError) and doing == "read":
         return f"{where} doesn't exist. Check the path."

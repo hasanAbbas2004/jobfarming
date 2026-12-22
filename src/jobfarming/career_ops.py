@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
-from jobfarming.basics import file_trouble, is_number, iso_day, one_line
+from jobfarming.basics import file_trouble, is_number, iso_day, not_utf8, one_line
 from jobfarming.jobs import (
     CAREER_OPS_SCORE,
     JobError,
@@ -109,8 +109,7 @@ def _optional(path: Path | None) -> str | None:
 def _must_read(path: Path) -> str:
     text = _text(path)
     if text is None:
-        raise CareerOpsError(f"{path} isn't saved as UTF-8 text, so it can't be read. Open it in a text editor, save it "
-                             "as UTF-8, then import again.")
+        raise CareerOpsError(not_utf8(path))
     return text
 
 

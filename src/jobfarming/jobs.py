@@ -16,7 +16,7 @@ from ruamel.yaml.error import CommentMark, YAMLError
 from ruamel.yaml.scalarstring import LiteralScalarString
 from ruamel.yaml.tokens import CommentToken
 
-from jobfarming.basics import at_line, file_trouble, is_number, write_atomic
+from jobfarming.basics import NO_JOBS, at_line, file_trouble, is_number, write_atomic
 
 
 class JobError(Exception):
@@ -191,7 +191,7 @@ def _no_job(given, root: Path) -> JobError:
     saved = _saved_names(root)
     where = f"There's no saved job in `{given}`." if str(given).strip() else "No job was named."
     if not saved:
-        listing = " No job is saved yet: add one with add-job."
+        listing = f" {NO_JOBS}"
     elif closest := _closest(Path(str(given)).name, saved):
         listing = " The closest are:\n" + "\n".join(f"  {name}" for name in closest)
     elif len(saved) <= CLOSEST:
