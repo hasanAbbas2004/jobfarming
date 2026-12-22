@@ -65,51 +65,46 @@ LOG_SHAPE = ('a JSON object: {"under": the ID of a role, project or education en
 def _log(root: Path, file: str) -> int:
     path = user_path(root, file)
     try:
-        logged = json_object(path.read_bytes())
+        save = _saving(root, json_object(path.read_bytes()))
     except OSError as e:
         return fail(f"[FAIL] Can't read {file} ({e.strerror}). Write the entry to a file first, as {LOG_SHAPE}.")
-    if logged and any(key in logged for key in LOGGED_PREFERENCES):
-        return _log_preference(root, file, logged)
-    place = [logged.get(key) for key in ("under", "section") if key in logged] if logged else []
-    if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
+    if save is None:
         return fail(f"[FAIL] {file} should hold {LOG_SHAPE}.")
-    under = "under" in logged
     try:
-        section = (add_bullet if under else add_entry)(root, place[0], logged["entry"])
-    except ProfileInvalid as e:
-        print_problems(e.problems)
-        return fail("Nothing was saved.")
-    except ValueError as e:
-        return fail(f"[FAIL] {e} Nothing was saved.")
-    except OSError as e:
-        return fail(cant("write", e, "the profile"))
-    where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
-    print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
-    if problems := validate(root):
-        print(f"[NOTE] {problems_found(len(problems))} They were there before this entry.")
-    return 0
-
-
-def _log_preference(root: Path, file: str, logged: dict) -> int:
-    key = next(k for k in LOGGED_PREFERENCES if k in logged)
-    value = logged[key]
-    if len(logged) != 1 or not isinstance(value, str):
-        return fail(f"[FAIL] {file} should hold {LOG_SHAPE}.")
-    field, add, effect = LOGGED_PREFERENCES[key]
-    try:
-        saved = add(root, value)
+        print(save(), end="")
     except ProfileInvalid as e:
         print_problems(e.problems)
         return fail("Nothing was saved.")
     except AlreadyThere as e:
         print(f"[OK] {e} Nothing was added.")
-        return 0
     except ValueError as e:
         return fail(f"[FAIL] {e} Nothing was saved.")
     except OSError as e:
         return fail(cant("write", e, "the profile"))
-    print(f"[OK] Saved in preferences.yaml, under `{field}`: {one_line(saved)}\n{effect}")
     return 0
+
+
+def _saving(root: Path, logged: dict | None):
+    """What saves the log file's entry, bullet or preference and returns what to say about it, or None if it holds none."""
+    if not logged:
+        return None
+    if key := next((k for k in LOGGED_PREFERENCES if k in logged), None):
+        if len(logged) != 1 or not isinstance(logged[key], str):
+            return None
+        field, add, effect = LOGGED_PREFERENCES[key]
+        return lambda: f"[OK] Saved in preferences.yaml, under `{field}`: {one_line(add(root, logged[key]))}\n{effect}\n"
+    place = [logged[key] for key in ("under", "section") if key in logged]
+    if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
+        return None
+    under = "under" in logged
+
+    def save() -> str:
+        section = (add_bullet if under else add_entry)(root, place[0], logged["entry"])
+        where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
+        problems = validate(root)
+        before = f"[NOTE] {problems_found(len(problems))} They were there before this entry.\n" if problems else ""
+        return f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}{before}"
+    return save
 
 
 def _thin(root: Path) -> int:

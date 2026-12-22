@@ -803,13 +803,11 @@ def _print_search(report) -> None:
         names = ", ".join(one_line(name) for name in tracked)
         print(f"[TRACK] Now tracking {plural(len(tracked), 'company', 'companies')} career-ops scans: {names}. "
               "`uv run jobfarming scan` reads their boards.")
-    for name, why in report.companies_left:
-        print(f"[LEFT] {one_line(name)}: {one_line(why)}")
     if report.feeds_tracked:
         n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
         print(f"[TRACK] Now reading {plural(n, 'job feed')} career-ops reads: {names}. `uv run jobfarming scan` reads "
               f"{verb(n, 'it', 'them')} after the boards.")
-    for name, why in report.feeds_left:
+    for name, why in report.companies_left + report.feeds_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")
     if report.companies_disabled:
         n = report.companies_disabled
