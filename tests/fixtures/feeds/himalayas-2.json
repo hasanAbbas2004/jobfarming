@@ -1,0 +1,17 @@
+{
+ "comments": "made-up",
+ "totalCount": 3,
+ "limit": 2,
+ "nextCursor": null,
+ "jobs": [
+  {
+   "title": "Data Engineer",
+   "companyName": "Vandelay",
+   "locationRestrictions": [
+    "Germany"
+   ],
+   "description": "<p>Data.</p>",
+   "guid": "https://himalayas.app/companies/vandelay/jobs/data-engineer"
+  }
+ ]
+}

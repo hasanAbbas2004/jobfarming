@@ -1,0 +1,26 @@
+{
+ "comments": "made-up",
+ "totalCount": 3,
+ "limit": 2,
+ "nextCursor": "CURSOR2",
+ "jobs": [
+  {
+   "title": "Backend Engineer",
+   "companyName": "Hooli",
+   "locationRestrictions": [
+    "Portugal",
+    "Spain"
+   ],
+   "description": "<p>Globex moves parcels.</p><ul><li>5+ years of experience with Python</li></ul>",
+   "guid": "https://himalayas.app/companies/hooli/jobs/backend-engineer",
+   "applicationLink": "https://himalayas.app/companies/hooli/jobs/backend-engineer"
+  },
+  {
+   "title": "Designer",
+   "companyName": "Hooli",
+   "locationRestrictions": [],
+   "description": "<p>Design.</p>",
+   "guid": "https://himalayas.app/companies/hooli/jobs/designer"
+  }
+ ]
+}

@@ -62,6 +62,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
+- **Remote job feeds.** Say "also check Remotive" to have each scan read a site that lists remote jobs from many companies: Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely or Working Nomads. A job found there and on the company's own board is listed once. Feeds often say "Anywhere" for a job open in one country only, so their postings say where the location came from, and Claude looks for the employer's own posting when you add one.
 - Set `title_keywords` in `preferences.yaml` before your first scan. Without them, every open posting on every board passes.
 - A large board can take a minute or more, and a very large one is read only in part, which the scan says: the first 5,000 postings, or the newest 100 on Workday.
 - Workday limits how often it can be asked, so each company there takes about a minute and a half. If it refuses altogether (HTTP 429), try again later or paste the job's text.

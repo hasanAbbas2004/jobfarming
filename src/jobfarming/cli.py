@@ -891,12 +891,33 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     return 0
 
 
+def _add_feed(root: Path, name: str) -> int:
+    from jobfarming.feeds import FEEDS, FeedError, add_feed
+
+    try:
+        fid, added = add_feed(root, name)
+    except FeedError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or 'data/feeds.yaml'} ({e.strerror}). Close it if it's open in another program, "
+              "then run this again.")
+        return 1
+    feed = FEEDS[fid]
+    if not added:
+        print(f"[OK] {feed.name} is already read in each scan; nothing was changed.")
+        return 0
+    print(f"[OK] Reading {feed.name} ({feed.home}) in each scan. Its postings say where they came from: a feed's location is "
+          "often broader than the employer's.")
+    return 0
+
+
 def _scan(root: Path) -> int:
     from jobfarming.profile import ProfileInvalid
     from jobfarming.scan import ScanError, scan
 
     try:
-        report = scan(root, reading=lambda company: print(f"Reading {company}'s board...", flush=True))
+        report = scan(root, reading=lambda what: print(f"Reading {what}...", flush=True))
     except ScanError as e:
         print(f"[FAIL] {e}")
         return 1
@@ -910,7 +931,8 @@ def _scan(root: Path) -> int:
     for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):
         for found in postings:  # the skipped ones only as a count: their reasons are in the pipeline
             if found.filter == "passed":
-                where = f" ({found.location})" if found.location else ""
+                says = f"says {found.via}" if found.via else ""
+                where = f" ({', '.join(part for part in (found.location, says) if part)})" if found.location or says else ""
                 print(f"[{label}] {found.company}: {found.role}{where} {found.url}")
     for company, message in report.partial:
         print(f"[NOTE] {company}: {message}")
@@ -996,6 +1018,12 @@ def _print_search(report) -> None:
               "`uv run jobfarming scan` reads their boards.")
     for name, why in report.companies_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")
+    if report.feeds_tracked:
+        n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
+        print(f"[TRACK] Now reading {n} job feed{'s' if n != 1 else ''} career-ops reads: {names}. `uv run jobfarming scan` reads "
+              f"{'them' if n != 1 else 'it'} after the boards.")
+    for name, why in report.feeds_left:
+        print(f"[LEFT] {one_line(name)}: {one_line(why)}")
     if report.companies_disabled:
         n = report.companies_disabled
         print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} turned off in career-ops {'were' if n != 1 else 'was'} left out.")
@@ -1062,6 +1090,9 @@ def main(argv: list[str] | None = None) -> int:
     filters = sub.add_parser("filters", help="Check a saved job against the search filters in preferences.yaml, before judging its fit.")
     filters.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
+    feed = sub.add_parser("add-feed", help="Read a job feed, a site listing postings from many companies, in each scan: "
+                          "Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely or Working Nomads.")
+    feed.add_argument("name", help="The feed's name, such as Remotive or \"We Work Remotely\".")
     company = sub.add_parser("add-company", help="Track a company's job board on a job system jobfarming reads, such as Greenhouse, Lever or Workday, after checking its jobs can be read.")
     company.add_argument("link", help="The board's link, like https://jobs.lever.co/acme (a posting's link works too).")
     company.add_argument("--name", help="The company's name, if the board doesn't give it.")
@@ -1118,6 +1149,8 @@ def main(argv: list[str] | None = None) -> int:
         return _filters(root, args.job)
     if args.command == "scan":
         return _scan(root)
+    if args.command == "add-feed":
+        return _add_feed(root, args.name)
     if args.command == "add-company":
         return _add_company(root, args.link, args.name)
     if args.command == "import-career-ops":

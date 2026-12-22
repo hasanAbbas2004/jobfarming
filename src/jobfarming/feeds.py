@@ -1,0 +1,231 @@
+"""Job feeds: sites that list postings from many companies (Remotive, We Work Remotely), each through its public API or RSS
+feed. A scan reads the tracked feeds after the tracked companies' boards. Every posting keeps the feed's own link, as the
+feeds ask, and says that its location is the feed's, since feeds often give a broader one than the employer does."""
+
+import http.client
+import json
+import re
+import xml.etree.ElementTree as ET
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from ruamel.yaml import YAML, YAMLError
+from ruamel.yaml.comments import CommentedSeq
+
+from jobfarming.fetch import Board, BoardFailure, Opener, TooLarge, open_board
+from jobfarming.job_systems import Posting, html_to_text, one_line
+from jobfarming.jobs import write_yaml
+
+
+class FeedError(Exception):
+    """A feed that can't be tracked: the message says why and how to fix it."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """One posting as a feed gives it, before its link is checked."""
+    link: object
+    company: object
+    role: object
+    location: object
+    text: object
+
+
+@dataclass(frozen=True)
+class Feed:
+    name: str
+    home: str  # the feed's site, shown to the user
+    host: str  # every posting link must be on this host
+    first: str  # the first request
+    items: Callable[[object], list[Item]]
+    next_page: Callable[[object], str | None] = lambda data: None
+    rss: bool = False
+
+
+def _remotive(data) -> list[Item]:
+    return [Item(j.get("url"), j.get("company_name"), j.get("title"), j.get("candidate_required_location"), j.get("description"))
+            for j in data["jobs"]]
+
+
+def _himalayas(data) -> list[Item]:
+    def place(job):
+        where = [str(p) for p in job.get("locationRestrictions") or [] if isinstance(p, str)]
+        return ", ".join(where) or "Anywhere"
+    return [Item(j.get("guid"), j.get("companyName"), j.get("title"), place(j), j.get("description")) for j in data["jobs"]]
+
+
+def _himalayas_next(data) -> str | None:
+    cursor = data.get("nextCursor")
+    return f"https://himalayas.app/jobs/api?limit=20&cursor={cursor}" if isinstance(cursor, str) and re.fullmatch(r"[A-Za-z0-9_=-]+", cursor) else None
+
+
+def _remoteok(data) -> list[Item]:
+    return [Item(j.get("url"), j.get("company"), j.get("position"), j.get("location"), j.get("description"))
+            for j in data if isinstance(j, dict) and "position" in j]  # the first entry is its terms of use
+
+
+def _jobicy(data) -> list[Item]:
+    return [Item(j.get("url"), j.get("companyName"), j.get("jobTitle"), j.get("jobGeo"), j.get("jobDescription")) for j in data["jobs"]]
+
+
+def _weworkremotely(channel) -> list[Item]:
+    items = []
+    for item in channel.iter("item"):
+        company, _, role = (item.findtext("title") or "").partition(": ")  # "Company: Role"
+        items.append(Item(item.findtext("link"), company, role, item.findtext("region"), item.findtext("description")))
+    return items
+
+
+def _workingnomads(data) -> list[Item]:
+    return [Item(j.get("url"), j.get("company_name"), j.get("title"), j.get("location"), j.get("description")) for j in data]
+
+
+FEEDS: dict[str, Feed] = {
+    "remotive": Feed("Remotive", "https://remotive.com", "remotive.com", "https://remotive.com/api/remote-jobs", _remotive),
+    "himalayas": Feed("Himalayas", "https://himalayas.app", "himalayas.app", "https://himalayas.app/jobs/api?limit=20", _himalayas,
+                      _himalayas_next),
+    "remoteok": Feed("RemoteOK", "https://remoteok.com", "remoteok.com", "https://remoteok.com/api", _remoteok),
+    "jobicy": Feed("Jobicy", "https://jobicy.com", "jobicy.com", "https://jobicy.com/api/jobs?count=100", _jobicy),
+    "weworkremotely": Feed("We Work Remotely", "https://weworkremotely.com", "weworkremotely.com",
+                           "https://weworkremotely.com/remote-jobs.rss", _weworkremotely, rss=True),
+    "workingnomads": Feed("Working Nomads", "https://www.workingnomads.com", "workingnomads.com",
+                          "https://www.workingnomads.com/api/exposed_jobs/", _workingnomads),
+}
+MAX_PAGES = 5  # of a feed that comes in pages: its newest postings, since it may list a hundred thousand
+
+
+def feed_id(name: str) -> str | None:
+    """The feed a name means, in any spelling: `We Work Remotely`, `weworkremotely`, `REMOTIVE`."""
+    key = re.sub(r"[^a-z0-9]", "", str(name).lower())
+    return next((fid for fid, feed in FEEDS.items() if key in (fid, re.sub(r"[^a-z0-9]", "", feed.name.lower()))), None)
+
+
+def feed_names() -> str:
+    return ", ".join(feed.name for feed in FEEDS.values())
+
+
+def _link(feed: Feed, link) -> str | None:
+    """A posting's link, only if it is a plain https or http address on the feed's own site: a feed can't put a link to
+    anywhere else in the pipeline."""
+    if not isinstance(link, str) or link != link.strip() or any(c.isspace() for c in link):
+        return None
+    parts = urlsplit(link)
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() not in ("https", "http") or parts.username or parts.password or parts.port or \
+            host not in (feed.host, f"www.{feed.host}") or one_line(link) != link:
+        return None
+    return parts._replace(scheme="https", netloc=host).geturl()
+
+
+def _parse(feed: Feed, body: bytes):
+    text = body.decode("utf-8")
+    if not feed.rss:
+        return json.loads(text)
+    # Nothing but the XML line may come first: a document type can define text that grows without end.
+    if not re.match(r"\s*(?:<\?xml\s[^<>]*\?>\s*)?<rss[\s>]", text):
+        raise ValueError("not a feed")
+    try:
+        channel = ET.fromstring(text).find("channel")
+    except ET.ParseError as e:
+        raise ValueError(str(e)) from e
+    if channel is None:
+        raise ValueError("not a feed")
+    return channel
+
+
+def _ask(feed: Feed, url: str, opener: Opener):
+    """One answer of a feed, parsed into its items, or why there is none."""
+    name = feed.name
+    try:
+        status, body = opener(url)
+    except (OSError, http.client.HTTPException) as e:
+        if isinstance(e, TooLarge):
+            return BoardFailure(f"{name}'s answer is larger than jobfarming reads at once ({e}). Run this again later.")
+        return BoardFailure(f"Couldn't reach {name} ({e or type(e).__name__}). Check the internet connection, then run this again.")
+    if status != 200:
+        return BoardFailure(f"{name} answered HTTP {status} instead of its postings. Run this again later.")
+    try:
+        data = _parse(feed, body)
+        items = feed.items(data)
+        return data, items
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return BoardFailure(f"{name}'s answer isn't a list of postings jobfarming can read. Its format may have changed: open "
+                            f"{feed.home} to look through it.")
+
+
+def read_feed(fid: str, opener: Opener | None = None) -> Board | BoardFailure:
+    """The postings on a job feed, each with its company's name, or why it can't be read."""
+    feed = FEEDS[fid]
+    postings: dict[str, Posting] = {}
+    url, partial = feed.first, None
+    for page in range(MAX_PAGES):
+        answer = _ask(feed, url, opener or open_board)
+        if isinstance(answer, BoardFailure):
+            if page == 0:
+                return answer
+            partial = f"Read the newest {len(postings)} postings, then: {answer.message}"
+            break
+        data, items = answer
+        for item in items:
+            if posting := _posting(feed, item):
+                postings.setdefault(posting.url, posting)
+        url = feed.next_page(data)
+        if url is None:
+            break
+    else:
+        partial = f"Read the newest {MAX_PAGES * 20} postings; {feed.name} lists more."
+    return Board(feed.home, list(postings.values()), feed.name, partial, len(postings))
+
+
+def _posting(feed: Feed, item: Item) -> Posting | None:
+    link, company, role = _link(feed, item.link), one_line(item.company), one_line(item.role)
+    if not (link and company and role):
+        return None
+    location = one_line(item.location) or None
+    text = html_to_text(item.text) if isinstance(item.text, str) else ""
+    where = f"Location (as {feed.name} gives it, often too broad): {location}\n\n" if location else ""
+    return Posting(link, role, company, location, where + text)
+
+
+# Tracking feeds: data/feeds.yaml, a list of feed names.
+
+FEEDS_HEADER = ("Job feeds `uv run jobfarming scan` reads after the companies' boards: sites that list postings from many companies. "
+                "Add one with `uv run jobfarming add-feed <name>`; to stop reading one, delete its line.")
+
+
+def feeds_file(root: Path) -> Path:
+    return Path(root) / "data" / "feeds.yaml"
+
+
+def load_feeds(root: Path) -> list:
+    """The tracked feeds' entries, as written: a scan names any it doesn't know."""
+    path = feeds_file(root)
+    if not path.exists():
+        return []
+    try:
+        entries = YAML().load(path.read_text(encoding="utf-8-sig"))
+    except (YAMLError, ValueError, UnicodeDecodeError) as e:
+        raise FeedError(f"data/feeds.yaml can't be read ({one_line(str(e))[:200]}). Write one feed name per line, like `- remotive`.") from e
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise FeedError("data/feeds.yaml should be a list of feed names, one per line, like `- remotive`.")
+    return entries
+
+
+def add_feed(root: Path, name: str) -> tuple[str, bool]:
+    """Track a feed by its name, in any spelling. Returns its id, and whether it was added (False: already tracked)."""
+    fid = feed_id(name)
+    if fid is None:
+        raise FeedError(f"`{one_line(name)}` isn't a job feed jobfarming reads. It reads {feed_names()}.")
+    entries = load_feeds(root)
+    if any(feed_id(e) == fid for e in entries if isinstance(e, str)):
+        return fid, False
+    if not entries:
+        entries = CommentedSeq()
+        entries.yaml_set_start_comment(FEEDS_HEADER)
+    entries.append(fid)
+    write_yaml(feeds_file(root), entries)
+    return fid, True

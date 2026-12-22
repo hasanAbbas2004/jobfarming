@@ -292,6 +292,8 @@ class ImportReport:
     inbox_left: list[str] = field(default_factory=list)  # links of waiting postings without a company or role, to add by hand
     career_ops_filters: dict[str, list[str]] = field(default_factory=dict)  # for the user to set, never copied
     notes: list[str] = field(default_factory=list)  # a part that couldn't be brought over, with the fix
+    feeds_tracked: list[str] = field(default_factory=list)  # job feeds career-ops reads, now read by each scan
+    feeds_left: list[tuple[str, str]] = field(default_factory=list)  # (feed, why it isn't read)
     kept: list[tuple[str, str]] = field(default_factory=list)  # (job, file in its folder) copied from career-ops
     kept_left: list[tuple[str, str]] = field(default_factory=list)  # (file or folder in career-ops, why it wasn't copied)
 
@@ -374,6 +376,7 @@ def _import_search(root: Path, folder: Path, report: ImportReport, today: date) 
         report.notes.append(f"No company was brought over: {e}")
     except OSError as e:
         report.notes.append(f"No company was brought over: {_unwritable(e, 'data/companies.yaml')}")
+    _feeds(root, portals.get("job_boards"), report)
     title = portals.get("title_filter") if isinstance(portals.get("title_filter"), dict) else {}
     for name, key in (("title keywords", "positive"), ("titles to leave out", "negative")):
         words = [str(word) for word in title.get(key) or [] if isinstance(word, (str, int, float))]
@@ -386,6 +389,30 @@ def _import_search(root: Path, folder: Path, report: ImportReport, today: date) 
         report.notes.append(f"The postings in career-ops' inbox weren't brought over: {e}")
     except OSError as e:
         report.notes.append(f"The postings in career-ops' inbox weren't brought over: {_unwritable(e, 'data/pipeline.yaml')}")
+
+
+def _feeds(root: Path, entries, report: ImportReport) -> None:
+    """Read each job feed career-ops has turned on, if jobfarming reads it; the rest go in the report, with why."""
+    from jobfarming.feeds import FEEDS, FeedError, add_feed, feed_id
+
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or entry.get("enabled") is False or not isinstance(entry.get("name"), str):
+            continue
+        name = one_line(entry["name"])
+        fid = feed_id(entry.get("provider") or "") or feed_id(name)
+        if fid is None or entry.get("provider") is not None and feed_id(entry["provider"]) != fid:  # a provider with settings of its own, such as startup.jobs
+            report.feeds_left.append((name, "jobfarming can't read that job feed yet"))
+            continue
+        try:
+            added = add_feed(root, fid)[1]
+        except FeedError as e:
+            report.notes.append(f"No job feed was brought over: {e}")
+            return
+        except OSError as e:
+            report.notes.append(f"No job feed was brought over: {_unwritable(e, 'data/feeds.yaml')}")
+            return
+        if added:
+            report.feeds_tracked.append(FEEDS[fid].name)
 
 
 def _unwritable(error: OSError, file: str) -> str:
