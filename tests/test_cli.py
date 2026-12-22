@@ -2234,3 +2234,17 @@ def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_posting
 
     assert main(["scan"]) == 1
     assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n")
+
+
+def test_scan_counts_the_postings_taken_down_and_those_closed_long_ago_it_removed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    entry = "- url: https://job-boards.greenhouse.io/canonical/jobs/{n}\n  company: Canonical\n  role: Role {n}\n  found: 2000-01-01\n  filter: passed\n"
+    (root / "data" / "pipeline.yaml").write_text(entry.format(n=1) + entry.format(n=2) + "  closed: 2000-02-01\n", encoding="utf-8")
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out.endswith(
+        "1 posting in your pipeline was taken down from its board: it is marked `closed:` in data/pipeline.yaml.\n"
+        "1 posting closed 30 or more days ago was removed from data/pipeline.yaml.\n")

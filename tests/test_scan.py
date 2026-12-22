@@ -824,3 +824,101 @@ def test_a_role_the_user_skipped_by_hand_hides_its_other_postings(tmp_path):
                   wait=lambda s: None, today=TODAY)
 
     assert report.added == []
+
+
+def test_a_posting_its_board_no_longer_lists_is_marked_closed_and_open_again_if_it_comes_back(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Data Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=date(2026, 12, 18))
+
+    assert report.closed == 1
+    assert [(e["role"], e.get("closed")) for e in pipeline(root)] == [("Backend Engineer", None), ("Data Engineer", date(2026, 12, 18))]
+    assert report.added == []
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Data Engineer", "Lisbon"))),
+                  wait=lambda s: None, today=date(2026, 12, 19))
+
+    assert report.closed == 0
+    assert [e.get("closed") for e in pipeline(root)] == [None, None]
+
+
+def test_a_role_still_listed_under_another_link_is_not_closed(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Backend Engineer", "Berlin"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((2, "Backend Engineer", "Berlin"))), wait=lambda s: None, today=TODAY)
+
+    assert report.closed == 0 and "closed" not in pipeline(root)[0]
+
+
+@pytest.mark.parametrize("answer", [(503, b""), TimeoutError("timed out")])
+def test_a_board_that_failed_closes_nothing(tmp_path, answer):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(answer), wait=lambda s: None, today=TODAY)
+
+    assert report.closed == 0 and "closed" not in pipeline(root)[0]
+
+
+def test_a_board_read_only_in_part_closes_nothing(tmp_path):
+    root = tracked(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")
+
+    def board(first: int, total: int):
+        def opener(url):
+            offset = int(url.rpartition("=")[2])
+            if offset >= 100:
+                return 503, b""
+            jobs = [{"id": str(n), "name": f"Dev {n}"} for n in range(first + offset, first + min(offset + 100, total))]
+            return 200, json.dumps({"totalFound": total, "content": jobs}).encode()
+        return opener
+
+    scan(root, board(0, 2), wait=lambda s: None, today=TODAY)
+    report = scan(root, board(500, 300), wait=lambda s: None, today=TODAY)  # its first 100 postings, then a failure
+
+    assert report.partial and report.closed == 0
+    assert [e.get("closed") for e in pipeline(root)[:2]] == [None, None]
+
+
+def test_a_posting_whose_board_was_not_read_stays_as_it_was(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://jobs.lever.co/hooli/1\n  company: Hooli\n  role: Gone Engineer\n  found: 2026-12-01\n  filter: passed\n",
+                    encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert "closed" not in pipeline(root)[0]
+
+
+def test_closing_a_posting_keeps_the_comments_around_it(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://job-boards.greenhouse.io/globex/jobs/2  # applied by email\n  company: Globex\n  role: Data Engineer\n"
+                    "  found: 2026-12-01\n  filter: passed\n# ask Sam\n"
+                    "- url: https://job-boards.greenhouse.io/globex/jobs/1\n  company: Globex\n  role: Backend Engineer\n"
+                    "  found: 2026-12-01\n  filter: passed\n", encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("- url: https://job-boards.greenhouse.io/globex/jobs/2  # applied by email\n")
+    assert "  filter: passed\n  closed: 2026-12-17\n# ask Sam\n- url: https://job-boards.greenhouse.io/globex/jobs/1\n" in text
+
+
+def test_a_posting_closed_a_month_ago_is_dropped_unless_the_user_wrote_on_it(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    entry = "- url: https://job-boards.greenhouse.io/globex/jobs/{n}\n  company: Globex\n  role: Role {n}\n  found: 2026-10-01\n  {rest}\n"
+    path.write_text("".join(entry.format(n=n, rest=rest) for n, rest in [
+        (2, "filter: passed\n  closed: 2026-11-17"),  # 30 days ago: dropped
+        (3, "filter: passed\n  closed: 2026-11-18"),  # 29 days ago: kept
+        (4, "filter: passed  # ask Sam\n  closed: 2026-11-01"),  # the user wrote on it: kept
+        (5, "filter: skipped\n  reason: too far\n  closed: 2026-11-01"),  # a result the user wrote: kept
+    ]), encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 1
+    assert [e["url"][-1] for e in pipeline(root)] == ["3", "4", "5", "1"]

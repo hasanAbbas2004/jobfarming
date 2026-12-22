@@ -43,6 +43,7 @@ class Feed:
     items: Callable[[object], list[Item]]
     next_page: Callable[[object], str | None] = lambda data: None
     rss: bool = False
+    complete: bool = False  # one answer lists every posting it has: one missing from it was taken down
 
 
 def _remotive(data) -> list[Item]:
@@ -84,7 +85,8 @@ def _workingnomads(data) -> list[Item]:
 
 
 FEEDS: dict[str, Feed] = {
-    "remotive": Feed("Remotive", "https://remotive.com", "remotive.com", "https://remotive.com/api/remote-jobs", _remotive),
+    "remotive": Feed("Remotive", "https://remotive.com", "remotive.com", "https://remotive.com/api/remote-jobs", _remotive,
+                     complete=True),  # "all active remote job listings", its API says; the others list a window or their newest
     "himalayas": Feed("Himalayas", "https://himalayas.app", "himalayas.app", "https://himalayas.app/jobs/api?limit=20", _himalayas,
                       _himalayas_next),
     "remoteok": Feed("RemoteOK", "https://remoteok.com", "remoteok.com", "https://remoteok.com/api", _remoteok),

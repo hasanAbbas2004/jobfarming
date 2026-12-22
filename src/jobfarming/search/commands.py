@@ -16,7 +16,7 @@ from jobfarming.output import (
 from jobfarming.profile import ProfileInvalid, load_profile
 from jobfarming.search.feeds import FEEDS, FeedError, add_feed
 from jobfarming.search.filters import passes_filters
-from jobfarming.search.scan import BoardFailure, ScanError, add_company, scan
+from jobfarming.search.scan import CLOSED_KEPT_DAYS, BoardFailure, ScanError, add_company, scan
 
 
 def _filters(root: Path, job: str) -> int:
@@ -99,6 +99,13 @@ def _scan(root: Path) -> int:
         passed, skipped = passed_and_skipped(report.rechecked)
         print(f"Postings found earlier, checked again with your search filters: {passed} {verb(passed, 'passes', 'pass')} now, and "
               f"{skipped} {verb(skipped, 'is', 'are')} skipped now (each with its reason in data/pipeline.yaml).")
+    if report.closed:
+        print(f"{plural(report.closed, 'posting')} in your pipeline {verb(report.closed, 'was', 'were')} taken down from "
+              f"{verb(report.closed, 'its board', 'their boards')}: {verb(report.closed, 'it is', 'each is')} marked `closed:` in "
+              "data/pipeline.yaml.")
+    if report.dropped:
+        print(f"{plural(report.dropped, 'posting')} closed {CLOSED_KEPT_DAYS} or more days ago {verb(report.dropped, 'was', 'were')} "
+              "removed from data/pipeline.yaml.")
     return 1 if report.failed else 0
 
 

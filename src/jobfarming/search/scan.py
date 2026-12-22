@@ -20,7 +20,7 @@ from jobfarming.basics import at_line, not_utf8, one_line, write_atomic
 from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, write_yaml
 from jobfarming.search import fetch
 from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
-from jobfarming.search.fetch import BoardFailure, Opener, patient, read_board
+from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
 from jobfarming.search.filters import OWN_REASON, company_key, filter_result, passes_filters
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 
@@ -52,6 +52,8 @@ class ScanReport:
     failed: list[tuple[str, str]] = field(default_factory=list)  # (company, what went wrong and how to fix it)
     read: int = 0  # boards read
     partial: list[tuple[str, str]] = field(default_factory=list)  # (company, how much of its board was read, and why not all)
+    closed: int = 0  # postings in the pipeline whose board or feed, read in full, no longer lists them
+    dropped: int = 0  # postings closed CLOSED_KEPT_DAYS ago or more, removed from the pipeline
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
@@ -382,6 +384,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
     unsaved, whole, written, took = False, True, time.monotonic(), 0.0
+    listings: list[tuple[Board, str | None]] = []  # each board and complete feed read in full, and the feed's name
     try:
         for name, company, via, step in steps:
             if isinstance(step, str):
@@ -397,6 +400,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             report.read += 1
             if board.partial:
                 report.partial.append((name, board.partial))
+            elif via is None or any(feed.complete for feed in FEEDS.values() if feed.name == via):
+                listings.append((board, via))
             whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
             for posting in board.postings:
                 unsaved |= take(posting, company or posting.company, via)
@@ -406,11 +411,76 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 write_yaml(path, entries)
                 unsaved, written = False, time.monotonic()
                 took = written - started
+        report.closed, report.dropped, changed = _close_taken_down(entries, listings, today or date.today())
+        unsaved |= changed
     finally:
         stop.set()
         if unsaved and whole:  # nothing new: untouched
             write_yaml(path, entries)
     return report
+
+
+CLOSED_KEPT_DAYS = 30  # a posting closed this long ago leaves the pipeline, unless the user wrote on it
+
+
+def _close_taken_down(entries: CommentedSeq, listings: list[tuple[Board, str | None]], today: date) -> tuple[int, int, bool]:
+    """Mark `closed: <day>` on each pipeline entry whose board, or complete feed, was read in full (`listings`) and no
+    longer lists it, by its link or by its role; take the mark off one listed again. Then drop the entries closed
+    CLOSED_KEPT_DAYS ago or more whose filter result is the scan's own and that carry no comment. Entries from boards and
+    feeds not read in full are left as they are. Returns how many were closed now, how many dropped, and whether any changed."""
+    boards = {board.link.lower(): board for board, via in listings if via is None}
+    feeds = {via: board for board, via in listings if via}
+    listed: dict[int, tuple[set, set]] = {
+        id(board): ({posting_key(p.url) for p in board.postings},
+                    {same_job(p.company, p.role) if via else _role(p.role) for p in board.postings})
+        for board, via in listings}
+    closed, changed = 0, False
+    for entry in entries:
+        if not isinstance(entry, CommentedMap) or not isinstance(entry.get("url"), str):
+            continue
+        if entry.get("via"):
+            board, name = feeds.get(str(entry["via"])), same_job(entry.get("company"), entry.get("role"))
+        else:
+            found = find_board(entry["url"])
+            board, name = boards.get(found[1].link.lower()) if found else None, _role(entry.get("role"))
+        if board is None:
+            continue
+        keys, names = listed[id(board)]
+        on = posting_key(entry["url"]) in keys or (name is not None and name in names)
+        if on and "closed" in entry:
+            last = list(entry)[-1]
+            del entry["closed"]
+            _keep_trailing_comments(entry, last)
+            changed = True
+        elif not on and "closed" not in entry:
+            last = list(entry)[-1]
+            entry["closed"] = today
+            _keep_trailing_comments(entry, last)
+            closed, changed = closed + 1, True
+    old = [i for i, entry in enumerate(entries) if _closed_long_ago(entries, i, today)]
+    for i in reversed(old):
+        del entries[i]
+    return closed, len(old), changed or bool(old)
+
+
+def _role(role) -> str | None:
+    return " ".join(role.casefold().split()) if isinstance(role, str) and role.strip() else None
+
+
+def _closed_long_ago(entries: CommentedSeq, i: int, today: date) -> bool:
+    """Whether the pipeline's entry `i` was closed CLOSED_KEPT_DAYS ago or more, and the scan alone wrote it."""
+    entry = entries[i]
+    if not isinstance(entry, CommentedMap) or "closed" not in entry or not _filtered_by_scan(entry):
+        return False
+    if entry.ca.items or entry.ca.comment or i in entries.ca.items:
+        return False  # the user wrote on it, or a comment hangs on it
+    day = entry["closed"]
+    if not isinstance(day, date):
+        try:
+            day = date.fromisoformat(str(day))
+        except ValueError:
+            return False
+    return (today - day).days >= CLOSED_KEPT_DAYS
 
 
 def _adopt_board_link(listed: CommentedMap, posting) -> None:

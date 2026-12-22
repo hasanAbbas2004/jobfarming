@@ -320,3 +320,16 @@ def test_a_scan_notes_a_feed_read_only_in_part(tmp_path):
     report = scan(tmp_path, answering(saved("himalayas-1.json")), wait=lambda s: None)  # always another page
 
     assert report.partial == [("Himalayas", "Read the newest 100 postings; Himalayas lists more.")]
+
+
+def test_a_posting_a_complete_feed_no_longer_lists_is_marked_closed_and_one_from_a_newest_only_feed_is_not(tmp_path):
+    setup(tmp_path, ["remotive", "remoteok"])
+    scan(tmp_path, by_host(remotive_com=saved("remotive.json"), remoteok_com=saved("remoteok.json")), wait=lambda s: None)
+    remotive = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
+    remotive["jobs"] = remotive["jobs"][:1]
+
+    report = scan(tmp_path, by_host(remotive_com=(200, json.dumps(remotive).encode()), remoteok_com=(200, b"[{\"legal\": \"x\"}]")),
+                  wait=lambda s: None)
+
+    assert report.closed == 1  # Remotive lists every open posting; RemoteOK only its newest
+    assert [(e["company"], "closed" in e) for e in pipeline(tmp_path)] == [("Globex", False), ("Initech", True), ("Umbrella", False)]
