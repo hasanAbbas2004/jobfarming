@@ -18,6 +18,7 @@ from jobfarming.jobs import (
     CAREER_OPS_SCORE,
     JobError,
     add_job,
+    fill_description,
     fill_state,
     jobs_folder,
     link_index,
@@ -190,6 +191,19 @@ def _description(folder: Path, report: str) -> str:
     return body + "\n" if body else ""
 
 
+_NOTES_JD = re.compile(r"(?<![\w/])jds/[^\s;|,]+", re.IGNORECASE)  # `JD in jds/acme-pm.txt;` in the tracker's notes
+
+
+def _notes_description(folder: Path, notes: str) -> str:
+    """The posting's text from the one jds/ file the row's notes name (career-ops writes `JD in jds/<file>.txt` there for a
+    posting it kept without a report). Empty if they name none, several, a file that isn't text, or one outside the folder."""
+    names = {name.rstrip(".)") for name in _NOTES_JD.findall(notes)}
+    if len(names) != 1 or not (name := names.pop()).lower().endswith((".md", ".txt")):
+        return ""
+    body = (_optional(_inside(folder, folder, name)) or "").strip()
+    return body + "\n" if body else ""
+
+
 def _link(row: dict, report: str) -> str | None:
     """The posting's link: the tracker's URL column, or the report's URL line (career-ops writes `(pasted)` there for
     a posting pasted as text)."""
@@ -340,6 +354,7 @@ class ImportReport:
     kept: list[tuple[str, str]] = field(default_factory=list)  # (job, file in its folder) copied from career-ops
     kept_left: list[tuple[str, str]] = field(default_factory=list)  # (file or folder in career-ops, why it wasn't copied)
     links_added: list[str] = field(default_factory=list)  # jobs saved earlier without a link, which now have one
+    texts_added: list[str] = field(default_factory=list)  # jobs saved earlier with no posting text, which now have it
     seen: int = 0  # postings career-ops' scans had found, now in data/seen.txt
     seen_dropped: int = 0  # postings an earlier import put in data/seen.txt that only career-ops' own filters had dropped
 
@@ -372,6 +387,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             continue
         report_text = _optional(report_file) or ""
         text, url, score = _description(folder, report_text), _link(row, report_text), _score(row, report_text)
+        text = text or _notes_description(folder, row.get("notes", ""))
         guessed = not url and _name_key(row) in inbox_links  # it only fills a job with none: see add_job
         url = url or inbox_links.get(_name_key(row))
         status = _status(row["status"])
@@ -404,6 +420,8 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             if score is not None:  # a job imported before scores were kept gains its own
                 with suppress(JobError):
                     fill_state(job.folder, CAREER_OPS_SCORE, score)
+            if text and fill_description(job.folder, text):  # one imported with no posting text gains it, never replaced
+                report.texts_added.append(job.slug)
             why, plain = _already_saved(job, status)
             report.skipped.append(Skipped(num, row["company"], row["role"], why, plain=plain))
             continue
@@ -817,6 +835,10 @@ def _import_career_ops(root: Path, path: str) -> int:
         n = len(report.links_added)
         print(f"[LINK] {plural(n, 'job')} saved without a link now {verb(n, 'has its', 'have their')} posting's "
               f"link from career-ops: {', '.join(report.links_added)}.")
+    if report.texts_added:
+        n = len(report.texts_added)
+        print(f"[TEXT] {plural(n, 'job')} saved with no posting text now {verb(n, 'has its', 'have their')} posting's text "
+              f"from career-ops: {', '.join(report.texts_added)}.")
     if report.seen:
         print(f"[SEEN] {plural(report.seen, 'posting')} career-ops' scans had found {verb(report.seen, 'is', 'are')} "
               "in data/seen.txt: a scan won't list them as new.")

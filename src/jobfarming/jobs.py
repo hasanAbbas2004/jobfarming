@@ -388,6 +388,21 @@ def record_check(folder: Path, is_open: bool, today: date | None = None) -> None
     _write_state(Path(folder), state)
 
 
+def fill_description(folder: Path, text: str) -> bool:
+    """Give a job saved with no posting text (an empty or blank description.txt) the text given. Text already there is
+    never replaced. Returns whether it was written."""
+    path = Path(folder) / "description.txt"
+    try:
+        if not text.strip() or path.read_bytes().decode("utf-8").strip():
+            return False
+    except FileNotFoundError:
+        pass
+    except UnicodeDecodeError:  # text, in another encoding
+        return False
+    write_atomic(path, text.encode("utf-8"))
+    return True
+
+
 def fill_state(folder: Path, key: str, value) -> None:
     """Add a line the job's state file doesn't have yet (such as `career_ops_score`); one already there stays as it is.
     Every other line, comments included, stays as it was."""

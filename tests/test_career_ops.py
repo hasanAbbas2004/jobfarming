@@ -100,6 +100,48 @@ def test_a_row_without_posting_text_is_imported_with_an_empty_description_and_a_
     assert missing == {"umbrella-ml-engineer", "hooli-product-manager"}
 
 
+UMBRELLA_JD = "ML Engineer at Umbrella\n\nTrain the models.\n"
+
+
+def test_a_row_without_a_report_takes_its_posting_text_from_the_jds_file_its_notes_name(root, career_ops):
+    (career_ops / "jds" / "umbrella-ml-engineer.txt").write_text(UMBRELLA_JD, encoding="utf-8")
+    set_cell(career_ops, "| Backfilled rejection |", "| Remote; JD in jds/umbrella-ml-engineer.txt; applied with the general CV |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "umbrella-ml-engineer") == UMBRELLA_JD
+    assert {job.slug for job in report.imported if job.no_text} == {"hooli-product-manager"}
+
+
+def test_a_reimport_fills_an_empty_description_from_the_jds_file_and_never_replaces_text(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+    (jobs_folder(root) / "hooli-product-manager" / "description.txt").write_text("Pasted by me.\n", encoding="utf-8")
+    (career_ops / "jds" / "umbrella-ml-engineer.txt").write_text(UMBRELLA_JD, encoding="utf-8")
+    (career_ops / "jds" / "hooli.md").write_text("Another text.\n", encoding="utf-8")
+    set_cell(career_ops, "| Backfilled rejection |", "| JD in jds/umbrella-ml-engineer.txt |")
+    set_cell(career_ops, "| Thinking about it | ❌ | — |  |", "| Thinking about it | ❌ | — | JD in jds/hooli.md |")
+    before = (jobs_folder(root) / "umbrella-ml-engineer" / "state.yaml").read_bytes()
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "umbrella-ml-engineer") == UMBRELLA_JD
+    assert description(root, "hooli-product-manager") == "Pasted by me.\n"
+    assert report.texts_added == ["umbrella-ml-engineer"]
+    assert (jobs_folder(root) / "umbrella-ml-engineer" / "state.yaml").read_bytes() == before
+
+
+@pytest.mark.parametrize("notes", ["JD in jds/a.txt and jds/b.txt", "JD in jds/umbrella.pdf", "JD in jds/../../secret.txt"])
+def test_notes_naming_two_jds_files_a_pdf_or_a_file_outside_career_ops_give_no_posting_text(root, career_ops, tmp_path, notes):
+    for name in ("a.txt", "b.txt"):
+        (career_ops / "jds" / name).write_text("A posting.\n", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("secret\n", encoding="utf-8")
+    set_cell(career_ops, "| Backfilled rejection |", f"| {notes} |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "umbrella-ml-engineer") == ""
+
+
 def test_a_status_career_ops_does_not_have_is_imported_as_evaluated_and_kept_in_the_note(root, career_ops):
     report = import_career_ops(root, career_ops, today=TODAY)
 

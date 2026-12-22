@@ -4,7 +4,17 @@ from datetime import date
 import pytest
 from ruamel.yaml import YAML
 
-from jobfarming.jobs import JobError, add_job, find_job, list_jobs, load_job, record_check, record_output, set_status
+from jobfarming.jobs import (
+    JobError,
+    add_job,
+    fill_description,
+    find_job,
+    list_jobs,
+    load_job,
+    record_check,
+    record_output,
+    set_status,
+)
 
 DESCRIPTION = "Senior Backend Engineer at Acme Corp\r\n\r\nWe need 5+ years of Python, café-style.\n"
 
@@ -156,6 +166,16 @@ def test_a_guessed_link_only_fills_a_job_with_the_same_company_and_role_and_neve
     assert (filled.folder, filled.link_added) == (plain.folder, True)
     assert load_job(plain.folder)["url"] == "https://jobicy.com/jobs/333-engineer"
     assert sorted(p.name for p in (tmp_path / "data" / "jobs").iterdir()) == ["acme-engineer", "globex-engineer"]
+
+
+def test_a_job_saved_with_no_posting_text_gains_it_and_text_already_there_is_never_replaced(tmp_path):
+    empty = add_job(tmp_path, "Acme", "Engineer", "")
+    pasted = add_job(tmp_path, "Globex", "Engineer", "Pasted.\n")
+
+    assert fill_description(empty.folder, "The posting.\n") and not fill_description(empty.folder, "Another.\n")
+    assert not fill_description(pasted.folder, "The posting.\n")
+    assert (empty.folder / "description.txt").read_text(encoding="utf-8") == "The posting.\n"
+    assert (pasted.folder / "description.txt").read_text(encoding="utf-8") == "Pasted.\n"
 
 
 def test_lever_and_ashby_postings_are_told_apart_by_their_ids(tmp_path):
