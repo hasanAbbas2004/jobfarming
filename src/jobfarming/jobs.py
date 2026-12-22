@@ -16,7 +16,7 @@ from ruamel.yaml.error import CommentMark, YAMLError
 from ruamel.yaml.scalarstring import LiteralScalarString
 from ruamel.yaml.tokens import CommentToken
 
-from jobfarming.basics import at_line, is_number, write_atomic
+from jobfarming.basics import at_line, file_trouble, is_number, write_atomic
 
 
 class JobError(Exception):
@@ -277,7 +277,7 @@ def load_job(folder: Path) -> dict:
     try:
         state = YAML().load(path.read_text(encoding="utf-8"))
     except OSError as e:
-        raise JobError(f"Can't read {path} ({e.strerror}). Close it if it's open in another program, then run this again.") from e
+        raise JobError(file_trouble("read", path, e)) from e
     except YAMLError as e:
         raise JobError(f"{path} isn't valid YAML{at_line(e)}. Undo your last change to it: look there and at the lines above for a quote or bracket "
                        "left open, or text with a colon that needs quotes around it. Your documents in the folder are fine.") from e

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from jobfarming.basics import file_trouble
 from jobfarming.jobs import JobError, find_job
 from jobfarming.profile import ProfileInvalid
 
@@ -23,13 +24,10 @@ def verb(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
-def cant_write(e: OSError, default) -> str:
-    return f"[FAIL] Can't write {e.filename or default} ({e.strerror}). Close it if it's open in another program, then run this again."
-
-
-def read_only(what: str) -> str:
-    """A file that can't be read or written, with the fix: `what` is what couldn't be done, and why."""
-    return f"[FAIL] Can't {what}. It may be read-only, or open in another program: make it writable or close it, then run this again."
+def cant(doing: str, e: OSError | UnicodeDecodeError, path) -> str:
+    """A file that can't be used, with the fix: `doing` is what failed, such as `read` or `write`, and `path` the file, when
+    the error doesn't name it."""
+    return f"[FAIL] {file_trouble(doing, path, e)}"
 
 
 def print_problems(problems) -> None:
@@ -69,21 +67,25 @@ def json_object(content: bytes | None) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def open_job(root: Path, job: str, read, missing: str, unreadable: str):
-    """The job's folder followed by what `read(folder)` returns, or None after printing what's wrong and its fix:
-    `missing` for a file that isn't there, `unreadable` (with `{folder}` and `{e}`) for one that can't be read."""
+# What to do about a job's file that isn't there. The job's state file has its own fix, from the job store.
+JOB_FILE_FIXES = {"description.txt": "Save the job's description there again as text, then run this again.",
+                  "fit.json": "Write the job's fit.json first, then run this again."}
+
+
+def open_job(root: Path, job: str, read):
+    """The job's folder followed by what `read(folder)` returns, or None after printing what's wrong and its fix."""
     folder = None
     try:
         folder = find_job(root, job)
         return folder, *read(folder)
     except FileNotFoundError as e:
-        print(f"[FAIL] {e.filename} doesn't exist. {missing}")
+        print(f"[FAIL] {e.filename} doesn't exist. {JOB_FILE_FIXES.get(Path(e.filename).name, 'Check the path.')}")
     except JobError as e:
         print(f"[FAIL] {e}")
     except ProfileInvalid as e:
         print(profile_invalid(e))
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"[FAIL] Can't read the job's {unreadable.format(folder=folder, e=e)}")
+    except (OSError, UnicodeDecodeError) as e:  # only description.txt is read as text
+        print(cant("read", e, folder / "description.txt" if folder else job))
     return None
 
 
@@ -93,10 +95,6 @@ def read_description(folder: Path) -> str:
 
 def bytes_if_there(path: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
-
-
-JOB_FILES_UNREADABLE = ("files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as "
-                        "UTF-8 text.")
 
 
 def passed_and_skipped(found: list) -> tuple[int, int]:

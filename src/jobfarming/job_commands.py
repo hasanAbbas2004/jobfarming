@@ -5,7 +5,7 @@ from pathlib import Path
 
 from jobfarming.basics import NAMES_EXAMPLE
 from jobfarming.jobs import JobError, add_job, find_by_link, find_job, fit_status, list_jobs, load_job, record_check, set_status
-from jobfarming.output import fail, parse_json, read_only, user_path
+from jobfarming.output import cant, fail, parse_json, user_path
 from jobfarming.search import Closed, Fetched, Open, check_open, fetch_job, posting_link, web_address
 
 
@@ -52,7 +52,7 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         try:
             description = path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
-            return fail(f"[FAIL] Can't read the job description from {path} ({e}). Save it as UTF-8 text and give its path.")
+            return fail(cant("read", e, path))
         if not description.strip():
             return fail(f"[FAIL] {path} is empty. Save the job description in it first.")
         if link and link.strip():
@@ -67,8 +67,7 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
     except JobError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
-        return fail(f"[FAIL] Can't save the job in {e.filename or root / 'data' / 'jobs'} ({e.strerror}). Check that the folder can be written to "
-                    "and the disk isn't full, then run this again.")
+        return fail(cant("write", e, root / "data" / "jobs"))
     if job.created:
         print(f"Saved the job in {job.folder}")
         return 0
@@ -103,8 +102,10 @@ def _check_open(root: Path, job: str) -> int:
         return fail(f"[UNKNOWN] {found.reason} Nothing was changed{last}.")
     try:
         record_check(folder, isinstance(found, Open))
-    except (OSError, JobError) as e:
-        return fail(read_only(f"write {folder / 'state.yaml'} ({e})"))
+    except JobError as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(cant("write", e, folder / "state.yaml"))
     print("[OPEN] The job is still open." if isinstance(found, Open) else f"[CLOSED] {found.reason}")
     return 0
 
@@ -115,7 +116,7 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
         try:
             note = path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
-            return fail(f"[FAIL] Can't read the note from {note_file} ({e}). Save it as UTF-8 text and give its path.")
+            return fail(cant("read", e, note_file))
     try:
         folder = find_job(root, job)
         name, changed = set_status(folder, status, note)
@@ -123,7 +124,7 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
     except JobError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
-        return fail(read_only(f"write {folder / 'state.yaml'} ({e})"))
+        return fail(cant("write", e, folder / "state.yaml"))
     if not changed:
         since = next((e["date"] for e in reversed(state.get("history") or []) if str(e["status"]).lower() == name.lower()), None)
         print(f"[OK] {state['company']}, {state['role']} is already {name}"

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from jobfarming.basics import one_line
 from jobfarming.documents import check_source
-from jobfarming.output import cant_write, fail, json_object, print_problems, profile_invalid, user_path
+from jobfarming.output import cant, fail, json_object, print_problems, profile_invalid, user_path
 from jobfarming.profile import (
     LOGGED_PREFERENCES,
     NO_PROFILE,
@@ -49,7 +49,7 @@ def _check_import(root: Path) -> int:
     except ProfileInvalid as e:
         return fail(profile_invalid(e))
     except (OSError, UnicodeDecodeError) as e:
-        return fail(f"[FAIL] A file in {source} can't be read ({e}). Save it again as UTF-8 text.")
+        return fail(cant("read", e, source))
     if not text.strip():
         return fail(f"[FAIL] The saved CV text in {source} is empty. Run `/jobfarming import` again, or paste your CV's text into cv.txt.")
     unsupported = check_source(profile, text)
@@ -88,7 +88,7 @@ def _log(root: Path, file: str) -> int:
     except ValueError as e:
         return fail(f"[FAIL] {e} Nothing was saved.")
     except OSError as e:
-        return fail(cant_write(e, "the profile"))
+        return fail(cant("write", e, "the profile"))
     where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
     print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
     if problems := validate(root):
@@ -114,7 +114,7 @@ def _log_preference(root: Path, file: str, logged: dict) -> int:
     except ValueError as e:
         return fail(f"[FAIL] {e} Nothing was saved.")
     except OSError as e:
-        return fail(cant_write(e, "the profile"))
+        return fail(cant("write", e, "the profile"))
     print(f"[OK] Saved in preferences.yaml, under `{field}`: {one_line(saved)}\n{effect}")
     return 0
 

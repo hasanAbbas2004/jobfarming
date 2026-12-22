@@ -5,14 +5,13 @@ from pathlib import Path
 
 from jobfarming.jobs import load_job
 from jobfarming.output import (
-    cant_write,
+    cant,
     fail,
     open_job,
     passed_and_skipped,
     plural,
     profile_invalid,
     read_description,
-    read_only,
     verb,
 )
 from jobfarming.profile import ProfileInvalid, load_profile
@@ -22,9 +21,7 @@ from jobfarming.search.scan import BoardFailure, ScanError, add_company, scan
 
 
 def _filters(root: Path, job: str) -> int:
-    opened = open_job(root, job, lambda folder: (load_job(folder), read_description(folder), load_profile(root)),
-                       "Add the job again with add-job, pasting its description.",
-                       "description in {folder} ({e}). Keep description.txt as UTF-8 text.")
+    opened = open_job(root, job, lambda folder: (load_job(folder), read_description(folder), load_profile(root)))
     if opened is None:
         return 1
     _, state, description, profile = opened
@@ -45,7 +42,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     except ScanError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
-        return fail(cant_write(e, "data/companies.yaml"))
+        return fail(cant("write", e, "data/companies.yaml"))
     if isinstance(tracked, BoardFailure):
         return fail(f"[FAIL] {tracked.message} Nothing was saved.")
     if tracked.postings is None:
@@ -64,7 +61,7 @@ def _add_feed(root: Path, name: str) -> int:
     except FeedError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
-        return fail(cant_write(e, "data/feeds.yaml"))
+        return fail(cant("write", e, "data/feeds.yaml"))
     feed = FEEDS[fid]
     if not added:
         print(f"[OK] {feed.name} is already read in each scan; nothing was changed.")
@@ -82,7 +79,7 @@ def _scan(root: Path) -> int:
     except ProfileInvalid as e:
         return fail(profile_invalid(e))
     except OSError as e:
-        return fail(read_only(f"read or write {e.filename or 'the data folder'} ({e.strerror})"))
+        return fail(cant("read or write", e, "the data folder"))
     for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):
         for found in postings:  # the skipped ones only as a count: their reasons are in the pipeline
             if found.filter == "passed":

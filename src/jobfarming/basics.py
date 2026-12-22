@@ -48,6 +48,20 @@ def one_line(text) -> str:
     return " ".join(_ESCAPE.sub(" ", visible).split())
 
 
+def file_trouble(doing: str, path, error: OSError | UnicodeDecodeError) -> str:
+    """Why a file can't be used, with the fix: the one wording for every command and module. `doing` is what failed, such as
+    `read`, `write` or `remove`; `path` names the file when the error doesn't."""
+    if isinstance(error, UnicodeDecodeError):
+        return f"Can't read {path}: it isn't UTF-8 text. Save it again as UTF-8 text, then run this again."
+    where = error.filename or path
+    if isinstance(error, FileNotFoundError) and doing == "read":
+        return f"{where} doesn't exist. Check the path."
+    why = f"Can't {doing} {where} ({error.strerror or error})."
+    if doing == "read":
+        return f"{why} Close it if it's open in another program, then run this again."
+    return f"{why} It may be read-only, or open in another program: make it writable or close it, then run this again."
+
+
 def write_atomic(path: Path, content: bytes) -> None:
     """Write a file whole or not at all, through a temporary file: a crash or a full disk mid-write leaves the old file as it was."""
     temp = path.with_name(f".{path.name}.tmp")

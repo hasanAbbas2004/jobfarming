@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
-from jobfarming.basics import is_number, iso_day, one_line
+from jobfarming.basics import file_trouble, is_number, iso_day, one_line
 from jobfarming.jobs import (
     CAREER_OPS_SCORE,
     JobError,
@@ -28,7 +28,7 @@ from jobfarming.jobs import (
     shown_status,
     slug_for,
 )
-from jobfarming.output import fail, passed_and_skipped, plural, read_only, verb
+from jobfarming.output import cant, fail, passed_and_skipped, plural, verb
 from jobfarming.profile import ProfileInvalid, load_profile
 from jobfarming.search import (
     FEEDS,
@@ -531,8 +531,7 @@ def _feeds(root: Path, entries, report: ImportReport) -> None:
 
 
 def _unwritable(error: OSError, file: str) -> str:
-    return (f"{error.filename or file} can't be written ({error.strerror}). Close it if it's open in another program, or make it "
-            "writable, then import again: what is already saved is skipped.")
+    return f"{file_trouble('write', file, error)} What is already saved is skipped."
 
 
 # The addresses of job systems' APIs career-ops keeps in `api:`, each as the board jobfarming reads.
@@ -750,7 +749,7 @@ def _import_career_ops(root: Path, path: str) -> int:
     except CareerOpsError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
-        return fail(read_only(f"read or write {e.filename or 'a file'} ({e.strerror})")
+        return fail(cant("read or write", e, "a file")
                     + " The jobs imported so far are kept, and a second import skips them.")
     named = [(job, f"{one_line(job.company)}: {one_line(job.role)}") for job in report.imported]
     for job, name in named:

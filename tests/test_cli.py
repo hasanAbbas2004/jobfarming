@@ -743,7 +743,7 @@ def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monke
     assert main(["status", "canonical-pm", "Applied"]) == 1
     assert capsys.readouterr().out.endswith("The closest are:\n  canonical-junior-project-manager\n")
     assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "nope.txt"]) == 1
-    assert capsys.readouterr().out.startswith("[FAIL] Can't read the note from nope.txt")
+    assert capsys.readouterr().out == "[FAIL] nope.txt doesn't exist. Check the path.\n"
     assert (folder / "state.yaml").read_bytes() == before
 
 
@@ -828,7 +828,7 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
 
     assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "data/jobs/_note.txt"]) == 1
     out = capsys.readouterr().out
-    assert out.startswith("[FAIL] Can't read the note from data/jobs/_note.txt") and out.endswith("Save it as UTF-8 text and give its path.\n")
+    assert out == "[FAIL] Can't read data/jobs/_note.txt: it isn't UTF-8 text. Save it again as UTF-8 text, then run this again.\n"
 
     state.chmod(stat.S_IREAD)
     try:
@@ -954,7 +954,7 @@ def test_filters_says_what_it_cant_read_and_how_to_fix_it(tmp_path, monkeypatch,
     (root / "data" / "jobs" / "globex-backend-engineer" / "description.txt").unlink()
     assert main(["filters", "globex-backend-engineer"]) == 1
     out = capsys.readouterr().out
-    assert out.startswith("[FAIL] ") and "description.txt doesn't exist. Add the job again with add-job" in out
+    assert out.startswith("[FAIL] ") and "description.txt doesn't exist. Save the job's description there again as text" in out
 
 
 def test_fit_failing_after_a_filter_changed_says_the_old_report_was_removed(tmp_path, monkeypatch, capsys):
@@ -1530,7 +1530,7 @@ def test_an_html_file_that_cant_be_removed_doesnt_save_the_old_pdf(tmp_path, mon
     capsys.readouterr()
 
     assert main(["render", str(folder / "cv.json")]) == 1
-    assert f"[FAIL] Can't remove the old {folder / 'cv.html'} (" in capsys.readouterr().out
+    assert f"[FAIL] Can't remove {folder / 'cv.html'} (" in capsys.readouterr().out
     assert not (folder / "cv.pdf").exists()
 
 

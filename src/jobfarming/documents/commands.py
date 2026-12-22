@@ -20,9 +20,8 @@ from jobfarming.documents.render import (
 from jobfarming.documents.trace import check_document
 from jobfarming.jobs import FIT_REPORT, JobError, find_job, load_job, record_output
 from jobfarming.output import (
-    JOB_FILES_UNREADABLE,
     bytes_if_there,
-    cant_write,
+    cant,
     fail,
     json_object,
     open_job,
@@ -47,10 +46,8 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
 
     try:
         document = parse_json(path.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return refuse(f"[FAIL] {path} doesn't exist. Check the path.")
     except OSError as e:
-        return refuse(f"[FAIL] {path} can't be read ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return refuse(cant("read", e, path))
     except ValueError as e:
         return refuse(f"[FAIL] {path} can't be read as JSON ({e}). Write it again as JSON.", broken=True)
     if not isinstance(document, dict):
@@ -80,7 +77,7 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
         try:
             sources["job-description"] = description.read_text(encoding="utf-8-sig") if description.exists() else ""
         except (OSError, UnicodeDecodeError) as e:
-            return refuse(f"[FAIL] Can't read {description} ({e}). Close it if it's open in another program, and keep it as UTF-8 text.")
+            return refuse(cant("read", e, description))
         if profile.preferences is not None:
             sources["preferences"] = _asked_on_forms(profile.preferences)
     return document, profile, job, kind, check_document(
@@ -122,12 +119,12 @@ def _discard_outputs(root: Path, path: Path) -> None:
     except JobError as e:
         print(f"[FAIL] {e}")
     except OSError as e:
-        print(f"[FAIL] Can't update {e.filename or path.parent / 'state.yaml'} ({e.strerror}). Close it if it's open in another program.")
+        print(cant("write", e, path.parent / "state.yaml"))
     for old in [out.with_suffix(".pdf"), out] if out.suffix == ".html" else [out]:
         try:
             _clear(old)
         except OSError as e:  # the other file still goes
-            print(f"[FAIL] Can't remove the old {e.filename or old} ({e.strerror}). Close it if it's open in another program.")
+            print(cant("remove", e, old))
 
 
 def _as_rendered(out: Path) -> Path:
@@ -243,7 +240,7 @@ def _render(root: Path, file: str) -> int:
         if kind != "answers":
             return _print_pdf(rendered, out)
     except OSError as e:
-        return fail(cant_write(e, out))
+        return fail(cant("write", e, out))
     print(f"Written to {out}")
     if kind == "answers":
         _print_lengths(document)
@@ -272,8 +269,7 @@ def _print_lengths(document: dict) -> None:
 
 def _fit(root: Path, job: str) -> int:
     opened = open_job(root, job, lambda folder: ((folder / "fit.json").read_bytes(), read_description(folder), load_job(folder),
-                                                  load_profile(root)),
-                       "Add the job with `add-job` and write its fit.json first.", JOB_FILES_UNREADABLE)
+                                                  load_profile(root)))
     if opened is None:
         return 1
     folder, report_bytes, description, state, profile = opened
@@ -304,7 +300,7 @@ def _fit(root: Path, job: str) -> int:
         if not passed:
             _clear(out)  # an old report would no longer match fit.json
     except OSError as e:
-        return fail(cant_write(e, out))
+        return fail(cant("write", e, out))
     if not passed:
         return 1
     print(f"Verdict: {report['verdict']}. Written to {out}")
@@ -313,8 +309,7 @@ def _fit(root: Path, job: str) -> int:
 
 def _prep(root: Path, job: str) -> int:
     opened = open_job(root, job, lambda folder: (load_job(folder), load_profile(root), read_description(folder),
-                                                  bytes_if_there(folder / "fit.json"), bytes_if_there(folder / "prep.json")),
-                       "Save the job's description there again as text, then run this again.", JOB_FILES_UNREADABLE)
+                                                  bytes_if_there(folder / "fit.json"), bytes_if_there(folder / "prep.json")))
     if opened is None:
         return 1
     folder, state, profile, description, report_bytes, prep_bytes = opened
@@ -342,7 +337,7 @@ def _prep(root: Path, job: str) -> int:
         _publish(out, render_prep(document, state["company"], state["role"]) if passed else None)
         record_output(folder, "prep", done=passed)
     except OSError as e:
-        return fail(cant_write(e, out))
+        return fail(cant("write", e, out))
     if passed:
         # Only a warning: the user may already have the interview. One the fit report lists, they have seen.
         for hit in unlisted_deal_breakers(report, passes_filters({**state, "description": description}, profile.preferences)[1]):
@@ -368,14 +363,12 @@ def _mock(root: Path, file: str) -> int:
         state = load_job(folder)
         profile = load_profile(root)
         content = path.read_bytes()
-    except FileNotFoundError:
-        return fail(f"[FAIL] {path} doesn't exist. Check the path.")
     except JobError as e:
         return fail(f"[FAIL] {e}")
     except ProfileInvalid as e:
         return fail(profile_invalid(e))
     except OSError as e:
-        return fail(f"[FAIL] Can't read {e.filename or path} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return fail(cant("read", e, path))
     out, document = path.with_suffix(".html"), json_object(content)
     if document is None:
         print(f"[FAIL] {path} can't be read as JSON, or isn't one JSON object with questions, went_well and to_fix. Write it again as JSON.")
@@ -386,7 +379,7 @@ def _mock(root: Path, file: str) -> int:
         _publish(out, render_mock(document, state["company"], state["role"], named[1]) if document is not None else None)
         record_output(folder, "mock", done=any(MOCK_FILE.fullmatch(p.with_suffix(".json").name) for p in folder.glob("mock-*.html")))
     except OSError as e:
-        return fail(cant_write(e, out))
+        return fail(cant("write", e, out))
     if document is None:
         return 1
     print(f"Written to {out}")
