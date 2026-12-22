@@ -1124,7 +1124,7 @@ def test_the_postings_career_ops_scans_had_found_are_kept_as_seen_unless_only_it
     report = import_career_ops(root, career_ops, today=TODAY)
 
     lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if not line.startswith("#")] == [  # added, and expired; not skipped_title
+    assert [line for line in lines if not line.startswith("#")] == [  # added, and expired; not skipped_title or skipped_experience
         "https://job-boards.greenhouse.io/vandelay/jobs/501", "https://jobs.lever.co/vandelay/cccc-0002"]
     assert report.seen == 2
     assert import_career_ops(root, career_ops, today=TODAY).seen == 0
@@ -1176,6 +1176,35 @@ def test_a_reimport_takes_out_of_seen_only_the_postings_career_ops_own_filters_d
         "https://jobs.lever.co/vandelay/cccc-0002"]
     assert (report.seen, report.seen_dropped) == (1, 1)
     assert import_career_ops(root, career_ops, today=TODAY).seen_dropped == 0
+
+
+@pytest.mark.parametrize("history", [
+    "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\n{added}\t2026-11-16\tlever-api\tA\tB\tadded\n"
+    "{dropped}\t2026-11-16\tlever-api\tC\tB\tskipped_title\n",
+    "url\tstatus\tfirst_seen\tportal\ttitle\tcompany\n{added}\tadded\t2026-11-16\tlever-api\tA\tB\n"
+    "{dropped}\tskipped_title\t2026-11-16\tlever-api\tC\tB\n",
+])
+def test_the_status_is_read_from_the_column_its_header_names(root, career_ops, history):
+    added, dropped = "https://jobs.lever.co/b/aaaa-0001", "https://jobs.lever.co/b/aaaa-0002"
+    (career_ops / "data" / "scan-history.tsv").write_text(history.format(added=added, dropped=dropped), encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert added in lines and dropped not in lines
+
+
+def test_a_posting_career_ops_filters_dropped_and_later_added_under_another_link_stays_seen(root, career_ops):
+    (root / "data").mkdir()
+    (root / "data" / "seen.txt").write_text(SEEN_BY_AN_OLD_IMPORT, encoding="utf-8")
+    history = career_ops / "data" / "scan-history.tsv"
+    history.write_bytes(history.read_bytes() + b"https://jobs.lever.co/vandelay/cccc-0001?gh_src=feed\t2026-11-18\tlever-api\t"
+                                               b"Sales Lead\tVandelay Industries\tadded\tNew York\t0a1b2c3d\r\n")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert "https://jobs.lever.co/vandelay/cccc-0001" in (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert report.seen_dropped == 0
 
 
 def test_a_reimport_keeps_the_users_own_line_naming_a_posting_only_career_ops_filters_dropped(root, career_ops):
