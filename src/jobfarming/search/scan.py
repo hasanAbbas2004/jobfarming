@@ -254,6 +254,11 @@ def _filtered_by_scan(entry) -> bool:
             or entry.get("filter") == "skipped" and isinstance(reason, str) and bool(OWN_REASON.match(reason)))
 
 
+def _skipped_by_scan(entry) -> bool:
+    """Whether a pipeline entry was skipped by the search filters, not by the user."""
+    return _filtered_by_scan(entry) and entry.get("filter") == "skipped"
+
+
 def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None] | None = None,
          today: date | None = None, reading: Callable[[str], None] | None = None) -> ScanReport:
     """Read every tracked company's board and add the postings not seen before to the pipeline. A posting found
@@ -313,11 +318,17 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                     report.rechecked.append(now)
                 _recheck(listed, now)
             return True
+        entry = None
         if listed is not None:  # the same role again, under another link or in another place: one entry, the first link
-            return _also_at(listed, posting.location)
+            if not _skipped_by_scan(listed):
+                return _also_at(listed, posting.location)
+            entry = checked(posting, company_name, found_on, via)
+            if entry.filter != "passed":
+                return _also_at(listed, posting.location)
+            # Skipped where it was first found, it passes here: its own entry, so it is reported, and the role's from now on.
         seen.add(key)
         company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
-        entry = checked(posting, company_name, str(known.get("found")) if known else found_on, via)
+        entry = entry or checked(posting, company_name, str(known.get("found")) if known else found_on, via)
         if known:
             was = known["filter"]
             if entry.filter != was:
@@ -326,7 +337,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         report.added.append(entry)
         new = CommentedMap((k, v) for k, v in vars(entry).items() if v is not None)
         entries.append(new)
-        by_name.setdefault(same, new)
+        if listed is not None or same not in by_name:
+            by_name[same] = new
         added_now[id(new)] = len(report.added) - 1
         return True
 

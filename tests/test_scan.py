@@ -788,3 +788,39 @@ def test_with_only_remote_regions_a_scan_skips_a_posting_that_names_none_of_them
          "remote regions (EMEA)."),
         ("Senior Data Engineer", "passed", None),
     ]
+
+
+ONLY_EMEA = "remote_regions: [EMEA]\nonly_remote_regions: true\n"
+
+
+def test_a_role_skipped_in_one_place_is_reported_where_it_passes_in_the_same_scan(tmp_path):
+    root = tracked(tmp_path, GLOBEX, ONLY_EMEA)
+    board = globex_board((1, "Backend Engineer", "London"), (2, "Backend Engineer", "Remote - EMEA"), (3, "Backend Engineer", "Paris"))
+
+    report = scan(root, answering(board), wait=lambda s: None, today=TODAY)
+
+    assert [(e["url"][-1], e["location"], e["filter"]) for e in pipeline(root)] == [("1", "London", "skipped"),
+                                                                                  ("2", "Remote - EMEA; Paris", "passed")]
+    assert [(f.url[-1], f.filter) for f in report.added] == [("1", "skipped"), ("2", "passed")]
+
+
+def test_a_role_skipped_in_an_earlier_scan_is_reported_when_a_new_posting_of_it_passes(tmp_path):
+    root = tracked(tmp_path, GLOBEX, ONLY_EMEA)
+    scan(root, answering(globex_board((1, "Backend Engineer", "London"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "London"), (2, "Backend Engineer", "Remote - EMEA"))),
+                  wait=lambda s: None, today=date(2026, 12, 18))
+
+    assert [(f.url[-1], f.location, f.filter) for f in report.added] == [("2", "Remote - EMEA", "passed")]
+    assert [(e["url"][-1], e["filter"], e["found"]) for e in pipeline(root)] == [("1", "skipped", "2026-12-17"), ("2", "passed", "2026-12-18")]
+
+
+def test_a_role_the_user_skipped_by_hand_hides_its_other_postings(tmp_path):
+    root = tracked(tmp_path, GLOBEX, ONLY_EMEA)
+    (root / "data" / "pipeline.yaml").write_text("- url: https://job-boards.greenhouse.io/globex/jobs/1\n  company: Globex\n"
+                                                 "  role: Backend Engineer\n  filter: skipped  # not for me\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "London"), (2, "Backend Engineer", "Remote - EMEA"))),
+                  wait=lambda s: None, today=TODAY)
+
+    assert report.added == []
