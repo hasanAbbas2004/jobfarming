@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 from jobfarming.profile import Contact, Link
 from jobfarming.render import render_answers, render_cover_letter, render_cv, render_fit_report, render_prep
 
@@ -133,6 +135,17 @@ def test_a_fit_report_escapes_everything_it_shows_and_marks_its_verdict_and_evid
     no_hits = render_fit_report({**report, "deal_breakers": [], "verdict": "Go"}, company="Acme", role="Dev")
     assert "breaks none of your preferences" in no_hits
     assert "verdict-go" in no_hits
+
+
+@pytest.mark.parametrize("preference, label", [
+    ("blocked_locations", "Blocked location"), ("blocked_location_phrases", "Location phrase"),
+    ("blocked_title_words", "Blocked title word"), ("max_posting_age_days", "Posting age"),
+])
+def test_a_fit_report_names_the_search_filters_plainly(preference, label):
+    report = {"requirements": [], "deal_breakers": [{"preference": preference, "job_says": "x"}], "verdict": "Skip",
+              "reason": {"text": "No.", "cites": []}}
+
+    assert f"<strong>{label}</strong>" in render_fit_report(report, company="Acme", role="Dev")
 
 
 def test_a_fit_report_counts_the_evidence_names_preferences_plainly_and_says_when_nothing_breaks_them():

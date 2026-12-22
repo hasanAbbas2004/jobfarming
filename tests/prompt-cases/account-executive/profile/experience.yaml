@@ -11,3 +11,5 @@
       text: Sold 300,000 EUR of upgrades to existing accounts in 2024
     - id: acme-forecast
       text: Kept the team's forecast in Salesforce for 60 accounts
+    - id: acme-bluth
+      text: Kept Bluth Company, the largest account, through two price rises

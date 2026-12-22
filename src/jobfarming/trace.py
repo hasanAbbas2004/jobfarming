@@ -321,6 +321,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     document that passes is safe to render.
     Returns each line's place in the document (like `sections[0].items[2].bullets[1]`) with its result."""
     found: list[tuple[str, Line | Result]] = []
+    never_use = profile.preferences.never_use if profile.preferences else []
 
     def malformed(where: str, node, why: str):
         found.append((where, Result(Line(str(node)), "fail", [why])))
@@ -341,7 +342,7 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
                 if isinstance(value, str) and QUESTION_PLACE.fullmatch(here):
                     continue  # the form's own words, shown above the answer: not something the user says
                 if isinstance(value, str) and (key == "heading" or (key == "title" and is_label_item)):
-                    result = _check_label(value, profile, heading=key == "heading")
+                    result = _with_never_used(_check_label(value, profile, heading=key == "heading"), never_use)
                     if result.status == "fail":  # a heading is not a line: it is listed only when it fails
                         found.append((here, result))
                     continue
@@ -362,7 +363,29 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
                  for where, item in found]
     lines = [item for _, item in found if isinstance(item, Line)]
     checked = iter(check_lines(lines, profile, extra_sources, apart=apart))
-    return [(where, next(checked) if isinstance(item, Line) else item) for where, item in found]
+    return [(where, _with_never_used(next(checked), never_use) if isinstance(item, Line) else item) for where, item in found]
+
+
+SPACE_OR_DASH = r"[\s\-‐‑‒–—]+"
+
+
+def _never_use_pattern(phrase: str) -> re.Pattern:
+    """A word or phrase from `never_use`, matched whole and in any case, with any spacing or dash between its words,
+    and in its plural or possessive too: `co-founder` matches "Co-Founders" and "co founder", but not "cofounder"."""
+    parts = [re.escape(p) for p in re.split(SPACE_OR_DASH, phrase.strip()) if p]
+    return re.compile(rf"(?<!\w){SPACE_OR_DASH.join(parts)}(?:['’]s|s)?(?!\w)", re.IGNORECASE)
+
+
+def _with_never_used(result: Result, never_use: list[str]) -> Result:
+    """The result, failed with a reason for each word or phrase from `never_use` its text uses (a heading or a line
+    that states nothing included: the word would still be printed)."""
+    text = unicodedata.normalize("NFKC", result.line.text)
+    reasons = [
+        f"uses `{m.group(0)}`, which your preferences say a document must never use (`never_use`). Reword it, or remove "
+        f"`{phrase}` from `never_use` in preferences.yaml."
+        for phrase in never_use if (m := _never_use_pattern(phrase).search(text))
+    ]
+    return Result(result.line, "fail", [*result.reasons, *reasons]) if reasons else result
 
 
 ITEM_FIELDS = ("title", "dates", "meta", "text", "bullets")

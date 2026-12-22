@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_writing_rule, load_profile, validate
+from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_never_use, add_writing_rule, load_profile, validate
 
 EXPERIENCE = """\
 - id: saynt
@@ -401,6 +401,7 @@ def test_where_a_job_can_be_done_from_posting_age_and_blocked_title_words_load(t
 
 
 WRITING_RULE = "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
+NEVER_USE = "write each word or phrase as one line of up to 100 characters, like `- Co-Founder`."
 YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
 AGE = "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`."
 TITLE_WORD = "write each as a word or words from a job title, like `- Senior`, or `- \"word: Lead\"` to match the whole word only."
@@ -428,6 +429,10 @@ TITLE_WORD = "write each as a word or words from a job title, like `- Senior`, o
     ("writing_rules: Keep it short\n", "write a list, like `writing_rules: [first, second]`."),
     ("writing_rules:\n  - {short: yes}\n", WRITING_RULE),
     ("writing_rules:\n  - ''\n", WRITING_RULE),
+    ("never_use: Initech\n", "write a list, like `never_use: [first, second]`."),
+    ("never_use:\n  - ''\n", NEVER_USE),
+    ("never_use:\n  - '--'\n", NEVER_USE),
+    ("never_use:\n  - {Initech: client}\n", NEVER_USE),
 ])
 def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
     valid_profile(tmp_path)
@@ -784,3 +789,55 @@ def test_a_writing_rule_longer_than_the_profile_check_allows_is_refused_and_noth
 
     assert e.value.problems[0].message.endswith(WRITING_RULE)
     assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+def test_a_never_use_phrase_is_added_after_the_others_and_every_other_character_is_kept(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path) / "preferences.yaml"
+    path.write_bytes(PREFERENCES.replace("\n", "\r\n").encode("utf-8"))
+
+    add_never_use(tmp_path, "Co-Founder")
+
+    assert path.read_bytes().decode("utf-8") == (PREFERENCES + 'never_use:\n  - "Co-Founder"\n').replace("\n", "\r\n")
+    assert load_profile(tmp_path).preferences.never_use == ["Co-Founder"]
+
+
+@pytest.mark.parametrize("phrase", ["", "  ", "two\nlines"])
+def test_an_empty_or_multi_line_never_use_phrase_is_refused_and_nothing_is_written(tmp_path, phrase):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="one word or phrase on one line"):
+        add_never_use(tmp_path, phrase)
+
+    assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+@pytest.mark.parametrize("add, rule", [(add_writing_rule, "Keep the summary short"), (add_writing_rule, "keep the SUMMARY short  "),
+                                       (add_never_use, "co-founder")])
+def test_a_rule_or_word_already_in_preferences_is_refused_and_nothing_is_written(tmp_path, add, rule):
+    valid_profile(tmp_path)
+    text = PREFERENCES + "never_use: [Co-Founder]\n"
+    path = write_profile(tmp_path, preferences=text) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="is already in preferences.yaml"):
+        add(tmp_path, rule)
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_hand_written_rule_with_a_colon_says_to_quote_it_and_counts_its_place_from_one(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="writing_rules:\n  - Keep it short\n  - Cover letters: three short paragraphs\n")
+
+    assert [p.message for p in validate(tmp_path)] == [
+        "`writing_rules` item 2: YAML read this as a key and its value, since a colon followed by a space starts a key. "
+        'Put the rule in quotes: `- "Cover letters: three short paragraphs"`.']
+
+
+def test_a_problem_inside_an_entry_names_its_place_counted_from_one(tmp_path):
+    write_profile(tmp_path, experience=EXPERIENCE.replace("    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n",
+                                                          "    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n"
+                                                          "    - id: saynt-two\n"))
+
+    assert [p.message for p in validate(tmp_path)] == ["`bullets` item 2, `text`: this field is required."]

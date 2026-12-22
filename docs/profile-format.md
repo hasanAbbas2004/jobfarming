@@ -140,6 +140,8 @@ writing_rules:
   - Keep the summary to two or three sentences
   - "Cover letters: three short paragraphs"    # quote a rule that holds a colon
   - Never call me a founder
+# Words and phrases no CV, cover letter or application answer may use (optional):
+never_use: [Co-Founder, Bluth Company]
 ```
 `writing_rules` are your own rules, in plain words, for every CV, cover letter and application answer: what to keep short, what to lead with, a word never to use. Each is one line of text. A rule shapes wording and what is left out; it never adds a fact, so a rule asking for one the profile doesn't have can't be kept, and Claude says so. Tell Claude a rule ("never call me a founder") and it is saved here.
 
@@ -149,5 +151,6 @@ writing_rules:
 - `remote_regions` rescues a posting from both: one whose location (or, for a phrase, whose description) names one of your regions, such as "Remote - US or EMEA", is left for the fit report. List your own country here too. A word that appears in many descriptions ("worldwide") also lets through the ones that say it in passing, which a scan's summary then flags.
 - `blocked_title_words` match at the start of a word, like `title_keywords`: `Intern` also rules out "Internship" and "International". Write `"word: Intern"` (quoted, because of the colon) to match only the whole word.
 - `max_posting_age_days` counts from the day the board says a posting was first published. A board that gives no date (and Workday's "Posted 30+ Days Ago") never rules a posting out for its age. A saved job has no posting date, so `filters` and `fit` don't check it.
+`never_use` lists words and phrases no CV, cover letter or application answer may use: a client's name, a title you don't use. Unlike a writing rule, it is checked: the trace check fails any line, heading, label or title that uses one, in any case, with any spacing or dash between its words, and as a plural or possessive (`Co-Founder` also finds "co founder" and "Co-Founders", but not "cofounder"; `Bluth` doesn't find "Bluthton"). It fails even when the entry the line cites says it, which is the point: your experience can say Co-Founder and your CV still won't. The profile itself may hold the word, and the fit report, prep and mock notes, which only you read, are not checked for it. Each is one line of up to 100 characters. Tell Claude a word ("never use the name Bluth") and it is saved here; to remove one, delete it from the list.
 
 A years figure counts only when the job clearly requires it of everyone: "5+ years of experience". A preferred figure ("ideally 5 years"), one for a single skill ("3 years with SQL", "5+ years of Python", "experience in Java"), years offered instead of a degree, a figure with "or an equivalent combination" a ceiling ("up to 10 years") and the company's or a colleague's experience ("Globex has 12 years of experience") never do.

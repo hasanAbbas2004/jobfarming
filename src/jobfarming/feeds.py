@@ -9,14 +9,14 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedSeq
 
 from jobfarming.fetch import Board, BoardFailure, Opener, TooLarge, open_board
 from jobfarming.job_systems import Posting, html_to_text, one_line
-from jobfarming.jobs import write_yaml
+from jobfarming.jobs import _tells_jobs_apart, write_yaml
 
 
 class FeedError(Exception):
@@ -108,7 +108,7 @@ def feed_names() -> str:
 
 def _link(feed: Feed, link) -> str | None:
     """A posting's link, only if it is a plain https or http address on the feed's own site: a feed can't put a link to
-    anywhere else in the pipeline."""
+    anywhere else in the pipeline. Its tracking parameters (`utm_source`, `ref=rss`) are left out, the rest kept as written."""
     if not isinstance(link, str) or link != link.strip() or any(c.isspace() for c in link):
         return None
     parts = urlsplit(link)
@@ -116,7 +116,8 @@ def _link(feed: Feed, link) -> str | None:
     if parts.scheme.lower() not in ("https", "http") or parts.username or parts.password or parts.port or \
             host not in (feed.host, f"www.{feed.host}") or one_line(link) != link:
         return None
-    return parts._replace(scheme="https", netloc=host).geturl()
+    kept = [piece for piece in parts.query.split("&") if piece and _tells_jobs_apart(*unquote_plus(piece).partition("=")[::2])]
+    return parts._replace(scheme="https", netloc=host, query="&".join(kept)).geturl()  # without tracking, such as utm_source
 
 
 def _parse(feed: Feed, body: bytes):

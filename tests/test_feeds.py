@@ -90,6 +90,20 @@ def test_a_feed_cant_put_a_link_to_anywhere_else_in_the_pipeline(link):
     assert [p.company for p in board.postings] == ["Initech"]
 
 
+@pytest.mark.parametrize("link, kept", [
+    ("https://remotive.com/remote-jobs/x-1?utm_source=remotive&utm_medium=rss", "https://remotive.com/remote-jobs/x-1"),
+    ("https://remotive.com/remote-jobs/x-1?utm_campaign=a&job=7&ref=feed", "https://remotive.com/remote-jobs/x-1?job=7"),
+    ("https://remotive.com/remote-jobs/x-1?ref=101", "https://remotive.com/remote-jobs/x-1?ref=101"),  # names the job
+])
+def test_a_feed_links_tracking_parameters_are_left_out_and_the_rest_of_its_query_kept(link, kept):
+    data = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
+    data["jobs"][0]["url"] = link
+
+    board = read_feed("remotive", answering((200, json.dumps(data).encode())))
+
+    assert board.postings[0].url == kept
+
+
 def test_a_posting_without_a_company_or_title_is_left_out():
     data = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
     data["jobs"][0]["company_name"] = " "

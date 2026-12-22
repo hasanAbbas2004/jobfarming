@@ -1,3 +1,4 @@
+import difflib
 import errno
 import io
 import json
@@ -98,11 +99,17 @@ def saved_links(root: Path) -> list:
 
 
 def find_job(root: Path, job: str) -> Path:
-    """A saved job's folder from its name (`globex-backend-engineer`) or its folder (`data/jobs/globex-backend-engineer`).
-    Anything else, such as `.`, `data/jobs` or a folder outside it, raises JobError listing the saved jobs."""
+    """A saved job's folder from its name (`globex-backend-engineer`), the start of its name or its words when only one
+    job has them (`globex`, `globex backend`), or its folder (`data/jobs/globex-backend-engineer`). Anything else, such as
+    `.`, `data/jobs` or a folder outside it, raises JobError naming the closest saved jobs, or every job that matched."""
     name = job.strip().rstrip("/\\")
     if name and not re.search(r"[/\\]", name) and name not in (".", ".."):
         folder = jobs_folder(root) / name
+        if not (folder / "state.yaml").is_file() and (matches := _jobs_named(root, name)):
+            if len(matches) > 1:
+                raise JobError(f"`{name}` could be {len(matches)} saved jobs. Give the whole name of the one you mean:\n"
+                               + "\n".join(f"  {m}" for m in matches))
+            folder = jobs_folder(root) / matches[0]
     else:
         folder = Path(job.strip() or ".")
         if not folder.is_absolute() and not folder.exists() and (Path(root) / folder).exists():
@@ -112,11 +119,51 @@ def find_job(root: Path, job: str) -> Path:
     return folder
 
 
+def _saved_names(root: Path) -> list[str]:
+    return sorted(p.parent.name for p in jobs_folder(root).glob("*/state.yaml"))
+
+
+def _words_of(name: str) -> list[str]:
+    return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
+
+
+def _jobs_named(root: Path, given: str) -> list[str]:
+    """The saved jobs whose name starts with the given words (`globex backend`), or holds every one of them as a word."""
+    words = _words_of(given)
+    if not words:
+        return []
+    return [saved for saved in _saved_names(root)
+            if _words_of(saved)[:len(words)] == words or set(words) <= set(_words_of(saved))]
+
+
+CLOSEST = 3  # how many saved jobs a name that matches none is shown next to
+
+
+def _closest(given: str, saved: list[str]) -> list[str]:
+    """The few saved jobs whose name, or the start of it, is spelled most like `given`."""
+    key = "-".join(_words_of(given))
+    if not key:
+        return []
+
+    def likeness(name: str) -> float:
+        return max(difflib.SequenceMatcher(None, key, part).ratio() for part in (name, name[:len(key)], *_words_of(name)))
+
+    scored = sorted(((likeness(name), name) for name in saved), key=lambda pair: -pair[0])
+    return [name for score, name in scored[:CLOSEST] if score >= 0.6]
+
+
 def _no_job(given, root: Path) -> JobError:
-    saved = sorted(p.parent.name for p in jobs_folder(root).glob("*/state.yaml"))
-    listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
+    saved = _saved_names(root)
     where = f"There's no saved job in `{given}`." if str(given).strip() else "No job was named."
-    return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>. {listing}")
+    if not saved:
+        listing = " No job is saved yet: add one with add-job."
+    elif closest := _closest(Path(str(given)).name, saved):
+        listing = " The closest are:\n" + "\n".join(f"  {name}" for name in closest)
+    elif len(saved) <= CLOSEST:
+        listing = " The saved jobs are:\n" + "\n".join(f"  {name}" for name in saved)
+    else:
+        listing = f" None is close: `uv run jobfarming jobs` lists all {len(saved)}."
+    return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>.{listing}")
 
 
 def _repo_of(folder: Path) -> Path:

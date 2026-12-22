@@ -129,6 +129,7 @@ def _title_word(value: str) -> str:
 
 
 TitleWord = Annotated[str, AfterValidator(_title_word)]  # matches at the start of a word; `word: Lead` only the whole word
+NeverUse = Annotated[str, Field(pattern=r"^[^\n\r\x85\u2028\u2029]*\w[^\n\r\x85\u2028\u2029]*$", max_length=100)]
 
 
 class BlockedCompany(_Model):
@@ -153,6 +154,8 @@ class Preferences(_Model):
     max_posting_age_days: int | None = Field(default=None, ge=1, le=3650)
     # The user's own rules for every CV, cover letter and answer, such as "Keep the summary to two or three sentences".
     writing_rules: list[WritingRule] = []
+    # Words and phrases no CV, cover letter or answer may use, such as a client's name or a title the user doesn't use.
+    never_use: list[NeverUse] = []
 
 
 # Sections that are lists of entries, and the model of one entry in each.
@@ -206,6 +209,10 @@ class Problem:
     file: str
     entry: str | None
     message: str
+
+
+class AlreadyThere(ValueError):
+    """What was to be added to the profile is there already, so nothing was written."""
 
 
 class ProfileInvalid(Exception):
@@ -266,6 +273,31 @@ FILTER_ENTRY = {
 }
 
 
+def _place(loc: tuple) -> str:
+    """Where in an entry a problem is, for someone editing by hand: list items counted from one, like `bullets` item 2,
+    `text`."""
+    pieces, names = [], []
+    for part in loc:
+        if isinstance(part, int):
+            pieces.append(f"`{'.'.join(names)}` item {part + 1}" if names else f"item {part + 1}")
+            names = []
+        else:
+            names.append(str(part))
+    if names:
+        pieces.append(f"`{'.'.join(names)}`")
+    return ", ".join(pieces) or "`entry`"
+
+
+def _as_written(value) -> str | None:
+    """The line a one-key mapping was written as, without braces (`- Cover letters: three short paragraphs`), or None for
+    anything else, such as `- {short: yes}`, which was written as a mapping on purpose."""
+    if isinstance(value, CommentedMap) and len(value) == 1 and not value.fa.flow_style():
+        [(key, inner)] = value.items()
+        if isinstance(key, str) and isinstance(inner, (str, int, float)) and not isinstance(inner, bool):
+            return f"{key}: {inner}"
+    return None
+
+
 def _plain(err) -> str:
     """Pydantic's error, reworded for someone editing YAML by hand."""
     last = err["loc"][-1] if err["loc"] else ""
@@ -276,12 +308,18 @@ def _plain(err) -> str:
         return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
     if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
+    if len(err["loc"]) == 2 and err["loc"][0] in ("writing_rules", "never_use") and (line := _as_written(err.get("input"))):
+        return (f"YAML read this as a key and its value, since a colon followed by a space starts a key. Put the "
+                f"{'rule' if err['loc'][0] == 'writing_rules' else 'phrase'} in quotes: `- {json.dumps(line, ensure_ascii=False)}`.")
     if err["loc"] and err["loc"][0] == "writing_rules" and err["type"] != "list_type":
         return "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
     if err["loc"] and err["loc"][0] == "max_posting_age_days":
         return "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`."
     if err["loc"] and err["type"] != "list_type" and err["loc"][0] in FILTER_ENTRY:
         return FILTER_ENTRY[err["loc"][0]]
+
+    if err["loc"] and err["loc"][0] == "never_use" and err["type"] != "list_type":
+        return "write each word or phrase as one line of up to 100 characters, like `- Co-Founder`."
     if err["loc"] and err["loc"][0] == "max_years_required":
         return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
     if err["loc"] and err["loc"][0] == "min_salary" and last == "amount":
@@ -300,9 +338,8 @@ def _check(model: type[_Model], item, file: str, problems: list[Problem], fallba
         return model.model_validate(item)
     except ValidationError as e:
         for err in e.errors():
-            field = ".".join(str(part) for part in err["loc"]) or "entry"
             label = _entry_label(item, err["loc"]) or fallback
-            problems.append(Problem(file, label, f"`{field}`: {_plain(err)}"))
+            problems.append(Problem(file, label, f"{_place(err['loc'])}: {_plain(err)}"))
         return None
 
 
@@ -493,52 +530,76 @@ def add_bullet(root: Path, entry_id: str, bullet: dict) -> str:
     return section
 
 
+LINE_BREAKS = "\n\r\x85\u2028\u2029"  # every character YAML reads as the end of a line
+
+
 def add_writing_rule(root: Path, rule: str) -> None:
     """Add one of the user's writing rules after the others in preferences.yaml, changing nothing else in the file (which
     is made if there is none). Raises ValueError for a rule that isn't one line of text, and ProfileInvalid, with the file
     left untouched, if the rule adds a problem or the file is written in a way this can't extend."""
-    if not rule.strip() or any(c in rule for c in "\n\r\x85\u2028\u2029"):
+    if not rule.strip() or any(c in rule for c in LINE_BREAKS):
         raise ValueError("A writing rule is one line of text, like `Keep the summary to two or three sentences`.")
+    _add_to_preferences(root, "writing_rules", rule)
+
+
+def add_never_use(root: Path, phrase: str) -> None:
+    """Add a word or phrase no document may use to `never_use` in preferences.yaml, as `add_writing_rule` adds a rule."""
+    if not any(c.isalnum() for c in phrase) or any(c in phrase for c in LINE_BREAKS):
+        raise ValueError("A word never to use is one word or phrase on one line, like `Co-Founder`.")
+    _add_to_preferences(root, "never_use", phrase.strip())
+
+
+def _add_to_preferences(root: Path, field: str, value: str) -> None:
+    """Add a line of text after the others in a list in preferences.yaml, changing nothing else in the file (which is made
+    if there is none). Raises ProfileInvalid, with the file left untouched, if it adds a problem or the file is written in
+    a way this can't extend."""
     today = date.today()
-    before = validate(root, today)
+    _, singles, before = _parse(root, today)
     path = profile_folder(root) / "preferences.yaml"
     if there := [p for p in before if p.file == path.name]:  # fixed first: they may be why it can't be read
         raise ProfileInvalid(there)
+    if preferences := singles.get("preferences"):  # the same line again, in another case or with spaces, would add nothing
+        if same := next((v for v in getattr(preferences, field) if _same_text(v, value)), None):
+            raise AlreadyThere(f"`{same}` is already in preferences.yaml, under `{field}`.")
     old_text = path.read_bytes().decode("utf-8") if path.exists() else ""
-    _write_if_valid(root, path, _with_rule_added(old_text, rule), None, before, today)
+    _write_if_valid(root, path, _with_item_added(old_text, field, value), None, before, today)
 
 
-def _with_rule_added(old_text: str, rule: str) -> str | None:
-    """The preferences file's text with a rule added to `writing_rules`, every other character kept as written; None if
-    the file is written in a way this can't extend (the result is always read back and compared)."""
+def _same_text(a: str, b: str) -> bool:
+    return " ".join(a.casefold().split()) == " ".join(b.casefold().split())
+
+
+def _with_item_added(old_text: str, field: str, value: str) -> str | None:
+    """The preferences file's text with a line of text added to the list `field`, every other character kept as written;
+    None if the file is written in a way this can't extend (the result is always read back and compared)."""
     if "\r\n" in old_text:
         if "\n" in old_text.replace("\r\n", ""):  # mixed line breaks: they couldn't all be kept
             return None
-        new_text = _with_rule_added(old_text.replace("\r\n", "\n"), rule)
+        new_text = _with_item_added(old_text.replace("\r\n", "\n"), field, value)
         return new_text and new_text.replace("\n", "\r\n")
-    text, quoted = old_text, json.dumps(rule, ensure_ascii=False)  # a JSON string is a double-quoted YAML string
+    text, quoted = old_text, json.dumps(value, ensure_ascii=False)  # a JSON string is a double-quoted YAML string
     try:
         top = YAML(typ="rt").compose(text)
     except YAMLError:
         return None
     if top is not None and not isinstance(top, MappingNode):
         return None
-    rules = next((v for k, v in top.value if k.value == "writing_rules"), None) if top is not None else None
-    if rules is None:
+    items = next((v for k, v in top.value if k.value == field), None) if top is not None else None
+    if items is None:
         new_text = _on_new_line(text) if text.strip() else ""
-        new_text += f"writing_rules:\n  - {quoted}\n"
-    elif not isinstance(rules, SequenceNode):
+        new_text += f"{field}:\n  - {quoted}\n"
+    elif not isinstance(items, SequenceNode):
         return None
-    elif rules.flow_style:
-        at = rules.value[-1].end_mark.index if rules.value else rules.start_mark.index + 1
-        new_text = f"{text[:at]}{', ' if rules.value else ''}{quoted}{text[at:]}"
+    elif items.flow_style:
+        at = items.value[-1].end_mark.index if items.value else items.start_mark.index + 1
+        new_text = f"{text[:at]}{', ' if items.value else ''}{quoted}{text[at:]}"
     else:
-        end = text.find("\n", rules.value[-1].end_mark.index - 1)
+        end = text.find("\n", items.value[-1].end_mark.index - 1)
         end = len(text) if end == -1 else end + 1
-        new_text = _on_new_line(text[:end]) + " " * rules.start_mark.column + f"- {quoted}\n" + text[end:]
+        new_text = _on_new_line(text[:end]) + " " * items.start_mark.column + f"- {quoted}\n" + text[end:]
     try:
         expected = YAML(typ="safe").load(old_text) or {}
-        expected["writing_rules"] = [*(expected.get("writing_rules") or []), rule]
+        expected[field] = [*(expected.get(field) or []), value]
         return new_text if YAML(typ="safe").load(new_text) == expected else None
     except (YAMLError, ValueError, TypeError):
         return None

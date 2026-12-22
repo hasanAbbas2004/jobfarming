@@ -130,6 +130,10 @@ PREFERENCE_NAMES = {
     "max_years_required": "Years of experience",
     "title_keywords": "Title keywords",
     "remote_regions": "Remote regions",
+    "blocked_locations": "Blocked location",
+    "blocked_location_phrases": "Location phrase",
+    "blocked_title_words": "Blocked title word",
+    "max_posting_age_days": "Posting age",
 }
 
 
