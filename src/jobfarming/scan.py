@@ -4,7 +4,6 @@ Each board is read through its job system's public API, the way career-ops'
 scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -18,11 +17,12 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming import fetch
+from jobfarming.basics import at_line, write_atomic
 from jobfarming.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
 from jobfarming.fetch import BoardFailure, Opener, one_line, patient, read_board
-from jobfarming.filters import OWN_REASON, company_key, passes_filters
+from jobfarming.filters import OWN_REASON, company_key, filter_result, passes_filters
 from jobfarming.job_systems import SYSTEMS, JobSystem, find_board
-from jobfarming.jobs import list_jobs, posting_key, saved_links, write_yaml
+from jobfarming.jobs import bad_date, list_jobs, posting_key, saved_links, write_yaml
 
 
 class ScanError(Exception):
@@ -139,13 +139,7 @@ def add_seen(root: Path, links: list[str]) -> int:
     if new:
         start = text or SEEN_HEADER
         start += "" if start.endswith("\n") else "\n"
-        temp = path.with_name(f".{path.name}.tmp")  # whole or not at all, as write_yaml
-        try:
-            temp.write_text(start + "\n".join(new) + "\n", encoding="utf-8", newline="")
-            os.replace(temp, path)
-        except OSError:
-            temp.unlink(missing_ok=True)
-            raise
+        write_atomic(path, (start + "\n".join(new) + "\n").encode("utf-8"))
     return len(new)
 
 
@@ -166,7 +160,7 @@ def _read_companies(path: Path) -> tuple[list | None, str]:
     except YAMLError as e:
         raise ScanError(_yaml_problem("data/companies.yaml", e, ENTRY_FIX)) from e
     except ValueError as e:
-        raise ScanError(_bad_date("data/companies.yaml", e)) from e
+        raise ScanError(bad_date("data/companies.yaml", e)) from e
     if companies is not None and not isinstance(companies, list):
         raise ScanError(f"data/companies.yaml should be a list of companies. {ENTRY_FIX}")
     return companies, text
@@ -193,15 +187,9 @@ def _company(entry) -> tuple[str, str, str | None]:
     return name, link, None
 
 
-def _bad_date(file: str, error: ValueError) -> str:
-    """ruamel reads `2024-02-30` as a date that can't be built."""
-    return f"{file} has a date that doesn't exist ({error}). Write dates as 2026-12-15, then run this again."
-
-
 def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
     """What is wrong in a YAML file the user edits by hand, and where to look."""
-    mark = getattr(error, "problem_mark", None)
-    where = f" at line {mark.line + 1}" if mark else ""
+    where = at_line(error)
     problem = str(getattr(error, "problem", ""))
     if "\t" in problem or "\\t" in problem:  # the parser writes the tab as `\t`
         return f"{file} has a tab{where}. YAML indents with spaces only: replace the tab with spaces."
@@ -217,7 +205,7 @@ def _load_pipeline(path: Path) -> CommentedSeq:
     except YAMLError as e:
         raise ScanError(_yaml_problem("data/pipeline.yaml", e, f"Fix it, {start_over}")) from e
     except ValueError as e:
-        raise ScanError(_bad_date("data/pipeline.yaml", e)) from e
+        raise ScanError(bad_date("data/pipeline.yaml", e)) from e
     if entries is None:
         return CommentedSeq()
     if not isinstance(entries, list):
@@ -295,8 +283,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         job = {"company": company_name, "role": posting.role, "description": posting.description, "location": posting.location,
                "posted": posting.posted}
         hits = passes_filters(job, preferences, today)[1]  # in a scan, every hit is skipped: a title without the keywords too
-        reason = " ".join(h.reason for h in hits) or None
-        return Found(posting.url, company_name, posting.role, posting.location, found, "skipped" if hits else "passed", reason, via)
+        return Found(posting.url, company_name, posting.role, posting.location, found, *filter_result(hits), via)
 
     def take(posting, company_name: str, via: str | None) -> bool:
         """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""

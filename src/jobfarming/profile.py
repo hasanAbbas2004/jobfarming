@@ -3,7 +3,6 @@
 import copy
 import io
 import json
-import os
 import re
 import textwrap
 from collections import Counter
@@ -18,6 +17,7 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 
+from jobfarming.basics import at_line, is_number, write_atomic
 from jobfarming.filters import title_word
 
 ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
@@ -239,8 +239,7 @@ def _read(path: Path, problems: list[Problem], draft: str | None = None):
         problems.append(Problem(path.name, None, f"This file has a date that doesn't exist ({e}). Write dates as 2024-02, or just 2024."))
         return None
     except YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" at line {mark.line + 1}" if mark else ""
+        where = at_line(e)
         if "\\t" in str(getattr(e, "problem", "")) or "\t" in str(getattr(e, "problem", "")):
             problems.append(Problem(path.name, None, f"This file has a tab{where}. YAML indents with spaces only: replace the tab with spaces."))
             return None
@@ -305,7 +304,7 @@ def _as_written(value) -> str | None:
     anything else, such as `- {short: yes}`, which was written as a mapping on purpose."""
     if isinstance(value, CommentedMap) and len(value) == 1 and not value.fa.flow_style():
         [(key, inner)] = value.items()
-        if isinstance(key, str) and isinstance(inner, (str, int, float)) and not isinstance(inner, bool):
+        if isinstance(key, str) and (isinstance(inner, str) or is_number(inner)):
             return f"{key}: {inner}"
     return None
 
@@ -510,7 +509,7 @@ def _write_if_valid(root: Path, path: Path, new_text: str | None, entry_id: str 
     if added:
         raise ProfileInvalid(added)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write(path, new_text.encode("utf-8"))
+    write_atomic(path, new_text.encode("utf-8"))
 
 
 def add_bullet(root: Path, entry_id: str, bullet: dict) -> str:
@@ -742,13 +741,3 @@ def _end(node) -> int:
         if last.value == "" and last.start_mark.index == last.end_mark.index:
             return key.end_mark.index
     return _end(last)
-
-
-def _write(path: Path, content: bytes) -> None:
-    """Write via a temporary file, so a crash never leaves a half-written profile file."""
-    tmp = path.with_suffix(".yaml.tmp")
-    try:
-        tmp.write_bytes(content)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)  # only still there if the rename failed

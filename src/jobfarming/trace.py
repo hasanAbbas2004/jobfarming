@@ -5,6 +5,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from jobfarming.basics import whole_words
 from jobfarming.profile import Profile
 
 
@@ -372,8 +373,7 @@ SPACE_OR_DASH = r"[\s\-‐‑‒–—]+"
 def _never_use_pattern(phrase: str) -> re.Pattern:
     """A word or phrase from `never_use`, matched whole and in any case, with any spacing or dash between its words,
     and in its plural or possessive too: `co-founder` matches "Co-Founders" and "co founder", but not "cofounder"."""
-    parts = [re.escape(p) for p in re.split(SPACE_OR_DASH, phrase.strip()) if p]
-    return re.compile(rf"(?<!\w){SPACE_OR_DASH.join(parts)}(?:['’]s|s)?(?!\w)", re.IGNORECASE)
+    return re.compile(whole_words(phrase, SPACE_OR_DASH, suffix="(?:['’]s|s)?"), re.IGNORECASE)
 
 
 def _with_never_used(result: Result, never_use: list[str]) -> Result:

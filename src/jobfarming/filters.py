@@ -13,6 +13,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 
+from jobfarming.basics import iso_day, whole_words
+
 WORD_NUMBERS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
     "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
@@ -367,6 +369,11 @@ REASONS = {
 }
 
 
+def filter_result(hits: list[FilterHit]) -> tuple[str, str | None]:
+    """A posting as the pipeline lists it, `passed` or `skipped` (a scan skips every hit), and why it was skipped."""
+    return "skipped" if hits else "passed", " ".join(h.reason for h in hits) or None
+
+
 def _hit(preference: str, job_says: str, forces_skip: bool, **said) -> FilterHit:
     return FilterHit(preference, job_says, REASONS[preference].format(**said), forces_skip)
 
@@ -401,7 +408,8 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
     hits += [hit for hit in (_blocked_location(job, preferences), _blocked_phrase(job, preferences)) if hit]
-    age = _age(job.get("posted"), today or date.today())
+    posted = iso_day(job.get("posted"))
+    age = ((today or date.today()) - posted).days if posted else None
     if age is not None and preferences.max_posting_age_days is not None and age > preferences.max_posting_age_days:
         hits.append(_hit("max_posting_age_days", job["posted"], False, days=age, limit=preferences.max_posting_age_days))
     for word in preferences.blocked_title_words:
@@ -453,19 +461,11 @@ def _blocked_phrase(job: dict, preferences) -> FilterHit | None:
     if _named(preferences.remote_regions, " ".join([text, *_location_lines(job)])):
         return None
     for phrase in preferences.blocked_location_phrases:
-        words = [re.escape(w) for w in re.split(r"[\s-]+", phrase) if w]
-        found = re.search(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", text, re.I) if words else None
+        pattern = whole_words(phrase, r"[\s-]+")
+        found = re.search(pattern, text, re.I) if pattern else None
         if found:
             return _hit("blocked_location_phrases", found.group(), False, phrase=found.group())
     return None
-
-
-def _age(posted, today: date) -> int | None:
-    """How many days ago a posting was posted (`2026-12-01`), or None when its board gives no date."""
-    try:
-        return (today - date.fromisoformat(posted)).days if isinstance(posted, str) else None
-    except ValueError:
-        return None
 
 
 def title_word(word: str) -> tuple[bool, str]:
@@ -477,8 +477,7 @@ def title_word(word: str) -> tuple[bool, str]:
 def _term(term: str, whole_word: bool = True) -> str:
     """A pattern for words written in a filter: any case and spacing, never inside another word (`Lead` isn't in "Mislead";
     `word:` aside, it is in "Leader")."""
-    words = r"\s+".join(re.escape(w) for w in term.split())
-    return rf"(?<!\w){words}" + (r"(?!\w)" if whole_word else "")
+    return whole_words(term, whole=whole_word)
 
 
 LEGAL_SUFFIXES = {

@@ -573,7 +573,7 @@ def test_an_entry_that_cannot_be_added_to_a_valid_file_says_to_add_it_by_hand(tm
 def test_a_refused_entry_is_never_written_even_for_a_moment(tmp_path, monkeypatch, add):
     valid_profile(tmp_path)
     # Another program can lock the file between two writes, so a bad entry must not need a second one to be taken out.
-    monkeypatch.setattr("jobfarming.profile.os.replace", lambda *_: pytest.fail("the file was replaced"))
+    monkeypatch.setattr("jobfarming.basics.os.replace", lambda *_: pytest.fail("the file was replaced"))
 
     with pytest.raises(ProfileInvalid):
         add(tmp_path)

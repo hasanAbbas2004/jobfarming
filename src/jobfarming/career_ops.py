@@ -4,7 +4,7 @@ to the pipeline. Profile facts and search settings are never taken from career-o
 
 import re
 import shutil
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PureWindowsPath
@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 
+from jobfarming.basics import is_number, iso_day
 from jobfarming.fetch import one_line
 from jobfarming.jobs import CAREER_OPS_SCORE, JobError, add_job, fill_state, jobs_folder, load_job, set_status, shown_status
 
@@ -68,6 +69,11 @@ def _text(path: Path) -> str | None:
         return path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         return None
+
+
+def _optional(path: Path | None) -> str | None:
+    """A file's text if there is such a file: '' when there is none, None when it isn't text."""
+    return _text(path) if path and path.is_file() else ""
 
 
 def _must_read(path: Path) -> str:
@@ -150,7 +156,7 @@ def _description(folder: Path, report: str) -> str:
     pointer = _POINTER.fullmatch(_POSTED.sub("", body, count=1))
     if pointer:
         saved = pointer.group(1).lower().endswith((".md", ".txt")) and _inside(folder, folder, pointer.group(1))  # not a PDF
-        body = ((_text(saved) or "") if saved else "").strip()
+        body = (_optional(saved) or "").strip()
     return body + "\n" if body else ""
 
 
@@ -175,13 +181,6 @@ def _score(row: dict, report: str) -> float | None:
     return score if score is not None and score <= 5 else None
 
 
-def _day(text: str) -> date | None:
-    try:
-        return date.fromisoformat(text.strip())
-    except ValueError:
-        return None
-
-
 def _number(text: str) -> int | None:
     text = text.replace("**", "").strip()
     return int(text) if text.isdigit() else None
@@ -198,7 +197,7 @@ def _ledger(tracker: Path) -> dict[int, list[tuple[date, str | None, str | None,
         return changes
     for line in _must_read(path).splitlines():
         cells = line.split("\t") + [""] * 6
-        num, day, left, to = _number(cells[0]), _day(cells[1]), cells[2].strip(), cells[3].strip()
+        num, day, left, to = _number(cells[0]), iso_day(cells[1].strip()), cells[2].strip(), cells[3].strip()
         if num is None or day is None or any(cell != "-" and not _status(cell) for cell in (left, to)):
             continue  # career-ops leaves out a line it can't read, before its undo and corrections
         timeline = changes.setdefault(num, [])
@@ -224,7 +223,7 @@ def _history(row: dict, changes: list, status: str | None, today: date) -> list[
     left first, dated the tracker's day; or, with none, the tracker's status on its day. The tracker's status has the
     last word, dated the last day career-ops records; one career-ops doesn't have (None) keeps the ledger's last one,
     or is Evaluated."""
-    day = _day(row.get("date", "")) or today
+    day = iso_day(row.get("date", "").strip()) or today
     steps = []
     if changes and changes[0][1]:
         steps.append((day, changes[0][1], ""))
@@ -327,7 +326,9 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
     report, imported_rows, reports, report_of = ImportReport(), {}, [], {}  # each job imported now, with its row; each
     # (report, job) to copy; the row each job's report comes from
     rows = _rows(_must_read(tracker))
-    inbox_links = _inbox_links(folder, rows)
+    # career-ops' scan history (link, ..., title, company) and its inbox (`- [ ] link | company | role | location`)
+    history, inbox = (_optional(folder / "data" / name) for name in ("scan-history.tsv", "pipeline.md"))
+    inbox_links = _inbox_links(inbox or "", history or "", rows)
     for row in rows:
         num = row.get("num", "").strip()
         report_file = _report(folder, tracker, row.get("report", ""))
@@ -338,7 +339,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                                           f"it has no {blank}, and a job needs one: add it in the tracker, then import again"))
             report.kept_left += [not_imported] if not_imported else []
             continue
-        report_text = (_text(report_file) or "") if report_file else ""
+        report_text = _optional(report_file) or ""
         text, url, score = _description(folder, report_text), _link(row, report_text), _score(row, report_text)
         url = url or inbox_links.get(_name_key(row))
         status = _status(row["status"])
@@ -387,34 +388,37 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         report.imported.append(Imported(num, job.slug, row["company"], row["role"], status,
                                         not text, unknown))
     _keep_files(root, folder, reports, report)
-    _seen(root, folder, report)
-    _import_search(root, folder, report, today)  # after the jobs, so a posting already imported as one isn't in the pipeline too
+    _seen(root, history, report)
+    _import_search(root, folder, inbox, report, today)  # after the jobs, so a posting already imported as one isn't in the pipeline too
     return report
 
 
-def _import_search(root: Path, folder: Path, report: ImportReport, today: date) -> None:
+@contextmanager
+def _noted(report: ImportReport, failed: str, file: str, error: type[Exception]):
+    """Note in the report, with the fix, a part of the import that failed with `error` or because `file` can't be written."""
+    try:
+        yield
+    except error as e:
+        report.notes.append(f"{failed}: {e}")
+    except OSError as e:
+        report.notes.append(f"{failed}: {_unwritable(e, file)}")
+
+
+def _import_search(root: Path, folder: Path, inbox: str | None, report: ImportReport, today: date) -> None:
     """The companies career-ops scans, its search filters (reported only) and the postings waiting in its inbox."""
     from jobfarming.scan import ScanError, add_to_pipeline, track_companies
 
     portals = _portals(folder, report)
     wanted = _companies(portals.get("tracked_companies"), report)
-    try:
+    with _noted(report, "No company was brought over", "data/companies.yaml", ScanError):
         report.companies_tracked, left, already = track_companies(root, wanted)
         report.companies_already_tracked = len(already)  # from an earlier import: only counted
         report.companies_left = left + report.companies_left
-    except ScanError as e:
-        report.notes.append(f"No company was brought over: {e}")
-    except OSError as e:
-        report.notes.append(f"No company was brought over: {_unwritable(e, 'data/companies.yaml')}")
     _feeds(root, portals.get("job_boards"), report)
     report.career_ops_filters = _search_filters(folder, portals)
-    postings = _inbox(folder, root, today, report)
-    try:
+    postings = _inbox(inbox, root, today, report)
+    with _noted(report, "The postings in career-ops' inbox weren't brought over", "data/pipeline.yaml", ScanError):
         report.inbox = add_to_pipeline(root, postings) if postings else []
-    except ScanError as e:
-        report.notes.append(f"The postings in career-ops' inbox weren't brought over: {e}")
-    except OSError as e:
-        report.notes.append(f"The postings in career-ops' inbox weren't brought over: {_unwritable(e, 'data/pipeline.yaml')}")
 
 
 # Each of career-ops' search filters the import reports, and the preference in preferences.yaml it would set. Never copied:
@@ -439,7 +443,7 @@ def _search_filters(folder: Path, portals: dict) -> list[tuple[str, str, list[st
         return value if isinstance(value, dict) else {}
 
     def words(value) -> list[str]:
-        return [str(w) for w in value if isinstance(w, (str, int, float)) and not isinstance(w, bool)] if isinstance(value, list) else []
+        return [str(w) for w in value if isinstance(w, str) or is_number(w)] if isinstance(value, list) else []
 
     title, where, eligible = (block(portals.get(key)) for key in ("title_filter", "location_filter", "country_eligibility_filter"))
     profile = _career_profile(folder)
@@ -455,13 +459,13 @@ def _search_filters(folder: Path, portals: dict) -> list[tuple[str, str, list[st
         "eligibility phrases that keep one": words(eligible.get("inclusive")),
     }
     age = portals.get("max_posting_age_days")
-    if isinstance(age, (int, float)) and not isinstance(age, bool) and age > 0:
+    if is_number(age) and age > 0:
         found["oldest posting, in days"] = [str(age)]
     experience = block(portals.get("experience_filter"))
     if experience.get("enabled") is True:
         years = experience.get("years", block(profile.get("candidate")).get("years_of_experience"))
         stretch = experience.get("stretch_years", 1)  # career-ops' default
-        mine = years if isinstance(years, (int, float)) and not isinstance(years, bool) else "your years (not found in config/profile.yml)"
+        mine = years if is_number(years) else "your years (not found in config/profile.yml)"
         found["years of experience"] = [f"{mine}, plus {stretch} to stretch"]
     return [(name, FILTER_FIELDS[name], value) for name, value in found.items() if value]
 
@@ -469,36 +473,34 @@ def _search_filters(folder: Path, portals: dict) -> list[tuple[str, str, list[st
 def _career_profile(folder: Path) -> dict:
     """career-ops' config/profile.yml, read only for the user's years of experience and country; {} when it can't be read."""
     path = folder / "config" / "profile.yml"
-    text = _text(path) if path.is_file() else None
+    return (_yaml_dict(path) if path.is_file() else None) or {}
+
+
+def _yaml_dict(path: Path) -> dict | None:
+    """A career-ops YAML file's fields, or None when it can't be read as fields (not UTF-8, not YAML, or a list)."""
+    text = _text(path)
     try:
-        profile = YAML(typ="safe").load(text) if text else None
+        data = YAML(typ="safe").load(text) if text is not None else None
     except (YAMLError, ValueError):
-        return {}
-    return profile if isinstance(profile, dict) else {}
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _feeds(root: Path, entries, report: ImportReport) -> None:
     """Read each job feed career-ops has turned on, if jobfarming reads it; the rest go in the report, with why."""
     from jobfarming.feeds import FEEDS, FeedError, add_feed, feed_id
 
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict) or entry.get("enabled") is False or not isinstance(entry.get("name"), str):
-            continue
-        name = one_line(entry["name"])
-        fid = feed_id(entry.get("provider") or "") or feed_id(name)
-        if fid is None or entry.get("provider") is not None and feed_id(entry["provider"]) != fid:  # a provider with settings of its own, such as startup.jobs
-            report.feeds_left.append((name, "jobfarming can't read that job feed yet"))
-            continue
-        try:
-            added = add_feed(root, fid)[1]
-        except FeedError as e:
-            report.notes.append(f"No job feed was brought over: {e}")
-            return
-        except OSError as e:
-            report.notes.append(f"No job feed was brought over: {_unwritable(e, 'data/feeds.yaml')}")
-            return
-        if added:
-            report.feeds_tracked.append(FEEDS[fid].name)
+    with _noted(report, "No job feed was brought over", "data/feeds.yaml", FeedError):  # and none after it
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or entry.get("enabled") is False or not isinstance(entry.get("name"), str):
+                continue
+            name = one_line(entry["name"])
+            fid = feed_id(entry.get("provider") or "") or feed_id(name)
+            if fid is None or entry.get("provider") is not None and feed_id(entry["provider"]) != fid:  # a provider with settings of its own, such as startup.jobs
+                report.feeds_left.append((name, "jobfarming can't read that job feed yet"))
+                continue
+            if add_feed(root, fid)[1]:
+                report.feeds_tracked.append(FEEDS[fid].name)
 
 
 def _unwritable(error: OSError, file: str) -> str:
@@ -526,12 +528,8 @@ def _portals(folder: Path, report: ImportReport) -> dict:
     path = folder / "portals.yml"
     if not path.is_file():
         return {}
-    text = _text(path)
-    try:
-        portals = YAML(typ="safe").load(text) if text is not None else None
-    except (YAMLError, ValueError):
-        portals = None
-    if not isinstance(portals, dict):
+    portals = _yaml_dict(path)
+    if portals is None:
         report.notes.append("career-ops' portals.yml isn't valid YAML, so no company was brought over: fix it, then import again.")
         return {}
     return portals
@@ -564,8 +562,13 @@ def _companies(entries, report: ImportReport) -> list[tuple[str, str]]:
     return wanted
 
 
-_WAITING = re.compile(r"^- \[ \] (https?://\S+)(.*)$")
-_PROCESSED = re.compile(r"^- \[[xX]\] (https?://\S+)(.*)$")  # evaluated: a waiting one may be another posting
+# A posting in career-ops' inbox: waiting (`- [ ]`), or evaluated (`- [x]`), when a waiting one may be another posting.
+_INBOX_LINE = re.compile(r"^- \[([ xX])\] (https?://\S+)(.*)$")
+
+
+def _inbox_lines(inbox: str, waiting: bool) -> list[re.Match]:
+    """The inbox's lines still waiting, or with `waiting` False, those evaluated: each its box, link and the rest."""
+    return [m for line in inbox.splitlines() if (m := _INBOX_LINE.match(line.strip())) and (m[1] == " ") == waiting]
 
 
 def _name_key(row: dict):
@@ -574,7 +577,7 @@ def _name_key(row: dict):
     return same_job(row.get("company"), row.get("role"))
 
 
-def _inbox_links(folder: Path, rows: list[dict]) -> dict:
+def _inbox_links(inbox: str, history: str, rows: list[dict]) -> dict:
     """The link career-ops gives each company and role, in its inbox (`- [x] link | company | role`) or its scan history
     (data/scan-history.tsv: link, ..., title, company), when it gives one posting only and the tracker has one row for
     it: a link that might be another posting's is never guessed."""
@@ -583,14 +586,10 @@ def _inbox_links(folder: Path, rows: list[dict]) -> dict:
     from jobfarming.jobs import posting_key
 
     found_at = []  # (link, company, role)
-    path = folder / "data" / "pipeline.md"
-    text = (_text(path) or "") if path.is_file() else ""
-    for found in (m for line in text.splitlines() if (m := _PROCESSED.match(line.strip()))):
-        cells = [one_line(cell) for cell in found.group(2).split("|")[1:]] + ["", ""]
-        found_at.append((found.group(1), cells[0], cells[1]))
-    path = folder / "data" / "scan-history.tsv"
-    text = (_text(path) or "") if path.is_file() else ""
-    found_at += [(cells[0].strip(), cells[4], cells[3]) for line in text.splitlines() if len(cells := line.split("\t")) > 4]
+    for found in _inbox_lines(inbox, waiting=False):
+        cells = [one_line(cell) for cell in found[3].split("|")[1:]] + ["", ""]
+        found_at.append((found[2], cells[0], cells[1]))
+    found_at += [(cells[0].strip(), cells[4], cells[3]) for line in history.splitlines() if len(cells := line.split("\t")) > 4]
     links: dict = {}
     for link, company, role in found_at:
         key = _name_key({"company": one_line(company), "role": one_line(role)})
@@ -600,40 +599,33 @@ def _inbox_links(folder: Path, rows: list[dict]) -> dict:
     return {key: next(iter(found.values())) for key, found in links.items() if len(found) == 1 and in_rows[key] == 1}
 
 
-def _seen(root: Path, folder: Path, report: ImportReport) -> None:
-    """Keep the postings career-ops' scans had found (its data/scan-history.tsv) as seen, so a scan never lists them as new."""
+def _seen(root: Path, text: str | None, report: ImportReport) -> None:
+    """Keep the postings career-ops' scans had found (`text`, its data/scan-history.tsv) as seen, so a scan never lists them
+    as new."""
     from jobfarming.scan import ScanError, add_seen
 
-    path = folder / "data" / "scan-history.tsv"
-    if not path.is_file():
+    if text == "":
         return
-    text = _text(path)
     if text is None:
         report.notes.append("career-ops' data/scan-history.tsv isn't saved as UTF-8, so the postings its scans had found may come "
                             "back as new: save it as UTF-8, then import again.")
         return
     links = [cells[0].strip() for line in text.splitlines() if (cells := line.split("\t"))[0].strip().startswith(("https://", "http://"))]
-    try:
+    with _noted(report, "The postings career-ops' scans had found weren't brought over", "data/seen.txt", ScanError):
         report.seen = add_seen(root, links)
-    except ScanError as e:
-        report.notes.append(f"The postings career-ops' scans had found weren't brought over: {e}")
-    except OSError as e:
-        report.notes.append(f"The postings career-ops' scans had found weren't brought over: {_unwritable(e, 'data/seen.txt')}")
 
 
-def _inbox(folder: Path, root: Path, today: date, report: ImportReport) -> list:
-    """The postings still waiting in career-ops' inbox (`- [ ] link | company | role | location`), checked by the search filters."""
-    from jobfarming.filters import passes_filters
+def _inbox(text: str | None, root: Path, today: date, report: ImportReport) -> list:
+    """The postings still waiting in career-ops' inbox (`text`, its data/pipeline.md), checked by the search filters."""
+    from jobfarming.filters import filter_result, passes_filters
     from jobfarming.profile import ProfileInvalid, load_profile
     from jobfarming.scan import Found
 
-    path = folder / "data" / "pipeline.md"
-    text = _text(path) if path.is_file() else ""
     if text is None:
         report.notes.append("career-ops' data/pipeline.md isn't saved as UTF-8, so its postings weren't brought over: save it as UTF-8, "
                             "then import again.")
         return []
-    waiting = [m for line in text.splitlines() if (m := _WAITING.match(line.strip()))]
+    waiting = _inbox_lines(text, waiting=True)
     if not waiting:
         return []
     try:
@@ -644,15 +636,14 @@ def _inbox(folder: Path, root: Path, today: date, report: ImportReport) -> list:
         return []
     postings = []
     for found in waiting:
-        cells = [one_line(cell) for cell in found.group(2).split("|")[1:]] + ["", "", ""]
+        cells = [one_line(cell) for cell in found[3].split("|")[1:]] + ["", "", ""]
         company, role = cells[0], cells[1]
         location = cells[2] if cells[2] and not cells[2].lower().startswith("posted:") else None
         if not company or not role:
-            report.inbox_left.append(found.group(1))
+            report.inbox_left.append(found[2])
             continue
         hits = passes_filters({"company": company, "role": role, "description": ""}, preferences)[1]
-        postings.append(Found(found.group(1), company, role, location, today.isoformat(), "skipped" if hits else "passed",
-                              " ".join(h.reason for h in hits) or None))
+        postings.append(Found(found[2], company, role, location, today.isoformat(), *filter_result(hits)))
     return postings
 
 

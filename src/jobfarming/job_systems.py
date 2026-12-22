@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlsplit
 
+from jobfarming.basics import is_number
+
 
 @dataclass(frozen=True)
 class Closed:
@@ -104,8 +106,9 @@ class JobSystem:
         raise NotImplementedError
 
     def refused(self, status: int, body: bytes) -> Closed | Unreadable | None:
-        """What an answer other than 200 says about a posting; None when it says nothing about it."""
-        return None
+        """What an answer other than 200 says about a posting; None when it says nothing about it. Unless a system says
+        otherwise, a posting it doesn't have (404 or 410) was taken down."""
+        return self.gone(status) if status in (404, 410) else None
 
     def parse(self, body: bytes):
         return json.loads(body.decode("utf-8"))
@@ -159,7 +162,7 @@ def posted_day(value) -> str | None:
     """The day in UTC (2026-12-01) of a time as a job system writes it: ISO (`2026-12-01T10:00:00Z`, `2026-12-01 10:00:00
     UTC`), milliseconds since 1970 (Lever) or an RSS date (Teamtailor). None for anything else: no date is never too old."""
     try:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if is_number(value):
             moment = datetime.fromtimestamp(value / 1000, UTC)
         elif isinstance(value, str) and value.strip():
             text = re.sub(r"\s*UTC$", "+00:00", value.strip())
@@ -207,9 +210,6 @@ class Greenhouse(JobSystem):
             name = next((value for key, value in query if key == "for"), "")
         board_host = "job-boards.eu.greenhouse.io" if ".eu." in host else "job-boards.greenhouse.io"
         return BoardAt(f"https://{board_host}/{name}", f"{self.api}/{name}/jobs?content=true", name)
-
-    def refused(self, status, body):
-        return self.gone(status) if status in (404, 410) else None
 
     def read(self, posting, job_id, now):
         if posting.get("application_deadline"):
@@ -333,9 +333,6 @@ class Recruitee(Subdomain):
     def board(self, host, path, query):
         return BoardAt(f"https://{host}", f"https://{host}/api/offers/", self.company(host))
 
-    def refused(self, status, body):
-        return self.gone(status) if status in (404, 410) else None
-
     def read(self, data, job_id, now):
         offer = data["offer"]
         if offer.get("status", "published") != "published":
@@ -448,9 +445,6 @@ class Workable(JobSystem):
     def board(self, host, path, query):
         name = "" if _first(path) == "j" else _first(path)
         return BoardAt(f"https://{host}/{name}", f"https://{host}/api/v1/widget/accounts/{name}?details=true", name)
-
-    def refused(self, status, body):
-        return self.gone(status) if status in (404, 410) else None
 
     def read(self, posting, job_id, now):
         if posting["state"] != "published":
@@ -735,9 +729,6 @@ class Breezy(Subdomain):
     def board(self, host, path, query):
         return BoardAt(f"https://{host}", f"https://{host}/json", self.company(host))
 
-    def refused(self, status, body):
-        return self.gone(status) if status in (404, 410) else None
-
     def parse(self, body):
         text = body.decode("utf-8")
         return json.loads(text) if text.lstrip().startswith("[") else text  # a board is JSON, a posting its page
@@ -797,7 +788,7 @@ class Gem(JobSystem):
 
     def read(self, posting, job_id, now):
         teams = [d.get("name") for d in posting.get("departments") or [] if isinstance(d, dict) and d.get("name")]
-        model = {"remote": "Remote", "hybrid": "Hybrid", "in_office": "On-site"}.get(posting.get("location_type"))
+        model = {"remote": WORK_MODELS["remote"], "hybrid": WORK_MODELS["hybrid"], "in_office": WORK_MODELS["onsite"]}.get(posting.get("location_type"))
         meta = {"Location": (posting.get("location") or {}).get("name"), "Team": ", ".join(teams), "Work model": model}
         return Read(posting["title"], None, html_to_text(posting.get("content") or ""), meta, posted=posted_day(posting.get("first_published_at")))
 

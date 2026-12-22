@@ -16,6 +16,7 @@ from ruamel.yaml.error import CommentMark, YAMLError
 from ruamel.yaml.scalarstring import LiteralScalarString
 from ruamel.yaml.tokens import CommentToken
 
+from jobfarming.basics import at_line, is_number, write_atomic
 from jobfarming.job_systems import find_posting, greenhouse_key
 
 
@@ -87,7 +88,7 @@ def find_by_link(root: Path, url) -> Job | None:
     """The saved job whose link names the same posting as `url`, if there is one."""
     key = posting_key(url)
     if key:
-        for state in sorted(jobs_folder(root).glob("*/state.yaml")):
+        for state in _state_files(root):
             if posting_key(_saved_url(state.parent)) == key:
                 return Job(state.parent.name, state.parent, created=False)
     return None
@@ -95,7 +96,7 @@ def find_by_link(root: Path, url) -> Job | None:
 
 def saved_links(root: Path) -> list:
     """The link of every saved job that has one, as saved."""
-    return [link for state in sorted(jobs_folder(root).glob("*/state.yaml")) if (link := _saved_url(state.parent))]
+    return [link for state in _state_files(root) if (link := _saved_url(state.parent))]
 
 
 def find_job(root: Path, job: str) -> Path:
@@ -119,8 +120,13 @@ def find_job(root: Path, job: str) -> Path:
     return folder
 
 
+def _state_files(root: Path) -> list[Path]:
+    """The state file of every saved job, in order."""
+    return sorted(jobs_folder(root).glob("*/state.yaml"))
+
+
 def _saved_names(root: Path) -> list[str]:
-    return sorted(p.parent.name for p in jobs_folder(root).glob("*/state.yaml"))
+    return sorted(p.parent.name for p in _state_files(root))
 
 
 def _words_of(name: str) -> list[str]:
@@ -185,7 +191,8 @@ _TRACKING = re.compile(r"utm_.*|gh_src|lever-(source|origin)|trk|trackingid", re
 _MAYBE_TRACKING = re.compile(r"ref|source|src", re.IGNORECASE)  # `ref=linkedin` is tracking, `ref=101` names the job
 
 
-def _tells_jobs_apart(key: str, value: str) -> bool:
+def tells_jobs_apart(key: str, value: str) -> bool:
+    """Whether a link's query parameter names the job, rather than where the link was found (`utm_source`)."""
     return not _TRACKING.fullmatch(key) and not (_MAYBE_TRACKING.fullmatch(key) and not re.search(r"\d", value))
 
 
@@ -210,7 +217,7 @@ def posting_key(url) -> str:
     gh_jid = dict(query).get("gh_jid", "")
     if re.fullmatch(r"[0-9]+", gh_jid):
         return greenhouse_key(gh_jid)
-    kept = sorted((k, v) for k, v in query if _tells_jobs_apart(k, v))
+    kept = sorted((k, v) for k, v in query if tells_jobs_apart(k, v))
     route = f"#{parts.fragment}" if parts.fragment.startswith(("/", "!")) else ""  # a one-page site's address for the job
     return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "") + route
 
@@ -241,12 +248,10 @@ def load_job(folder: Path) -> dict:
     except OSError as e:
         raise JobError(f"Can't read {path} ({e.strerror}). Close it if it's open in another program, then run this again.") from e
     except YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise JobError(f"{path} isn't valid YAML{where}. Undo your last change to it: look there and at the lines above for a quote or bracket "
+        raise JobError(f"{path} isn't valid YAML{at_line(e)}. Undo your last change to it: look there and at the lines above for a quote or bracket "
                        "left open, or text with a colon that needs quotes around it. Your documents in the folder are fine.") from e
     except ValueError as e:  # ruamel reads `2026-13-45` as a date that can't be built
-        raise JobError(f"{path} has a date that doesn't exist ({e}). Write dates as 2026-12-15, then run this again.") from e
+        raise JobError(bad_date(path, e)) from e
     if not isinstance(state, dict):
         raise JobError(f"{path} isn't a job's state file: it should hold lines such as `company: ...` and `role: ...`. Write those two back. "
                        "Your documents in the folder are fine.")
@@ -300,6 +305,11 @@ def _iso_date(value) -> str | None:
         return None
 
 
+def bad_date(file, error: ValueError) -> str:
+    """ruamel reads `2026-13-45` as a date that can't be built."""
+    return f"{file} has a date that doesn't exist ({error}). Write dates as 2026-12-15, then run this again."
+
+
 def _write_state(folder: Path, state: dict) -> None:
     write_yaml(Path(folder) / "state.yaml", state)
 
@@ -310,13 +320,7 @@ def write_yaml(path: Path, data) -> None:
     YAML().dump(data, out)
     if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
         raise PermissionError(errno.EACCES, "the file is read-only", str(path))
-    temp = path.with_name(f".{path.name}.tmp")
-    try:
-        temp.write_text(out.getvalue(), encoding="utf-8")
-        os.replace(temp, path)
-    except OSError:
-        temp.unlink(missing_ok=True)
-        raise
+    write_atomic(path, out.getvalue().replace("\n", os.linesep).encode("utf-8"))
 
 
 def record_output(folder: Path, name: str, done: bool = True, verdict: str | None = None) -> None:
@@ -439,7 +443,7 @@ def shown_status(state: dict) -> str | None:
 def list_jobs(root: Path) -> list[JobSummary]:
     """Every saved job, by folder name. Reads only: a status worked out for an old job is shown, never written."""
     rows = []
-    for path in sorted(jobs_folder(root).glob("*/state.yaml")):
+    for path in _state_files(root):
         folder = path.parent
         try:
             state = load_job(folder)
@@ -453,7 +457,7 @@ def list_jobs(root: Path) -> list[JobSummary]:
         set_on = [e["date"] for e in state.get("history") or [] if _status_name(e["status"]) == status]
         changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
         score = state.get(CAREER_OPS_SCORE)
-        score = float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None
+        score = float(score) if is_number(score) else None
         rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed, score=score))
     return rows
 

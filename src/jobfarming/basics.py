@@ -1,0 +1,43 @@
+"""Small helpers several modules share. It imports nothing from jobfarming, so any module may use it."""
+
+import os
+import re
+from datetime import date
+from pathlib import Path
+
+
+def is_number(value) -> bool:
+    """Whether a value read from YAML or JSON is a number: True and False are not."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def iso_day(text) -> date | None:
+    """The day a text such as `2026-12-01` names, or None."""
+    try:
+        return date.fromisoformat(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+
+
+def whole_words(phrase: str, between: str = r"\s+", suffix: str = "", whole: bool = True) -> str:
+    """A pattern for the words of a phrase however they are spaced (`between` splits the phrase, and matches what may
+    separate them on the page), never starting inside a word, and with `whole`, never ending inside one either. `suffix`
+    may follow the last word, such as a plural's `s`. '' for a phrase with no words."""
+    words = [re.escape(w) for w in re.split(between, phrase) if w]
+    return rf"(?<!\w){between.join(words)}{suffix}" + (r"(?!\w)" if whole else "") if words else ""
+
+
+def at_line(error) -> str:
+    """Where a YAML error is, ` at line 3`, or '' when the parser doesn't say."""
+    mark = getattr(error, "problem_mark", None)
+    return f" at line {mark.line + 1}" if mark else ""
+
+
+def write_atomic(path: Path, content: bytes) -> None:
+    """Write a file whole or not at all, through a temporary file: a crash or a full disk mid-write leaves the old file as it was."""
+    temp = path.with_name(f".{path.name}.tmp")
+    try:
+        temp.write_bytes(content)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)  # only still there if the write or the rename failed

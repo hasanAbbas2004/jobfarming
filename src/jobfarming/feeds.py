@@ -16,7 +16,7 @@ from ruamel.yaml.comments import CommentedSeq
 
 from jobfarming.fetch import Board, BoardFailure, Opener, TooLarge, open_board
 from jobfarming.job_systems import Posting, html_to_text, one_line
-from jobfarming.jobs import _tells_jobs_apart, write_yaml
+from jobfarming.jobs import tells_jobs_apart, write_yaml
 
 
 class FeedError(Exception):
@@ -116,7 +116,7 @@ def _link(feed: Feed, link) -> str | None:
     if parts.scheme.lower() not in ("https", "http") or parts.username or parts.password or parts.port or \
             host not in (feed.host, f"www.{feed.host}") or one_line(link) != link:
         return None
-    kept = [piece for piece in parts.query.split("&") if piece and _tells_jobs_apart(*unquote_plus(piece).partition("=")[::2])]
+    kept = [piece for piece in parts.query.split("&") if piece and tells_jobs_apart(*unquote_plus(piece).partition("=")[::2])]
     return parts._replace(scheme="https", netloc=host, query="&".join(kept)).geturl()  # without tracking, such as utm_source
 
 
