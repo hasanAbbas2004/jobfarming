@@ -18,6 +18,8 @@ Every file in `data/profile/` (the only source of facts), the job's `fit.json` a
 
 **The user's writing rules.** Follow every rule in `writing_rules` in `data/profile/preferences.yaml`, if it has any (such as "Never call me a founder" or "Keep it short and plain"). A rule can decide what to leave out, what to put first and how to word it. It never adds a fact: the facts rule always wins. If a rule can't be kept (it needs a fact the profile doesn't have, or two rules clash), keep the facts, and when you hand over, name the rule and say why it wasn't kept.
 
+**Words never to use.** No line, heading, label or title may use a word or phrase in `never_use` in `data/profile/preferences.yaml` (a client's name, a title the user doesn't use), even when the entry it cites holds it: the trace check fails any line that does, in any case and as a plural or possessive. Word the fact without it ("Founding engineer" can't replace "Co-Founder" unless the profile says it; leave the title out, or use another of the role's titles). If a fact can't be told without the word, leave it out and say so at hand-over.
+
 ## 4. Write `data/jobs/<folder>/cover.json`
 
 ```json

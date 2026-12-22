@@ -2044,6 +2044,26 @@ def test_log_refuses_a_writing_rule_that_isnt_one_line_of_text(tmp_path, monkeyp
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
 
 
+def test_log_adds_a_word_never_to_use_to_preferences_and_shows_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, {"never_use": "Co-Founder"}) == 0
+    assert capsys.readouterr().out == ("[OK] Saved in preferences.yaml, under `never_use`: Co-Founder\n"
+                                       "No CV, cover letter or application answer may use it from now on: the trace check fails any line that does.\n")
+    assert load_profile(root).preferences.never_use == ["Co-Founder"]
+
+
+@pytest.mark.parametrize("logged", [{"never_use": "--"}, {"never_use": ["Co-Founder"]}, {"never_use": "x", "writing_rule": "y"}])
+def test_log_refuses_a_word_never_to_use_that_isnt_one_word_or_phrase(tmp_path, monkeypatch, capsys, logged):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, logged) == 1
+    assert capsys.readouterr().out.startswith("[FAIL]")
+    assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
 def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_left_where_they_are(tmp_path, monkeypatch, capsys):
     from test_career_ops import sent
 

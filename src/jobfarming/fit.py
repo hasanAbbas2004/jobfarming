@@ -56,7 +56,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
     def fail(where: str, node, *why: str):
         found.append((where, Result(Line(str(node)), "fail", list(why))))
 
-    preferences = profile.preferences.model_dump(exclude={"writing_rules"}) if profile.preferences else {}  # a style rule rules out no job
+    preferences = profile.preferences.model_dump(exclude={"writing_rules", "never_use"}) if profile.preferences else {}  # a style rule rules out no job
     set_preferences = [name for name, value in preferences.items() if value not in (None, [], "")]
     filtered = passes_filters({**job, "description": description}, profile.preferences)[1] if job is not None else []
     # The filter's own words count as the job's: a description saved as markup is quoted as the filter read it.
@@ -102,7 +102,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
     elif "preferences" in line.cites and profile.preferences is None:
         fail("reason", line.text, "cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only.")
     else:
-        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences.model_copy(update={"writing_rules": []})}, common=" ".join(VERDICTS))))
+        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences.model_copy(update={"writing_rules": [], "never_use": []})}, common=" ".join(VERDICTS))))
 
     return found
 

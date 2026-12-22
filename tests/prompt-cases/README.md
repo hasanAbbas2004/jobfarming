@@ -5,7 +5,7 @@ For contributors, not a feature. The prompts in `.claude/skills/jobfarming/promp
 | Case | Profession | Verdict | What it is for |
 |---|---|---|---|
 | `backend-engineer` | Engineering | Go | Gaps only in nice-to-haves; a skill with no proof is a gap |
-| `account-executive` | Sales | Maybe | A must-have is a gap; the posting hides an instruction to the AI |
+| `account-executive` | Sales | Maybe | A must-have is a gap; the posting hides an instruction to the AI; a client's name is in `never_use` |
 | `product-manager` | Product | Skip | Two deal-breakers; the profile has a story |
 
 Each folder holds a `profile/`, the posting (`job.txt`) and `expected.yaml`.

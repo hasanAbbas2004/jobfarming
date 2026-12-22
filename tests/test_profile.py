@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_writing_rule, load_profile, validate
+from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_never_use, add_writing_rule, load_profile, validate
 
 EXPERIENCE = """\
 - id: saynt
@@ -385,6 +385,7 @@ def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path
 
 
 WRITING_RULE = "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
+NEVER_USE = "write each word or phrase as one line of up to 100 characters, like `- Co-Founder`."
 YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
 
 
@@ -401,6 +402,10 @@ YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3
     ("writing_rules: Keep it short\n", "write a list, like `writing_rules: [first, second]`."),
     ("writing_rules:\n  - {short: yes}\n", WRITING_RULE),
     ("writing_rules:\n  - ''\n", WRITING_RULE),
+    ("never_use: Initech\n", "write a list, like `never_use: [first, second]`."),
+    ("never_use:\n  - ''\n", NEVER_USE),
+    ("never_use:\n  - '--'\n", NEVER_USE),
+    ("never_use:\n  - {Initech: client}\n", NEVER_USE),
 ])
 def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
     valid_profile(tmp_path)
@@ -756,4 +761,26 @@ def test_a_writing_rule_longer_than_the_profile_check_allows_is_refused_and_noth
         add_writing_rule(tmp_path, "x" * 501)
 
     assert e.value.problems[0].message.endswith(WRITING_RULE)
+    assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+def test_a_never_use_phrase_is_added_after_the_others_and_every_other_character_is_kept(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path) / "preferences.yaml"
+    path.write_bytes(PREFERENCES.replace("\n", "\r\n").encode("utf-8"))
+
+    add_never_use(tmp_path, "Co-Founder")
+
+    assert path.read_bytes().decode("utf-8") == (PREFERENCES + 'never_use:\n  - "Co-Founder"\n').replace("\n", "\r\n")
+    assert load_profile(tmp_path).preferences.never_use == ["Co-Founder"]
+
+
+@pytest.mark.parametrize("phrase", ["", "  ", "two\nlines"])
+def test_an_empty_or_multi_line_never_use_phrase_is_refused_and_nothing_is_written(tmp_path, phrase):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="one word or phrase on one line"):
+        add_never_use(tmp_path, phrase)
+
     assert path.read_text(encoding="utf-8") == PREFERENCES

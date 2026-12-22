@@ -54,6 +54,8 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Your writing rules.** Tell Claude how you want your documents written ("keep the summary to two sentences", "cover letters: three short paragraphs", "never call me a founder") and it saves each rule in `data/profile/preferences.yaml`. Every CV, cover letter and application answer follows them after that. A rule can change wording and what is left out, never the facts.
 
+**Words never to use.** Tell Claude a word or phrase no document may use (a client's name, a title you don't use: "never use the name Bluth", "never call me Co-Founder") and it saves it in `never_use` in `data/profile/preferences.yaml`. This one is checked: a CV, cover letter or answer that uses it fails the trace check, even where your profile says it.
+
 **Search filters.** Set these in `data/profile/preferences.yaml`, or ask Claude to. A company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. See [the profile format](docs/profile-format.md).
 
 **Where you stand.** When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no"). It is recorded with the day. Ask "where do my applications stand?" for one line per job with its verdict and status.

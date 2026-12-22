@@ -579,3 +579,66 @@ def test_a_valid_line_where_application_answers_would_not_print_it_fails(tmp_pat
     document = {"answers": [{"question": "Why?", "answer": [line], "note": line}], "summary": line}
 
     assert {where for where, r in check_document(document, profile(tmp_path)) if r.status == "fail"} == {"answers[0].note", "summary"}
+
+
+NEVER_USE = "never_use: [Co-Founder, Initech]\n"
+FOUNDER = EXPERIENCE.replace("[Senior Engineer, Tech Lead]", "[Co-Founder, Tech Lead]")
+
+
+def test_a_line_using_a_word_from_never_use_fails_even_when_its_cited_entry_holds_it(tmp_path):
+    document = {"sections": [{"heading": "Experience", "items": [
+        {"title": {"text": "co-founder, Acme Corp", "cites": ["acme"]}},
+        {"title": {"text": "Tech Lead, Acme Corp", "cites": ["acme"]}},
+    ]}]}
+
+    failed = [(where, r.reasons) for where, r in check_document(document, profile(tmp_path, experience=FOUNDER, preferences=NEVER_USE))
+              if r.status == "fail"]
+
+    assert failed == [("sections[0].items[0].title", [
+        "uses `co-founder`, which your preferences say a document must never use (`never_use`). Reword it, or remove "
+        "`Co-Founder` from `never_use` in preferences.yaml."])]
+
+
+@pytest.mark.parametrize("text, used", [
+    ("Initech's billing service", "Initech's"),
+    ("Two CO FOUNDERS", "CO FOUNDERS"),
+    ("Co–Founder", "Co–Founder"),
+])
+def test_a_never_use_word_is_found_in_any_case_spacing_dash_plural_or_possessive(tmp_path, text, used):
+    document = {"paragraphs": [{"text": text, "cites": []}]}
+
+    [(_, result)] = check_document(document, profile(tmp_path, preferences=NEVER_USE), letter=True)
+
+    assert result.status == "fail" and result.reasons[-1].startswith(f"uses `{used}`")
+
+
+@pytest.mark.parametrize("text", ["Initechnology", "cofounder", "Founder"])
+def test_a_never_use_word_inside_another_word_or_only_part_of_a_phrase_passes(tmp_path, text):
+    document = {"paragraphs": [{"text": "I'd welcome the chance to talk about " + text.lower(), "cites": []}]}
+
+    [(_, result)] = check_document(document, profile(tmp_path, preferences=NEVER_USE), letter=True)
+
+    assert result.status == "unchecked"
+
+
+def test_a_heading_or_label_using_a_never_use_word_fails(tmp_path):
+    skills = "# Initech tools\n- {id: python, name: Python}\n"
+    document = {"sections": [{"heading": "Experience", "items": [{"title": "Initech tools", "text": {"text": "Python", "cites": ["python"]}}]}]}
+
+    failed = [where for where, r in check_document(document, profile(tmp_path, skills=skills, preferences=NEVER_USE)) if r.status == "fail"]
+
+    assert failed == ["sections[0].items[0].title"]
+
+
+def test_an_application_answer_using_a_never_use_word_fails(tmp_path):
+    document = {"answers": [{"question": "Why Initech?", "answer": [{"text": "Led a team at Initech", "cites": ["job"]}]}]}
+
+    [(where, result)] = check_document(document, profile(tmp_path, preferences=NEVER_USE), {"job": "Initech\nEngineer"})
+
+    assert where == "answers[0].answer[0]" and result.reasons == [
+        "uses `Initech`, which your preferences say a document must never use (`never_use`). Reword it, or remove "
+        "`Initech` from `never_use` in preferences.yaml."]
+
+
+def test_a_profile_entry_holding_a_never_use_word_is_still_valid(tmp_path):
+    assert profile(tmp_path, experience=FOUNDER, preferences=NEVER_USE).get("acme").titles[0] == "Co-Founder"
