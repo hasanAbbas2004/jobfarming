@@ -155,6 +155,28 @@ _Avoid_: practice session, simulation
 The output of one mock interview: each question with the user's answer, what went well, what to fix and, where the profile backs one, a better answer.
 _Avoid_: transcript, scorecard
 
+### The app
+
+**App**:
+The localhost app started with `uv run jobfarming app`, working on the same `data/` as the chat. It is one of two ways to use jobfarming; the `/jobfarming` skill is the other.
+_Avoid_: dashboard, UI (too broad), web app (it never leaves the user's machine)
+
+**Task**:
+One background run of the user's Claude Code for judgment work (reading a CV, writing a master CV), kept as a folder in `data/app/tasks/` with its status: waiting, running, needs you, done, failed or stopped.
+_Avoid_: job (a job is a posting the user saved), run (one task may take two runs when it asks questions)
+
+**App mode**:
+How a prompt behaves when run by the app instead of in the chat: where it would ask the user, it writes the question to its task's folder and stops, and continues once the answers are there.
+_Avoid_: headless mode (Claude Code's name for how it is started, not how the prompt behaves)
+
+**Onboarding**:
+The app's first-run flow that builds the profile: start, upload CV, questions, review, skills, preferences, done.
+_Avoid_: setup (that is `jobfarming setup`), wizard
+
+**Dismissed**:
+A posting in the pipeline the user marked "Not for me": hidden from the list, never deleted, and kept as dismissed by later scans.
+_Avoid_: rejected (a status the company gives), discarded (a status for a saved job), deleted
+
 ### Trust
 
 **Line**:

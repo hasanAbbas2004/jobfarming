@@ -1,0 +1,9 @@
+# A localhost app, with Claude Code running in the background
+
+jobfarming gets a localhost app, started with `uv run jobfarming app`, for people who want to find a job without working in a chat. It reads and writes the same `data/` folder through the same Python modules as the CLI, so the app and `/jobfarming` can be used side by side. Everything that needs no judgment runs in Python. Everything that needs judgment runs the existing prompts through the user's own Claude Code, started headless (`claude -p`) in the repo with only the tools each task needs, and every line it writes passes the same trace check before the app shows it as ready.
+
+This reverses part of ADR 0001, which rejected "a localhost page backed by headless `claude -p` runs" to avoid building and maintaining a UI layer. That cost is now accepted: the chat alone doesn't serve people who don't use Claude Code daily. The rest of ADR 0001 still holds in the first version: jobfarming calls no AI API and needs no API key, and nobody's data goes to a service they didn't choose. API keys for two or three other providers are planned for a later version; adding them will need its own ADR, since ADR 0001 rejected other providers because free models invented facts, and the trace check is what would have to make that safe.
+
+The server is plain Python with plain HTML, CSS and a little JavaScript, so users still need only `uv`: no Node, no build step. It listens on 127.0.0.1 only and refuses requests that don't carry the token it prints when it starts, so a web page open in the same browser can't use it.
+
+Considered: a React front end (needs Node to build, or built files in git); API keys in the first version (providers not yet chosen, and the prompts assume Claude Code's tools); keeping the chat as the only interface (the status quo, which doesn't reach the people this is for).

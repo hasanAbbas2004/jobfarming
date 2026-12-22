@@ -19,7 +19,7 @@
 
 ## Architecture
 - **The LLM is Claude Code.** jobfarming makes no API calls of its own.
-- **No user interface.** Everything runs inside a Claude Code session. Commands are the only interface, since users need Claude Code anyway.
+- **A localhost app beside the chat (decided 2026-12-22, ADR 0003).** It replaces "no user interface". `uv run jobfarming app` serves plain pages from Python (no Node), over the same `data/` and modules as the CLI, so the app and `/jobfarming` work side by side. Judgment work runs the same prompts through the user's Claude Code, headless in the background. API keys for other providers come in a later version, with their own ADR. Module specs: `docs/app/`.
 - Files on disk are the only source of truth. Prompts live in Markdown files.
 - Language: Python, for the parts that need code.
 - Prerequisites: Claude Code and `uv`. One-command setup, `uv run setup`, installs dependencies and Chromium, creates `data/` from templates and runs a self-check. The README gives the setup steps and a basic check that everything works.
@@ -110,7 +110,6 @@ These were cut from v1 to keep it lean, but they are planned. Revisit them first
 - Profile improvement: guided prompts to add more detail and write stories.
 - Scheduled scans.
 - A pipeline board (application tracking itself is now planned: slice 3 of the career-ops port).
-- A localhost page or other user interface.
 - Cross-platform polish.
 - Stricter security against prompt injection.
 - Languages other than English.
