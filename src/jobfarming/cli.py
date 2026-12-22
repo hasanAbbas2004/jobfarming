@@ -535,7 +535,8 @@ def _jobs(root: Path) -> int:
         return 0
     readable = [r for r in rows if r.problem is None]
     table = [("Job", "Company", "Role", "Verdict", "Status", "Changed")]
-    table += [(r.slug, r.company, r.role, r.verdict or "-", r.status or "-", r.changed or "-") for r in readable]
+    table += [(r.slug, _cut(r.company, 30), _cut(r.role, 40), r.verdict or (f"{r.score:.1f}/5 career-ops" if r.score is not None else "-"),
+               r.status or "-", r.changed or "-") for r in readable]
     widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
     for row in table:
         print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
@@ -543,6 +544,11 @@ def _jobs(root: Path) -> int:
         if r.problem is not None:
             print(f"[FAIL] {r.slug}: {r.problem}")
     return 0 if len(readable) == len(rows) else 1
+
+
+def _cut(name: str, most: int) -> str:
+    """A name cut to fit its column: the job's own name, the first, is always whole."""
+    return name if len(name) <= most else name[:most - 3].rstrip() + "..."
 
 
 def _filters(root: Path, job: str) -> int:

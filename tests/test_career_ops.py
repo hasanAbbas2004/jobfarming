@@ -140,7 +140,8 @@ def test_a_job_the_user_already_saved_keeps_its_own_files_as_they_are(root, care
         "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
              "run `uv run jobfarming status acme-backend-engineer Applied` to match")]
     after = {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name}
-    link = ("url: https://job-boards.greenhouse.io/acme/jobs/1001" + os.linesep).encode()  # it had none: the only change to it
+    link = f"url: https://job-boards.greenhouse.io/acme/jobs/1001{os.linesep}career_ops_score: 4.2{os.linesep}".encode()  # it had
+    # neither: the only change to it
     assert {path: after.get(path) for path in before} == {path: data + (link if path.name == "state.yaml" else b"")
                                                          for path, data in before.items()}  # career-ops' files are added
     assert {path.name for path in after.keys() - before.keys()} == {"career-ops-report.md"}
@@ -963,3 +964,27 @@ def test_the_postings_career_ops_scans_had_found_are_kept_as_seen(root, career_o
     assert report.seen == 2
     assert import_career_ops(root, career_ops, today=TODAY).seen == 0
     assert (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines() == lines
+
+
+# career-ops' scores (#70).
+
+def test_each_job_keeps_career_ops_score(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "acme-backend-engineer")["career_ops_score"] == 4.2
+    assert state(root, "hooli-product-manager")["career_ops_score"] == 2.0
+    assert "career_ops_score" not in state(root, "umbrella-ml-engineer")  # N/A
+
+
+def test_a_job_imported_before_scores_were_kept_gains_its_score_and_one_already_there_stays(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+    path = jobs_folder(root) / "acme-backend-engineer" / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("career_ops_score: 4.2\n", ""), encoding="utf-8")
+    globex = jobs_folder(root) / "globex-data-engineer" / "state.yaml"
+    globex.write_text(globex.read_text(encoding="utf-8").replace("career_ops_score: 3.1", "career_ops_score: 3.5  # mine"), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert path.read_text(encoding="utf-8") == before + "career_ops_score: 4.2\n"
+    assert "career_ops_score: 3.5  # mine" in globex.read_text(encoding="utf-8")

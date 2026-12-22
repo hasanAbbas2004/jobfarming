@@ -56,7 +56,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Search filters.** Set these in `data/profile/preferences.yaml`, or ask Claude to. A company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. See [the profile format](docs/profile-format.md).
 
-**Where you stand.** When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no"). It is recorded with the day. Ask "where do my applications stand?" for one line per job with its verdict and status.
+**Where you stand.** When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no"). It is recorded with the day. Ask "where do my applications stand?" for one line per job with its verdict and status; a job imported from career-ops shows its career-ops score until it has a fit report.
 
 **Is it still open?** Ask "is the Globex job still open?". It says closed only when the job system says so for certain. Otherwise the answer is unknown, which is common for a Lever or SmartRecruiters job that was taken down, and for a Teamtailor job when the company shows its jobs on its own domain. A Breezy HR job also reads as closed if the company changes its Breezy address, since Breezy answers both the same way: open its link to be sure.
 

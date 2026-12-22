@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from ruamel.yaml import YAML, YAMLError
 
 from jobfarming.fetch import one_line
-from jobfarming.jobs import JobError, add_job, jobs_folder, load_job, set_status, shown_status
+from jobfarming.jobs import JobError, add_job, fill_state, jobs_folder, load_job, set_status, shown_status
 
 
 class CareerOpsError(Exception):
@@ -162,6 +162,18 @@ def _link(row: dict, report: str) -> str | None:
         return cell
     found = _URL.search(report)
     return found.group(1) if found else None
+
+
+SCORE = "career_ops_score"  # in a job's state.yaml: the score out of 5 career-ops gave it
+_SCORE = re.compile(r"(\d(?:\.\d+)?)\s*/\s*5\b")
+_REPORT_SCORE = re.compile(r"^\*\*Score:\*\*\s*(\d(?:\.\d+)?)\s*/\s*5\b", re.MULTILINE)
+
+
+def _score(row: dict, report: str) -> float | None:
+    """career-ops' score out of 5 for the row (`4.2/5`): the tracker's Score column, or its report's Score line."""
+    found = _SCORE.match(row.get("score", "").replace("**", "").strip()) or _REPORT_SCORE.search(report)
+    score = float(found.group(1)) if found else None
+    return score if score is not None and score <= 5 else None
 
 
 def _day(text: str) -> date | None:
@@ -326,7 +338,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
             report.kept_left += [not_imported] if not_imported else []
             continue
         report_text = (_text(report_file) or "") if report_file else ""
-        text, url = _description(folder, report_text), _link(row, report_text)
+        text, url, score = _description(folder, report_text), _link(row, report_text), _score(row, report_text)
         url = url or inbox_links.get(_name_key(row))
         status = _status(row["status"])
         unknown = None if status else row["status"]
@@ -354,6 +366,9 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                                                f"`uv run jobfarming status {job.slug} {status}`"))
             continue
         if not job.created:
+            if score is not None:  # a job imported before scores were kept gains its own
+                with suppress(JobError):
+                    fill_state(job.folder, SCORE, score)
             why = _already_saved(job, status)
             report.skipped.append(Skipped(num, row["company"], row["role"], why, plain=why == f"already saved as {job.slug}"))
             continue
@@ -362,6 +377,8 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                 if i == 0:
                     note = " ".join(part for part in (_import_note(row, not text, unknown, status), note) if part)
                 set_status(job.folder, name, note or None, today=day)
+            if score is not None:
+                fill_state(job.folder, SCORE, score)
         except BaseException:  # a job saved without its history would be skipped by the next import, never completed
             _remove_new(job.folder, had)
             raise

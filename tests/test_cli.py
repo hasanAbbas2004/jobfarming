@@ -835,6 +835,25 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
     assert state.read_bytes() == before
 
 
+def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_cuts_long_names(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    job = add_job(root, "Initech", "Developer", "text\n", today=date(2026, 12, 9))
+    (job.folder / "state.yaml").write_text((job.folder / "state.yaml").read_text(encoding="utf-8") + "career_ops_score: 4\n",
+                                           encoding="utf-8")
+    add_job(root, "Globex", "Senior Staff Software Engineer, Payments Infrastructure", "text\n", today=date(2026, 12, 1))
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out == (
+        "Job                                                            Company  Role                                      Verdict           Status  Changed\n"
+        "globex-senior-staff-software-engineer-payments-infrastructure  Globex   Senior Staff Software Engineer, Payme...  -                 -       2026-12-01\n"
+        "initech-developer                                              Initech  Developer                                 4.0/5 career-ops  -       2026-12-09\n"
+    )
+
+
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
     from datetime import date
 
