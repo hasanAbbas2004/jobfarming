@@ -31,6 +31,31 @@ def _report(root: Path) -> int:
     return 1 if failed else 0
 
 
+def _n(n: int, one: str, many: str | None = None) -> str:
+    """A count with its noun: `1 company`, `2 companies`."""
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def _verb(n: int, one: str, many: str) -> str:
+    """The word that goes with a count: `was` for one, `were` for any other."""
+    return one if n == 1 else many
+
+
+def _cant_write(e: OSError, default) -> str:
+    return f"[FAIL] Can't write {e.filename or default} ({e.strerror}). Close it if it's open in another program, then run this again."
+
+
+def _read_only(what: str) -> str:
+    """A file that can't be read or written, with the fix: `what` is what couldn't be done, and why."""
+    return f"[FAIL] Can't {what}. It may be read-only, or open in another program: make it writable or close it, then run this again."
+
+
+def _print_problems(problems) -> None:
+    for p in problems:
+        where = f"{p.file} > {p.entry}" if p.entry else p.file
+        print(f"[FAIL] {where}: {p.message}")
+
+
 NO_PROFILE = "No profile yet. In Claude Code, type `/jobfarming import` and give Claude your CV."
 
 
@@ -42,9 +67,7 @@ def _validate(root: Path) -> int:
         print(NO_PROFILE)
         return 0
     problems = validate(root)
-    for p in problems:
-        where = f"{p.file} > {p.entry}" if p.entry else p.file
-        print(f"[FAIL] {where}: {p.message}")
+    _print_problems(problems)
     if problems:
         print(f"{len(problems)} problem(s) in {profile_folder(root)}.")
         return 1
@@ -188,6 +211,19 @@ def _as_rendered(out: Path) -> Path:
     return out.with_name(f".{out.name}.rendered")
 
 
+def _write_page(out: Path, page: str) -> None:
+    """Write a rendered page or text, with this system's line breaks."""
+    _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
+
+
+def _publish(out: Path, page: str | None) -> None:
+    """Write the page in place of the last one, or with None, remove the last one: it no longer matches."""
+    if page is None:
+        _clear(out)
+    else:
+        _write_page(out, page)
+
+
 def _write_output(out: Path, content: bytes) -> None:
     """Write a rendered file in place of the last one, keeping a version the user changed."""
     _clear(out)
@@ -291,13 +327,13 @@ def _render(root: Path, file: str) -> int:
             rendered = render_cv(document, profile.contact)
         if kind != "answers":
             _clear(out.with_suffix(".pdf"))  # first, so that whatever fails next, no outdated PDF is left to send
-        _write_output(out, rendered.replace("\n", os.linesep).encode("utf-8"))
+        _write_page(out, rendered)
         if job:
             record_output(out.parent, name)
         if kind != "answers":
             return _print_pdf(rendered, out)
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(_cant_write(e, out))
         return 1
     print(f"Written to {out}")
     if kind == "answers":
@@ -487,8 +523,7 @@ def _check_open(root: Path, job: str) -> int:
     try:
         record_check(folder, isinstance(found, Open))
     except (OSError, JobError) as e:
-        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). It may be read-only, or open in another program: "
-              "make it writable or close it, then run this again.")
+        print(_read_only(f"write {folder / 'state.yaml'} ({e})"))
         return 1
     print("[OPEN] The job is still open." if isinstance(found, Open) else f"[CLOSED] {found.reason}")
     return 0
@@ -514,8 +549,7 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
         print(f"[FAIL] {e}")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't write {folder / 'state.yaml'} ({e}). It may be read-only, or open in another program: "
-              "make it writable or close it, then run this again.")
+        print(_read_only(f"write {folder / 'state.yaml'} ({e})"))
         return 1
     if not changed:
         since = next((e["date"] for e in reversed(state.get("history") or []) if str(e["status"]).lower() == name.lower()), None)
@@ -551,30 +585,52 @@ def _cut(name: str, most: int) -> str:
     return name if len(name) <= most else name[:most - 3].rstrip() + "..."
 
 
+def _open_job(root: Path, job: str, read, missing: str, unreadable: str):
+    """The job's folder followed by what `read(folder)` returns, or None after printing what's wrong and its fix:
+    `missing` for a file that isn't there, `unreadable` (with `{folder}` and `{e}`) for one that can't be read."""
+    from jobfarming.jobs import JobError, find_job
+    from jobfarming.profile import ProfileInvalid
+
+    folder = None
+    try:
+        folder = find_job(root, job)
+        return folder, *read(folder)
+    except FileNotFoundError as e:
+        print(f"[FAIL] {e.filename} doesn't exist. {missing}")
+    except JobError as e:
+        print(f"[FAIL] {e}")
+    except ProfileInvalid as e:
+        print(_profile_invalid(e))
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"[FAIL] Can't read the job's {unreadable.format(folder=folder, e=e)}")
+    return None
+
+
+def _description(folder: Path) -> str:
+    return (folder / "description.txt").read_text(encoding="utf-8")
+
+
+def _bytes_if_there(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
+
+
+JOB_FILES_UNREADABLE = ("files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as "
+                        "UTF-8 text.")
+
+
 def _filters(root: Path, job: str) -> int:
     import json
 
     from jobfarming.filters import passes_filters
-    from jobfarming.jobs import JobError, find_job, load_job
-    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.jobs import load_job
+    from jobfarming.profile import load_profile
 
-    try:
-        folder = find_job(root, job)
-        state = load_job(folder)
-        description = (folder / "description.txt").read_text(encoding="utf-8")
-        profile = load_profile(root)
-    except JobError as e:
-        print(f"[FAIL] {e}")
+    opened = _open_job(root, job, lambda folder: (load_job(folder), _description(folder), load_profile(root)),
+                       "Add the job again with add-job, pasting its description.",
+                       "description in {folder} ({e}). Keep description.txt as UTF-8 text.")
+    if opened is None:
         return 1
-    except ProfileInvalid as e:
-        print(_profile_invalid(e))
-        return 1
-    except FileNotFoundError as e:
-        print(f"[FAIL] {e.filename} doesn't exist. Add the job again with add-job, pasting its description.")
-        return 1
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"[FAIL] Can't read the job's description in {folder} ({e}). Keep description.txt as UTF-8 text.")
-        return 1
+    _, state, description, profile = opened
     _, hits = passes_filters({**state, "description": description}, profile.preferences)
     for hit in hits:
         if hit.forces_skip:
@@ -588,31 +644,18 @@ def _filters(root: Path, job: str) -> int:
 
 
 def _fit(root: Path, job: str) -> int:
-
     from jobfarming.filters import passes_filters
     from jobfarming.fit import check_fit
-    from jobfarming.jobs import FIT_REPORT, JobError, find_job, load_job, record_output
-    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.jobs import FIT_REPORT, load_job, record_output
+    from jobfarming.profile import load_profile
     from jobfarming.render import render_fit_report
 
-    try:
-        folder = find_job(root, job)
-        report_bytes = (folder / "fit.json").read_bytes()
-        description = (folder / "description.txt").read_text(encoding="utf-8")
-        state = load_job(folder)
-        profile = load_profile(root)
-    except FileNotFoundError as e:
-        print(f"[FAIL] {e.filename} doesn't exist. Add the job with `add-job` and write its fit.json first.")
+    opened = _open_job(root, job, lambda folder: ((folder / "fit.json").read_bytes(), _description(folder), load_job(folder),
+                                                  load_profile(root)),
+                       "Add the job with `add-job` and write its fit.json first.", JOB_FILES_UNREADABLE)
+    if opened is None:
         return 1
-    except JobError as e:
-        print(f"[FAIL] {e}")
-        return 1
-    except ProfileInvalid as e:
-        print(_profile_invalid(e))
-        return 1
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"[FAIL] Can't read the job's files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as UTF-8 text.")
-        return 1
+    folder, report_bytes, description, state, profile = opened
     _, hits = passes_filters({**state, "description": description}, profile.preferences)
     for hit in hits:
         if not hit.forces_skip:
@@ -634,14 +677,13 @@ def _fit(root: Path, job: str) -> int:
             print(f"[FAIL] Not rendered{removed}: fix the problems above in fit.json, then run this again.")
         else:
             reasons = {h.preference: h.reason for h in hits}
-            page = render_fit_report(report, state["company"], state["role"], state.get("url"), reasons)
-            _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
+            _write_page(out, render_fit_report(report, state["company"], state["role"], state.get("url"), reasons))
             passed = True
         record_output(folder, FIT_REPORT, done=passed, verdict=report["verdict"] if passed else None)
         if not passed:
             _clear(out)  # an old report would no longer match fit.json
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(_cant_write(e, out))
         return 1
     if not passed:
         return 1
@@ -661,30 +703,17 @@ def _json_object(content: bytes | None) -> dict | None:
 def _prep(root: Path, job: str) -> int:
     from jobfarming.filters import passes_filters
     from jobfarming.fit import check_requirements
-    from jobfarming.jobs import JobError, find_job, load_job, record_output
+    from jobfarming.jobs import load_job, record_output
     from jobfarming.prep import check_prep
-    from jobfarming.profile import ProfileInvalid, load_profile
+    from jobfarming.profile import load_profile
     from jobfarming.render import render_prep
 
-    try:
-        folder = find_job(root, job)
-        state = load_job(folder)
-        profile = load_profile(root)
-        description = (folder / "description.txt").read_text(encoding="utf-8")
-        report_bytes = (folder / "fit.json").read_bytes() if (folder / "fit.json").exists() else None
-        prep_bytes = (folder / "prep.json").read_bytes() if (folder / "prep.json").exists() else None
-    except FileNotFoundError as e:
-        print(f"[FAIL] {e.filename} doesn't exist. Save the job's description there again as text, then run this again.")
+    opened = _open_job(root, job, lambda folder: (load_job(folder), load_profile(root), _description(folder),
+                                                  _bytes_if_there(folder / "fit.json"), _bytes_if_there(folder / "prep.json")),
+                       "Save the job's description there again as text, then run this again.", JOB_FILES_UNREADABLE)
+    if opened is None:
         return 1
-    except JobError as e:
-        print(f"[FAIL] {e}")
-        return 1
-    except ProfileInvalid as e:
-        print(_profile_invalid(e))
-        return 1
-    except (OSError, UnicodeDecodeError) as e:
-        print(f"[FAIL] Can't read the job's files in {folder} ({e}). Close them if they're open in another program, and keep description.txt as UTF-8 text.")
-        return 1
+    folder, state, profile, description, report_bytes, prep_bytes = opened
     out, document = folder / "prep.html", None
     report = _json_object(report_bytes)
     if report_bytes is None:
@@ -705,14 +734,11 @@ def _prep(root: Path, job: str) -> int:
             print("[FAIL] Not rendered: fix the problems above in prep.json, then run this again.")
             document = None
     passed = document is not None
-    try:
-        if passed:
-            _write_output(out, render_prep(document, state["company"], state["role"]).replace("\n", os.linesep).encode("utf-8"))
-        else:
-            _clear(out)  # an old page may no longer match the profile, the fit report or prep.json
+    try:  # an old page may no longer match the profile, the fit report or prep.json
+        _publish(out, render_prep(document, state["company"], state["role"]) if passed else None)
         record_output(folder, "prep", done=passed)
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(_cant_write(e, out))
         return 1
     if passed:
         # Only a warning: the user may already have the interview. One the fit report lists, they have seen.
@@ -732,7 +758,7 @@ LOG_SHAPE = ('a JSON object: {"under": the ID of a role, project or education en
 
 
 def _log(root: Path, file: str) -> int:
-    from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, entry_yaml, validate
+    from jobfarming.profile import LOGGED_PREFERENCES, ProfileInvalid, add_bullet, add_entry, entry_yaml, validate
 
     path = _user_path(root, file)
     try:
@@ -740,7 +766,7 @@ def _log(root: Path, file: str) -> int:
     except OSError as e:
         print(f"[FAIL] Can't read {file} ({e.strerror}). Write the entry to a file first, as {LOG_SHAPE}.")
         return 1
-    if logged and ("writing_rule" in logged or "never_use" in logged):
+    if logged and any(key in logged for key in LOGGED_PREFERENCES):
         return _log_preference(root, file, logged)
     place = [logged.get(key) for key in ("under", "section") if key in logged] if logged else []
     if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
@@ -750,16 +776,14 @@ def _log(root: Path, file: str) -> int:
     try:
         section = (add_bullet if under else add_entry)(root, place[0], logged["entry"])
     except ProfileInvalid as e:
-        for p in e.problems:
-            where = f"{p.file} > {p.entry}" if p.entry else p.file
-            print(f"[FAIL] {where}: {p.message}")
+        _print_problems(e.problems)
         print("Nothing was saved.")
         return 1
     except ValueError as e:
         print(f"[FAIL] {e} Nothing was saved.")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or 'the profile'} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(_cant_write(e, "the profile"))
         return 1
     where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
     print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
@@ -768,25 +792,18 @@ def _log(root: Path, file: str) -> int:
     return 0
 
 
-# What `log` may add to preferences: the key in the logged file, the field in preferences.yaml, and what it then does.
-LOGGED_PREFERENCES = {
-    "writing_rule": ("writing_rules", "Every CV, cover letter and application answer from now on follows it."),
-    "never_use": ("never_use", "No CV, cover letter or application answer may use it from now on: the trace check fails any line that does."),
-}
-
-
 def _log_preference(root: Path, file: str, logged: dict) -> int:
     from jobfarming.fetch import one_line
-    from jobfarming.profile import AlreadyThere, ProfileInvalid, add_never_use, add_writing_rule
+    from jobfarming.profile import LOGGED_PREFERENCES, AlreadyThere, ProfileInvalid
 
     key = next(k for k in LOGGED_PREFERENCES if k in logged)
     value = logged[key]
     if len(logged) != 1 or not isinstance(value, str):
         print(f"[FAIL] {file} should hold {LOG_SHAPE}.")
         return 1
-    field, effect = LOGGED_PREFERENCES[key]
+    field, add, effect = LOGGED_PREFERENCES[key]
     try:
-        (add_writing_rule if key == "writing_rule" else add_never_use)(root, value)
+        saved = add(root, value)
     except ProfileInvalid as e:
         for p in e.problems:
             print(f"[FAIL] {p.file}: {p.message}")
@@ -799,9 +816,9 @@ def _log_preference(root: Path, file: str, logged: dict) -> int:
         print(f"[FAIL] {e} Nothing was saved.")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or 'the profile'} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(_cant_write(e, "the profile"))
         return 1
-    print(f"[OK] Saved in preferences.yaml, under `{field}`: {one_line(value.strip() if key == 'never_use' else value)}\n{effect}")
+    print(f"[OK] Saved in preferences.yaml, under `{field}`: {one_line(saved)}\n{effect}")
     return 0
 
 
@@ -869,14 +886,10 @@ def _mock(root: Path, file: str) -> int:
         print(f"[FAIL] Not rendered: fix the problems above in {path.name}, then run this again.")
         document = None
     try:
-        if document is not None:
-            page = render_mock(document, state["company"], state["role"], named[1])
-            _write_output(out, page.replace("\n", os.linesep).encode("utf-8"))
-        else:
-            _clear(out)
+        _publish(out, render_mock(document, state["company"], state["role"], named[1]) if document is not None else None)
         record_output(folder, "mock", done=any(MOCK_FILE.fullmatch(p.with_suffix(".json").name) for p in folder.glob("mock-*.html")))
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or out} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        print(_cant_write(e, out))
         return 1
     if document is None:
         return 1
@@ -893,8 +906,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
         print(f"[FAIL] {e}")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or 'data/companies.yaml'} ({e.strerror}). Close it if it's open in another program, "
-              "then run this again.")
+        print(_cant_write(e, "data/companies.yaml"))
         return 1
     if isinstance(tracked, BoardFailure):
         print(f"[FAIL] {tracked.message} Nothing was saved.")
@@ -902,7 +914,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     if tracked.postings is None:
         print(f"[OK] {tracked.name} is already tracked ({tracked.link}); nothing was changed.")
         return 0
-    count = f"{tracked.postings} open posting{'s' if tracked.postings != 1 else ''}"
+    count = _n(tracked.postings, "open posting")
     then = ("If the company is hiring, its jobs may have moved to another job system: check its careers page, and track that "
             "board instead." if tracked.postings == 0 else "Run `uv run jobfarming scan` to add the new ones to your pipeline.")
     print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. {then}")
@@ -918,8 +930,7 @@ def _add_feed(root: Path, name: str) -> int:
         print(f"[FAIL] {e}")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't write {e.filename or 'data/feeds.yaml'} ({e.strerror}). Close it if it's open in another program, "
-              "then run this again.")
+        print(_cant_write(e, "data/feeds.yaml"))
         return 1
     feed = FEEDS[fid]
     if not added:
@@ -943,8 +954,7 @@ def _scan(root: Path) -> int:
         print(_profile_invalid(e))
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't read or write {e.filename or 'the data folder'} ({e.strerror}). It may be read-only, or open in another "
-              "program: make it writable or close it, then run this again.")
+        print(_read_only(f"read or write {e.filename or 'the data folder'} ({e.strerror})"))
         return 1
     for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):
         for found in postings:  # the skipped ones only as a count: their reasons are in the pipeline
@@ -957,20 +967,24 @@ def _scan(root: Path) -> int:
     for company, message in report.failed:
         print(f"[FAIL] {company}: {message}")
     if report.added:
-        passed = sum(f.filter == "passed" for f in report.added)
-        skipped = len(report.added) - passed
-        print(f"{len(report.added)} new posting{'s' if len(report.added) != 1 else ''}: {passed} passed your search filters, and "
-              f"{skipped} {'was' if skipped == 1 else 'were'} skipped by them (each with its reason in data/pipeline.yaml).")
+        passed, skipped = _split(report.added)
+        print(f"{_n(len(report.added), 'new posting')}: {passed} passed your search filters, and "
+              f"{skipped} {_verb(skipped, 'was', 'were')} skipped by them (each with its reason in data/pipeline.yaml).")
     elif report.failed and not report.read:
         print("No board or feed could be read, so nothing was added.")
     else:
         print("No new postings since your last scan.")
     if report.rechecked:
-        passed = sum(f.filter == "passed" for f in report.rechecked)
-        skipped = len(report.rechecked) - passed
-        print(f"Postings found earlier, checked again with your search filters: {passed} {'passes' if passed == 1 else 'pass'} now, and "
-              f"{skipped} {'is' if skipped == 1 else 'are'} skipped now (each with its reason in data/pipeline.yaml).")
+        passed, skipped = _split(report.rechecked)
+        print(f"Postings found earlier, checked again with your search filters: {passed} {_verb(passed, 'passes', 'pass')} now, and "
+              f"{skipped} {_verb(skipped, 'is', 'are')} skipped now (each with its reason in data/pipeline.yaml).")
     return 1 if report.failed else 0
+
+
+def _split(found: list) -> tuple[int, int]:
+    """How many of the postings passed the search filters, and how many were skipped."""
+    passed = sum(f.filter == "passed" for f in found)
+    return passed, len(found) - passed
 
 
 def _import_career_ops(root: Path, path: str) -> int:
@@ -983,15 +997,13 @@ def _import_career_ops(root: Path, path: str) -> int:
         print(f"[FAIL] {e}")
         return 1
     except OSError as e:
-        print(f"[FAIL] Can't read or write {e.filename or 'a file'} ({e.strerror}). It may be read-only, or open in another "
-              "program: make it writable or close it, then run this again. The jobs imported so far are kept, and a second "
-              "import skips them.")
+        print(_read_only(f"read or write {e.filename or 'a file'} ({e.strerror})")
+              + " The jobs imported so far are kept, and a second import skips them.")
         return 1
-    for job in report.imported:
-        name = f"{one_line(job.company)}: {one_line(job.role)}"
+    named = [(job, f"{one_line(job.company)}: {one_line(job.role)}") for job in report.imported]
+    for job, name in named:
         print(f"[NEW] {name} ({job.status}) as {job.slug}")
-    for job in report.imported:
-        name = f"{one_line(job.company)}: {one_line(job.role)}"
+    for job, name in named:
         if job.no_text:
             print(f"[NOTE] {name} has no posting text: paste it into data/jobs/{job.slug}/description.txt before its fit report.")
         if job.unknown_status:
@@ -1002,21 +1014,21 @@ def _import_career_ops(root: Path, path: str) -> int:
             print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
     plain = sum(row.plain for row in report.skipped)
     if plain:
-        print(f"[SKIP] {plain} row{'s were' if plain != 1 else ' was'} already saved as jobs, by an earlier import or by you: "
-              f"{'each' if plain != 1 else 'it'} was left as it was.")
+        print(f"[SKIP] {_n(plain, 'row')} {_verb(plain, 'was', 'were')} already saved as jobs, by an earlier import or by you: "
+              f"{_verb(plain, 'it', 'each')} was left as it was.")
     if report.links_added:
         n = len(report.links_added)
-        print(f"[LINK] {n} job{'s' if n != 1 else ''} saved without a link now {'have their' if n != 1 else 'has its'} posting's "
+        print(f"[LINK] {_n(n, 'job')} saved without a link now {_verb(n, 'has its', 'have their')} posting's "
               f"link from career-ops: {', '.join(report.links_added)}.")
     if report.seen:
-        print(f"[SEEN] {report.seen} posting{'s' if report.seen != 1 else ''} career-ops' scans had found {'are' if report.seen != 1 else 'is'} "
+        print(f"[SEEN] {_n(report.seen, 'posting')} career-ops' scans had found {_verb(report.seen, 'is', 'are')} "
               "in data/seen.txt: a scan won't list them as new.")
     _print_kept(report)
     _print_search(report)
-    summary = f"Imported {len(report.imported)} application{'s' if len(report.imported) != 1 else ''} from career-ops"
+    summary = f"Imported {_n(len(report.imported), 'application')} from career-ops"
     if report.skipped:
         rows = len(report.skipped)
-        summary += f"; {rows} row{'s were' if rows != 1 else ' was'} skipped (above)"
+        summary += f"; {_n(rows, 'row')} {_verb(rows, 'was', 'were')} skipped (above)"
     print(summary + ".")
     return 0
 
@@ -1030,8 +1042,7 @@ def _print_kept(report) -> None:
         for slug, name in report.kept:
             by_job.setdefault(slug, []).append(one_line(name))
         jobs = ", ".join(f"{slug} ({', '.join(names)})" for slug, names in by_job.items())
-        n = len(report.kept)
-        print(f"[KEPT] {n} file{'s' if n != 1 else ''} from career-ops copied into job folders: {jobs}.")
+        print(f"[KEPT] {_n(len(report.kept), 'file')} from career-ops copied into job folders: {jobs}.")
     for where, why in report.kept_left:
         print(f"[LEFT] {one_line(where)}: {one_line(why)}. Copy it into the job's folder by hand, or keep it somewhere else "
               "before career-ops is removed.")
@@ -1044,25 +1055,25 @@ def _print_search(report) -> None:
     tracked = report.companies_tracked
     if tracked:
         names = ", ".join(one_line(name) for name in tracked)
-        print(f"[TRACK] Now tracking {len(tracked)} compan{'ies' if len(tracked) != 1 else 'y'} career-ops scans: {names}. "
+        print(f"[TRACK] Now tracking {_n(len(tracked), 'company', 'companies')} career-ops scans: {names}. "
               "`uv run jobfarming scan` reads their boards.")
     for name, why in report.companies_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")
     if report.feeds_tracked:
         n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
-        print(f"[TRACK] Now reading {n} job feed{'s' if n != 1 else ''} career-ops reads: {names}. `uv run jobfarming scan` reads "
-              f"{'them' if n != 1 else 'it'} after the boards.")
+        print(f"[TRACK] Now reading {_n(n, 'job feed')} career-ops reads: {names}. `uv run jobfarming scan` reads "
+              f"{_verb(n, 'it', 'them')} after the boards.")
     for name, why in report.feeds_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")
     if report.companies_disabled:
         n = report.companies_disabled
-        print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} turned off in career-ops {'were' if n != 1 else 'was'} left out.")
+        print(f"[NOTE] {_n(n, 'company', 'companies')} turned off in career-ops {_verb(n, 'was', 'were')} left out.")
     if report.companies_already_tracked:
         n = report.companies_already_tracked
-        print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} career-ops scans {'were' if n != 1 else 'was'} already tracked.")
+        print(f"[NOTE] {_n(n, 'company', 'companies')} career-ops scans {_verb(n, 'was', 'were')} already tracked.")
     if report.inbox:
-        n, passed = len(report.inbox), sum(p.filter == "passed" for p in report.inbox)
-        print(f"[PIPELINE] {n} posting{'s' if n != 1 else ''} waiting in career-ops' inbox {'were' if n != 1 else 'was'} added to "
+        n, (passed, _) = len(report.inbox), _split(report.inbox)
+        print(f"[PIPELINE] {_n(n, 'posting')} waiting in career-ops' inbox {_verb(n, 'was', 'were')} added to "
               f"data/pipeline.yaml; {passed} passed your search filters. `/jobfarming scan` shows them.")
     for link in report.inbox_left:
         print(f"[LEFT] {one_line(link)}: waiting in career-ops' inbox with no company or role, so it isn't in the pipeline. "
@@ -1155,43 +1166,30 @@ def main(argv: list[str] | None = None) -> int:
 
         if not install_chromium():
             print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again.")
-    if args.command == "validate":
-        return _validate(root)
-    if args.command == "log":
-        return _log(root, args.file)
-    if args.command == "thin":
-        return _thin(root)
-    if args.command == "trace":
-        return _trace(root, args.file)
-    if args.command == "render":
-        return _render(root, args.file)
-    if args.command == "check-import":
-        return _check_import(root)
-    if args.command == "add-job":
-        return _add_job(root, args.company, args.role, args.description_file, args.url, args.names_file, args.link)
-    if args.command == "fit":
-        return _fit(root, args.job)
-    if args.command == "prep":
-        return _prep(root, args.job)
-    if args.command == "mock":
-        return _mock(root, args.file)
-    if args.command == "check-open":
-        return _check_open(root, args.job)
-    if args.command == "status":
-        return _status(root, args.job, args.status, args.note, args.note_file)
-    if args.command == "jobs":
-        return _jobs(root)
-    if args.command == "filters":
-        return _filters(root, args.job)
-    if args.command == "scan":
-        return _scan(root)
-    if args.command == "add-feed":
-        return _add_feed(root, args.name)
-    if args.command == "add-company":
-        return _add_company(root, args.link, args.name)
-    if args.command == "import-career-ops":
-        return _import_career_ops(root, args.path)
-    return _report(root)
+    run = COMMANDS.get(args.command)  # setup and doctor end with the health check
+    return run(root, args) if run else _report(root)
+
+
+COMMANDS = {
+    "validate": lambda root, args: _validate(root),
+    "log": lambda root, args: _log(root, args.file),
+    "thin": lambda root, args: _thin(root),
+    "trace": lambda root, args: _trace(root, args.file),
+    "render": lambda root, args: _render(root, args.file),
+    "check-import": lambda root, args: _check_import(root),
+    "add-job": lambda root, args: _add_job(root, args.company, args.role, args.description_file, args.url, args.names_file, args.link),
+    "fit": lambda root, args: _fit(root, args.job),
+    "prep": lambda root, args: _prep(root, args.job),
+    "mock": lambda root, args: _mock(root, args.file),
+    "check-open": lambda root, args: _check_open(root, args.job),
+    "status": lambda root, args: _status(root, args.job, args.status, args.note, args.note_file),
+    "jobs": lambda root, args: _jobs(root),
+    "filters": lambda root, args: _filters(root, args.job),
+    "scan": lambda root, args: _scan(root),
+    "add-feed": lambda root, args: _add_feed(root, args.name),
+    "add-company": lambda root, args: _add_company(root, args.link, args.name),
+    "import-career-ops": lambda root, args: _import_career_ops(root, args.path),
+}
 
 
 if __name__ == "__main__":

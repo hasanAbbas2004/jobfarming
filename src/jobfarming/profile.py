@@ -533,20 +533,32 @@ def add_bullet(root: Path, entry_id: str, bullet: dict) -> str:
 LINE_BREAKS = "\n\r\x85\u2028\u2029"  # every character YAML reads as the end of a line
 
 
-def add_writing_rule(root: Path, rule: str) -> None:
+def add_writing_rule(root: Path, rule: str) -> str:
     """Add one of the user's writing rules after the others in preferences.yaml, changing nothing else in the file (which
-    is made if there is none). Raises ValueError for a rule that isn't one line of text, and ProfileInvalid, with the file
-    left untouched, if the rule adds a problem or the file is written in a way this can't extend."""
+    is made if there is none). Returns the rule as saved. Raises ValueError for a rule that isn't one line of text, and
+    ProfileInvalid, with the file left untouched, if the rule adds a problem or the file is written in a way this can't extend."""
     if not rule.strip() or any(c in rule for c in LINE_BREAKS):
         raise ValueError("A writing rule is one line of text, like `Keep the summary to two or three sentences`.")
     _add_to_preferences(root, "writing_rules", rule)
+    return rule
 
 
-def add_never_use(root: Path, phrase: str) -> None:
-    """Add a word or phrase no document may use to `never_use` in preferences.yaml, as `add_writing_rule` adds a rule."""
+def add_never_use(root: Path, phrase: str) -> str:
+    """Add a word or phrase no document may use to `never_use` in preferences.yaml, as `add_writing_rule` adds a rule.
+    Returns the phrase as saved, without the spaces around it."""
     if not any(c.isalnum() for c in phrase) or any(c in phrase for c in LINE_BREAKS):
         raise ValueError("A word never to use is one word or phrase on one line, like `Co-Founder`.")
     _add_to_preferences(root, "never_use", phrase.strip())
+    return phrase.strip()
+
+
+# What `log` may add to preferences: the key in the logged file, the field in preferences.yaml, the function that adds
+# it, and what it then does.
+LOGGED_PREFERENCES = {
+    "writing_rule": ("writing_rules", add_writing_rule, "Every CV, cover letter and application answer from now on follows it."),
+    "never_use": ("never_use", add_never_use,
+                  "No CV, cover letter or application answer may use it from now on: the trace check fails any line that does."),
+}
 
 
 def _add_to_preferences(root: Path, field: str, value: str) -> None:
