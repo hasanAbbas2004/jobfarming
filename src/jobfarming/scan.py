@@ -471,27 +471,31 @@ def _entry(name: str, link: str) -> CommentedMap:
     return entry
 
 
-def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str], list[tuple[str, str]]]:
+def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str], list[tuple[str, str]], list[str]]:
     """Track companies whose boards another tool already reads, without reading them again: each (name, board link)
-    on a job system jobfarming reads. Returns the names tracked, and (name, why not) for each that already was."""
+    on a job system jobfarming reads. Returns the names tracked, (name, why not) for each whose board already was under
+    another name or is another wanted company's, and the names already tracked as they are, as by an earlier import."""
     path = companies_file(root)
     companies, text = _read_companies(path)
     known = [(str(c.get("name")), found[1].link.lower(), False) for c in companies or []
              if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))]
     companies = companies or _new_list(text)
-    tracked, left = [], []
+    tracked, left, already = [], [], []
     for name, link in wanted:
         board = find_board(link)[1].link
         same = next(((n, new) for n, saved, new in known if saved == board.lower()), None)
         if same:
-            left.append((name, f"the same board as {same[0]}" if same[1] else f"already tracked as {same[0]}"))
+            if not same[1] and same[0] == name:
+                already.append(name)
+            else:
+                left.append((name, f"the same board as {same[0]}" if same[1] else f"already tracked as {same[0]}"))
             continue
         companies.append(_entry(name, board))
         known.append((name, board.lower(), True))
         tracked.append(name)
     if tracked:
         write_yaml(path, companies)
-    return tracked, left
+    return tracked, left, already
 
 
 def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:

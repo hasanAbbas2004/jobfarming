@@ -362,6 +362,7 @@ def fill_state(folder: Path, key: str, value) -> bool:
 
 
 FIT_REPORT = "fit-report"
+CAREER_OPS_SCORE = "career_ops_score"  # the score out of 5 career-ops gave a job imported from there
 
 
 def fit_status(folder: Path) -> str:
@@ -451,7 +452,7 @@ def list_jobs(root: Path) -> list[JobSummary]:
         status = shown_status(state)
         set_on = [e["date"] for e in state.get("history") or [] if _status_name(e["status"]) == status]
         changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
-        score = state.get("career_ops_score")
+        score = state.get(CAREER_OPS_SCORE)
         score = float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None
         rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed, score=score))
     return rows

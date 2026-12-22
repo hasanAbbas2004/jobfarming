@@ -1079,12 +1079,10 @@ def _print_search(report) -> None:
         print(f"[LEFT] {one_line(link)}: waiting in career-ops' inbox with no company or role, so it isn't in the pipeline. "
               "Add it with `/jobfarming add-job` and this link.")
     if report.career_ops_filters:
-        from jobfarming.career_ops import FILTER_FIELDS
-
         print("[NOTE] career-ops' search filters weren't copied, since they're your settings. Set the ones you want in "
               "data/profile/preferences.yaml, in the preference after each:")
-        for name, words in report.career_ops_filters.items():
-            print(f"[NOTE]   {name} ({FILTER_FIELDS[name]}): {', '.join(one_line(w) for w in words)}")
+        for name, preference, words in report.career_ops_filters:
+            print(f"[NOTE]   {name} ({preference}): {', '.join(one_line(w) for w in words)}")
     for note in report.notes:
         print(f"[NOTE] {one_line(note)}")
 

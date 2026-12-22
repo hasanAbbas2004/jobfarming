@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from ruamel.yaml import YAML, YAMLError
 
 from jobfarming.fetch import one_line
-from jobfarming.jobs import JobError, add_job, fill_state, jobs_folder, load_job, set_status, shown_status
+from jobfarming.jobs import CAREER_OPS_SCORE, JobError, add_job, fill_state, jobs_folder, load_job, set_status, shown_status
 
 
 class CareerOpsError(Exception):
@@ -164,7 +164,6 @@ def _link(row: dict, report: str) -> str | None:
     return found.group(1) if found else None
 
 
-SCORE = "career_ops_score"  # in a job's state.yaml: the score out of 5 career-ops gave it
 _SCORE = re.compile(r"(\d(?:\.\d+)?)\s*/\s*5\b")
 _REPORT_SCORE = re.compile(r"^\*\*Score:\*\*\s*(\d(?:\.\d+)?)\s*/\s*5\b", re.MULTILINE)
 
@@ -261,17 +260,18 @@ def _remove_new(folder: Path, had: set) -> None:
         folder.rmdir()  # only if it is now empty
 
 
-def _already_saved(job, status: str) -> str:
-    """Why a row was skipped: its job is already saved. If the saved job's status isn't career-ops', how to match it."""
+def _already_saved(job, status: str) -> tuple[str, bool]:
+    """Why a row was skipped: its job is already saved. If the saved job's status isn't career-ops', how to match it.
+    Also whether there is nothing more to say than that it is saved."""
     reason = f"already saved as {job.slug}"
     try:
         here = shown_status(load_job(job.folder))
     except JobError:
-        return reason
+        return reason, True
     if here == status:
-        return reason
+        return reason, True
     here = f"is {here} here" if here else "has no status here"
-    return f"{reason}, which {here} but is {status} in career-ops: run `uv run jobfarming status {job.slug} {status}` to match"
+    return f"{reason}, which {here} but is {status} in career-ops: run `uv run jobfarming status {job.slug} {status}` to match", False
 
 
 @dataclass(frozen=True)
@@ -304,7 +304,8 @@ class ImportReport:
     companies_already_tracked: int = 0  # tracked already under the same name, as by an earlier import
     inbox: list = field(default_factory=list)  # postings from career-ops' inbox added to the pipeline (scan.Found)
     inbox_left: list[str] = field(default_factory=list)  # links of waiting postings without a company or role, to add by hand
-    career_ops_filters: dict[str, list[str]] = field(default_factory=dict)  # for the user to set, never copied
+    career_ops_filters: list[tuple[str, str, list[str]]] = field(default_factory=list)  # (what, preference, words): for the
+    # user to set, never copied
     notes: list[str] = field(default_factory=list)  # a part that couldn't be brought over, with the fix
     feeds_tracked: list[str] = field(default_factory=list)  # job feeds career-ops reads, now read by each scan
     feeds_left: list[tuple[str, str]] = field(default_factory=list)  # (feed, why it isn't read)
@@ -368,9 +369,9 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
         if not job.created:
             if score is not None:  # a job imported before scores were kept gains its own
                 with suppress(JobError):
-                    fill_state(job.folder, SCORE, score)
-            why = _already_saved(job, status)
-            report.skipped.append(Skipped(num, row["company"], row["role"], why, plain=why == f"already saved as {job.slug}"))
+                    fill_state(job.folder, CAREER_OPS_SCORE, score)
+            why, plain = _already_saved(job, status)
+            report.skipped.append(Skipped(num, row["company"], row["role"], why, plain=plain))
             continue
         try:
             for i, (day, name, note) in enumerate(steps):
@@ -378,7 +379,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                     note = " ".join(part for part in (_import_note(row, not text, unknown, status), note) if part)
                 set_status(job.folder, name, note or None, today=day)
             if score is not None:
-                fill_state(job.folder, SCORE, score)
+                fill_state(job.folder, CAREER_OPS_SCORE, score)
         except BaseException:  # a job saved without its history would be skipped by the next import, never completed
             _remove_new(job.folder, had)
             raise
@@ -398,10 +399,9 @@ def _import_search(root: Path, folder: Path, report: ImportReport, today: date) 
     portals = _portals(folder, report)
     wanted = _companies(portals.get("tracked_companies"), report)
     try:
-        report.companies_tracked, left = track_companies(root, wanted)
-        again = [(name, why) for name, why in left if why == f"already tracked as {name}"]  # from an earlier import: only counted
-        report.companies_already_tracked = len(again)
-        report.companies_left = [entry for entry in left if entry not in again] + report.companies_left
+        report.companies_tracked, left, already = track_companies(root, wanted)
+        report.companies_already_tracked = len(already)  # from an earlier import: only counted
+        report.companies_left = left + report.companies_left
     except ScanError as e:
         report.notes.append(f"No company was brought over: {e}")
     except OSError as e:
@@ -433,8 +433,8 @@ FILTER_FIELDS = {
 }
 
 
-def _search_filters(folder: Path, portals: dict) -> dict[str, list[str]]:
-    """career-ops' search filters, by what they are (a key of FILTER_FIELDS), each as its own words. Only for the user to read."""
+def _search_filters(folder: Path, portals: dict) -> list[tuple[str, str, list[str]]]:
+    """career-ops' search filters, each as (what it is, the preference it would set, its own words). Only for the user to read."""
     def block(value) -> dict:
         return value if isinstance(value, dict) else {}
 
@@ -463,7 +463,7 @@ def _search_filters(folder: Path, portals: dict) -> dict[str, list[str]]:
         stretch = experience.get("stretch_years", 1)  # career-ops' default
         mine = years if isinstance(years, (int, float)) and not isinstance(years, bool) else "your years (not found in config/profile.yml)"
         found["years of experience"] = [f"{mine}, plus {stretch} to stretch"]
-    return {name: value for name, value in found.items() if value}
+    return [(name, FILTER_FIELDS[name], value) for name, value in found.items() if value]
 
 
 def _career_profile(folder: Path) -> dict:

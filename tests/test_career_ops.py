@@ -639,7 +639,7 @@ def test_a_second_import_adds_no_company_or_posting_and_leaves_both_files_as_the
 def test_career_ops_search_filters_are_reported_for_the_user_to_set_not_copied(root, career_ops):
     report = import_career_ops(root, with_search(career_ops), today=TODAY)
 
-    assert report.career_ops_filters == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"],
+    assert _by_name(report) == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"],
                                          "years of experience": ["your years (not found in config/profile.yml), plus 0 to stretch"]}
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
 
@@ -662,7 +662,7 @@ experience_filter: {enabled: true, stretch_years: 0, action: drop}
 
     report = import_career_ops(root, with_search(career_ops, portals=PORTALS.replace("experience_filter: {enabled: true, stretch_years: 0, action: drop}\n", "") + filters), today=TODAY)
 
-    assert report.career_ops_filters == {
+    assert _by_name(report) == {
         "title keywords": ["Product Manager", "AI"],
         "titles to leave out": ["Clinical"],
         "locations always allowed": ["Worldwide", "Pakistan"],
@@ -674,7 +674,7 @@ experience_filter: {enabled: true, stretch_years: 0, action: drop}
         "oldest posting, in days": ["45"],
         "years of experience": ["2.5, plus 0 to stretch"],
     }
-    assert set(FILTER_FIELDS) >= set(report.career_ops_filters)
+    assert all(preference == FILTER_FIELDS[name] for name, preference, _ in report.career_ops_filters)
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
 
 
@@ -683,7 +683,12 @@ def test_an_experience_filter_turned_off_is_not_reported(root, career_ops):
 
     report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
 
-    assert "years of experience" not in report.career_ops_filters
+    assert "years of experience" not in _by_name(report)
+
+
+def _by_name(report) -> dict:
+    """career-ops' search filters the import reports, each by what it is, as its own words."""
+    return {name: words for name, _, words in report.career_ops_filters}
 
 
 def test_a_career_ops_without_portals_or_an_inbox_imports_its_tracker_as_before(root, career_ops):

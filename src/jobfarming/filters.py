@@ -350,8 +350,29 @@ class FilterHit:
     forces_skip: bool  # a blocked company or too many years is a deal-breaker; a title without keywords only a warning
 
 
-# How each reason a FilterHit gives starts, so a scan can tell its own from one the user wrote. Keep in step with passes_filters.
-OWN_REASON = re.compile(r"You blocked |The job asks for |The title has |The posting's location, |The description says |The posting is \d+ days old")
+# The reason a FilterHit gives for each preference, one sentence for the user. `{days}` is always a whole number.
+REASONS = {
+    "blocked_companies": "You blocked {company}: {why}.",
+    "max_years_required": "The job asks for {years} years of experience; your limit is {limit}.",
+    "title_keywords": "The title has none of your title keywords: {keywords}.",
+    "blocked_locations": "The posting's location, {said}, names {place}, one of your blocked locations.",
+    "blocked_location_phrases": "The description says “{phrase}”, one of your blocked location phrases.",
+    "max_posting_age_days": "The posting is {days} days old; your limit is {limit}.",
+    "blocked_title_words": "The title has {term}, one of your blocked title words.",
+}
+
+
+def _hit(preference: str, job_says: str, forces_skip: bool, **said) -> FilterHit:
+    return FilterHit(preference, job_says, REASONS[preference].format(**said), forces_skip)
+
+
+def _as_pattern(template: str) -> str:
+    pieces = re.split(r"\{(\w+)\}", template)  # literal text and placeholder names, in turn
+    return "".join(re.escape(piece) if i % 2 == 0 else r"\d+" if piece == "days" else ".*?" for i, piece in enumerate(pieces))
+
+
+# A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
+OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in REASONS.values()), re.DOTALL)
 
 
 def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[bool, list[FilterHit]]:
@@ -365,30 +386,28 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     company = company_key(job["company"])
     for blocked in preferences.blocked_companies:
         if company and company_key(blocked.name) == company:
-            hits.append(FilterHit("blocked_companies", job["company"], f"You blocked {job['company']}: {blocked.reason.rstrip('.')}.", True))
+            hits.append(_hit("blocked_companies", job["company"], True, company=job["company"], why=blocked.reason.rstrip(".")))
             break
     if preferences.max_years_required is not None:
         found = years_required(job["description"])
         if over_limit(found, preferences.max_years_required):
-            hits.append(FilterHit("max_years_required", found.quote, f"The job asks for {found.display} years of experience; "
-                                  f"your limit is {preferences.max_years_required}.", True))
+            hits.append(_hit("max_years_required", found.quote, True, years=found.display, limit=preferences.max_years_required))
     keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
-        hits.append(FilterHit("title_keywords", job["role"], f"The title has none of your title keywords: {', '.join(keywords)}.", False))
+        hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
     location = _blocked_location(job, preferences)
     if location:
         hits.append(FilterHit("blocked_locations", *location))
     phrase = _blocked_phrase(job, preferences)
     if phrase:
-        hits.append(FilterHit("blocked_location_phrases", phrase, f"The description says “{phrase}”, one of your blocked location phrases.", False))
+        hits.append(_hit("blocked_location_phrases", phrase, False, phrase=phrase))
     age = _age(job.get("posted"), today or date.today())
     if age is not None and preferences.max_posting_age_days is not None and age > preferences.max_posting_age_days:
-        hits.append(FilterHit("max_posting_age_days", job["posted"], f"The posting is {age} days old; your limit is "
-                              f"{preferences.max_posting_age_days}.", False))
+        hits.append(_hit("max_posting_age_days", job["posted"], False, days=age, limit=preferences.max_posting_age_days))
     for word in preferences.blocked_title_words:
         whole, term = _title_word(word)
         if re.search(_term(term, whole_word=whole), job["role"], re.I):
-            hits.append(FilterHit("blocked_title_words", job["role"], f"The title has {term}, one of your blocked title words.", False))
+            hits.append(_hit("blocked_title_words", job["role"], False, term=term))
             break
     return not any(h.forces_skip for h in hits), hits
 
@@ -422,7 +441,7 @@ def _blocked_location(job: dict, preferences) -> tuple[str, str, bool] | None:
     if not all(named):
         return None
     said = "; ".join(lines)
-    return said, f"The posting's location, {said}, names {named[0].strip()}, one of your blocked locations.", False
+    return said, REASONS["blocked_locations"].format(said=said, place=named[0].strip()), False
 
 
 def _blocked_phrase(job: dict, preferences) -> str | None:
