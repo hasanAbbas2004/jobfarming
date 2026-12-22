@@ -85,29 +85,40 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
 SECONDS_BETWEEN_WRITES = 20.0
 
 
-def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: threading.Event) -> list[Future]:
+READ_AHEAD = 2  # answers one worker may hold, read or being read, before the scan takes them: a large board is tens of MB
+
+
+def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: threading.Event) -> list[tuple[Future, threading.Semaphore]]:
     """Run each (key, read) on a worker of its key's own, in order, and different keys at the same time: one job system's
     boards one after another, as its pace asks, and several systems at once. Each read's answer, or what it raised, is in its
-    future. Once `stop` is set, no read starts."""
+    future, taken with `_answer`; a worker reads at most READ_AHEAD ahead of what was taken. Once `stop` is set, no read starts."""
     futures = [Future() for _ in reads]
     groups: dict[object, list] = {}
+    slots: dict[object, threading.Semaphore] = {}
     for (key, read), future in zip(reads, futures, strict=True):
         groups.setdefault(key, []).append((read, future))
-    for group in groups.values():  # daemon threads: a scan stopped with Ctrl+C stops at once
-        threading.Thread(target=_read_in_turn, args=(group, stop), daemon=True).start()
-    return futures
+        slots.setdefault(key, threading.Semaphore(READ_AHEAD))
+    for key, group in groups.items():  # daemon threads: a scan stopped with Ctrl+C stops at once
+        threading.Thread(target=_read_in_turn, args=(group, slots[key], stop), daemon=True).start()
+    return [(future, slots[key]) for (key, _), future in zip(reads, futures, strict=True)]
 
 
-def _answer(future: Future):
-    """A read's answer, once it is in. Waits in short steps: on Windows Ctrl+C can't stop a wait without a time limit."""
+def _answer(read: tuple[Future, threading.Semaphore]):
+    """A read's answer, once it is in, which lets its worker read one more. Waits in short steps: on Windows Ctrl+C can't
+    stop a wait without a time limit."""
+    future, slot = read
     while not wait_for([future], timeout=0.2).done:
         pass
+    slot.release()
     return future.result()
 
 
-def _read_in_turn(group: list, stop: threading.Event) -> None:
+def _read_in_turn(group: list, slot: threading.Semaphore, stop: threading.Event) -> None:
     while group:  # each answer is let go once it is taken, so finished boards don't stay in memory
         read, future = group.pop(0)
+        while not slot.acquire(timeout=0.2):  # READ_AHEAD answers are waiting to be taken
+            if stop.is_set():
+                break
         if stop.is_set():
             future.cancel()
             continue

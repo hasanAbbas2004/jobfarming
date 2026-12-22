@@ -943,3 +943,22 @@ def test_ctrl_c_stops_a_scan_at_once_while_it_waits_for_a_slow_board(tmp_path):
         assert time.monotonic() - start < 3  # not once the board answers: on Windows a wait without a timeout can't be interrupted
     finally:
         answered.set()
+
+
+def test_a_job_system_reads_only_a_few_boards_ahead_of_the_one_the_scan_is_taking(tmp_path):
+    others = "".join(CANONICAL.replace("canonical", f"acme{n}").replace("Canonical", f"Acme {n}") for n in range(5))
+    root = tracked(tmp_path, PALANTIR + others)
+    greenhouse_asked, when_lever_answered = [], []
+
+    def opener(url):
+        if "lever" in url:
+            threading.Event().wait(0.5)  # a slow board, first in the file: the scan waits for it
+            when_lever_answered.append(len(greenhouse_asked))
+            return saved("lever-board.json")
+        greenhouse_asked.append(url)
+        return saved("greenhouse-board.json")
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert when_lever_answered == [2]  # the others' answers wait in memory only two at a time
+    assert len(greenhouse_asked) == 5 and report.failed == []
