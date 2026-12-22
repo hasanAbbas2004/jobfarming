@@ -81,6 +81,17 @@ def test_an_ashby_board_gives_its_listed_postings_only():
         ("https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b2", "Engineering Manager - EU", None, "Remote - European Union"),
     ]
 
+def test_a_greenhouse_lever_or_ashby_board_gives_the_day_each_posting_was_first_posted():
+    from datetime import UTC, datetime
+    now = datetime(2026, 12, 17, tzinfo=UTC)
+    greenhouse = read_board("https://job-boards.greenhouse.io/canonical", answering(saved("greenhouse-board.json")), now=now)
+    lever = read_board("https://jobs.lever.co/palantir", answering(saved("lever-board.json")), now=now)
+    ashby = read_board("https://jobs.ashbyhq.com/Ashby", answering(saved("ashby-board.json")), now=now)
+
+    assert [p.posted for p in greenhouse.postings] == ["2024-03-28", "2024-03-28"]  # first published, not last updated
+    assert [p.posted for p in lever.postings] == ["2026-08-11", "2026-08-11"]
+    assert [p.posted for p in ashby.postings] == ["2024-03-04", "2026-09-08"]
+
 
 @pytest.mark.parametrize("link, answer, message", [
     ("https://acme.example/careers", (200, b"{}"),
@@ -211,6 +222,23 @@ def test_a_posting_the_search_filters_reject_is_kept_as_skipped_with_the_reason(
         ("Program Manager, Partnerships", "skipped", "You blocked Palantir Technologies: Not for me."),
     ]
     assert [e.filter for e in report.added] == ["passed", "skipped", "skipped", "skipped"]
+
+def test_a_scan_skips_a_posting_too_old_or_open_only_to_blocked_locations(tmp_path):
+    root = tracked(tmp_path, CANONICAL, "blocked_locations: [Americas, APAC]\n")
+
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [(e["role"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
+        ("Junior Project Manager", "skipped", "The posting's location, Home Based - Americas; Home Based - APAC, names Americas, "
+         "one of your blocked locations."),
+        ("Senior Data Engineer", "passed", None),
+    ]
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("max_posting_age_days: 45\n", encoding="utf-8")
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("skipped", "The posting is 994 days old; your limit is 45.")] * 2
+    assert [e.role for e in report.rechecked] == ["Senior Data Engineer"]
 
 
 def rescan(root: Path, preferences: str):

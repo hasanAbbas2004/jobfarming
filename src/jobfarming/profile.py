@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
@@ -119,6 +119,16 @@ class Salary(_Model):
 
 
 WritingRule = Annotated[str, Field(pattern=r"\S", max_length=500)]
+Place = Annotated[str, Field(pattern=r"\S")]  # a place or phrase of a search filter: some text, not blank
+
+
+def _title_word(value: str) -> str:
+    if not value.strip() or re.fullmatch(r"\s*word:\s*", value, re.IGNORECASE):
+        raise ValueError("a blank title word")
+    return value
+
+
+TitleWord = Annotated[str, AfterValidator(_title_word)]  # matches at the start of a word; `word: Lead` only the whole word
 
 
 class BlockedCompany(_Model):
@@ -137,6 +147,10 @@ class Preferences(_Model):
     max_years_required: int | None = Field(default=None, ge=0, le=50)
     blocked_companies: list[BlockedCompany] = []
     remote_regions: list[str] = []
+    blocked_locations: list[Place] = []
+    blocked_location_phrases: list[Place] = []
+    blocked_title_words: list[TitleWord] = []
+    max_posting_age_days: int | None = Field(default=None, ge=1, le=3650)
     # The user's own rules for every CV, cover letter and answer, such as "Keep the summary to two or three sentences".
     writing_rules: list[WritingRule] = []
 
@@ -245,6 +259,13 @@ def _entry_label(item, loc: tuple) -> str | None:
     return label
 
 
+FILTER_ENTRY = {
+    "blocked_locations": "write each place as text, like `- United States`.",
+    "blocked_location_phrases": "write each phrase as text, like `- US only`.",
+    "blocked_title_words": 'write each as a word or words from a job title, like `- Senior`, or `- "word: Lead"` to match the whole word only.',
+}
+
+
 def _plain(err) -> str:
     """Pydantic's error, reworded for someone editing YAML by hand."""
     last = err["loc"][-1] if err["loc"] else ""
@@ -257,6 +278,10 @@ def _plain(err) -> str:
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
     if err["loc"] and err["loc"][0] == "writing_rules" and err["type"] != "list_type":
         return "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
+    if err["loc"] and err["loc"][0] == "max_posting_age_days":
+        return "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`."
+    if err["loc"] and err["type"] != "list_type" and err["loc"][0] in FILTER_ENTRY:
+        return FILTER_ENTRY[err["loc"][0]]
     if err["loc"] and err["loc"][0] == "max_years_required":
         return "write a whole number of years from 0 to 50, like `max_years_required: 3`."
     if err["loc"] and err["loc"][0] == "min_salary" and last == "amount":

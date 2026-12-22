@@ -362,3 +362,129 @@ def test_a_years_limit_of_zero_counts_and_the_quote_is_the_lowest_figures_senten
 
     _, one = passes_filters(job, preferences(max_years_required=1))
     assert [h.job_says for h in one] == ["2+ years of experience in finance"]
+
+
+@pytest.mark.parametrize("words, role, says", [
+    (["Senior"], "Senior Product Manager", "Senior"),
+    (["senior"], "Product Manager, SENIOR", "senior"),
+    (["Staff", "Principal"], "Principal Engineer", "Principal"),
+    (["Sr"], "Sr. Data Analyst", "Sr"),
+    (["Intern"], "Internship, Marketing", "Intern"),  # at the start of a word
+    (["word: Intern"], "Operations Intern", "Intern"),
+    (["Head of"], "Head  of Product", "Head of"),
+    (["word: Lead"], "Internal Tools", None),
+    (["word: Intern"], "International Sales Manager", None),
+    (["Lead"], "Team Leader", "Lead"),
+    (["word:Lead"], "Team Leader", None),
+    (["Lead"], "Mislead Detector", None),  # never inside a word
+    (["Senior"], "Product Manager", None),
+])
+def test_a_blocked_title_word_counts_at_the_start_of_a_word_or_as_a_whole_word_with_word_prefix(words, role, says):
+    from jobfarming.filters import passes_filters
+    ok, hits = passes_filters({"company": "Globex", "role": role, "description": ""}, preferences(blocked_title_words=words))
+
+    assert ok  # a warning in a fit report: the user chose the job; a scan skips it
+    assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("blocked_title_words", role, False)] if says else [])
+    if says:
+        assert hits[0].reason == f"The title has {says}, one of your blocked title words."
+
+
+BLOCKED = ["United States", "US", "U.S.", "Europe", "San Francisco", "EU -"]
+
+
+@pytest.mark.parametrize("location, blocked", [
+    ("Remote - US", "US"),
+    ("San Francisco, CA", "San Francisco"),
+    ("Remote (U.S.)", "U.S."),
+    ("united states", "United States"),
+    ("EU - Remote", "EU -"),
+    ("Remote - US / Remote - Europe", "US"),  # every place it names is blocked
+    ("Remote", None),
+    ("Worldwide", None),
+    ("", None),
+    (None, None),
+    ("Austin, Texas", None),  # `US` is never inside a word
+    ("Remote - US; Lahore, Pakistan", None),  # one of its places isn't blocked
+    ("New York / Remote", None),
+    ("Remote - US or EMEA", None),  # a place in your remote regions
+    ("Remote, Worldwide (US preferred)", None),
+])
+def test_a_posting_whose_every_place_is_a_blocked_location_and_none_your_regions_is_ruled_out(location, blocked):
+    from jobfarming.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": location}
+
+    ok, hits = passes_filters(job, preferences(blocked_locations=BLOCKED, remote_regions=["Worldwide", "EMEA"]))
+
+    assert ok  # a warning in a fit report, which still judges where the job can be done from; a scan skips it
+    assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("blocked_locations", location, False)] if blocked else [])
+    if blocked:
+        assert hits[0].reason == f"The posting's location, {location}, names {blocked}, one of your blocked locations."
+
+
+def test_a_saved_job_is_checked_by_the_location_lines_its_fetched_description_starts_with():
+    from jobfarming.filters import passes_filters
+    description = "Location: Remote - US\nAdditional locations: San Francisco\nTeam: Product\n\nAbout us. Location: anywhere."
+    job = {"company": "Globex", "role": "Product Manager", "description": description}
+
+    _, hits = passes_filters(job, preferences(blocked_locations=BLOCKED))
+    assert [(h.preference, h.job_says) for h in hits] == [("blocked_locations", "Remote - US; San Francisco")]
+
+    _, hits = passes_filters({**job, "description": description.replace("San Francisco", "Lahore")}, preferences(blocked_locations=BLOCKED))
+    assert hits == []
+
+
+PHRASES = ["US only", "must be based in the US", "US-based candidates"]
+
+
+@pytest.mark.parametrize("description, says", [
+    ("This role is US only.", "US only"),
+    ("You must be <b>based</b> in the\nUS to apply.", "must be based in the US"),
+    ("Open to US based candidates.", "US based candidates"),  # a hyphen or a space
+    ("We hire US-BASED CANDIDATES.", "US-BASED CANDIDATES"),
+    ("Our focus only on quality.", None),  # never inside a word
+    ("Must be based in the USA.", None),  # nor the start of a longer one
+    ("This role is US only, or remote from Pakistan.", None),  # it names one of your remote regions
+    ("Work from anywhere in the world (US only for payroll reasons).", None),
+    ("Fully remote.", None),
+])
+def test_a_description_with_a_blocked_location_phrase_and_none_of_your_regions_is_ruled_out(description, says):
+    from jobfarming.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": description, "location": "Remote"}
+
+    ok, hits = passes_filters(job, preferences(blocked_location_phrases=PHRASES, remote_regions=["Pakistan", "anywhere in the world"]))
+
+    assert ok
+    assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("blocked_location_phrases", says, False)] if says else [])
+    if says:
+        assert hits[0].reason == f"The description says “{says}”, one of your blocked location phrases."
+
+
+def test_a_blocked_location_phrase_counts_once_and_the_location_filter_on_its_own():
+    from jobfarming.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "US only. Really, US only.", "location": "Remote - US"}
+
+    _, hits = passes_filters(job, preferences(blocked_location_phrases=PHRASES, blocked_locations=["US"]))
+
+    assert [h.preference for h in hits] == ["blocked_locations", "blocked_location_phrases"]
+
+
+@pytest.mark.parametrize("posted, days", [
+    ("2026-11-06", 46),
+    ("2024-03-28", 999),
+    ("2026-11-07", None),  # 45 days old: within the limit
+    ("2026-12-30", None),  # a date ahead of today
+    (None, None),  # a board that gives no date: never ruled out for its age
+    ("soon", None),
+])
+def test_a_posting_older_than_your_limit_is_ruled_out_and_one_without_a_date_never(posted, days):
+    from datetime import date
+
+    from jobfarming.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "", "posted": posted}
+
+    ok, hits = passes_filters(job, preferences(max_posting_age_days=45), today=date(2026, 12, 22))
+
+    assert ok
+    assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("max_posting_age_days", posted, False)] if days else [])
+    if days:
+        assert hits[0].reason == f"The posting is {days} days old; your limit is 45."

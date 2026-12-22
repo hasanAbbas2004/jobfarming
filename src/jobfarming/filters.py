@@ -11,6 +11,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 
 WORD_NUMBERS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -350,12 +351,14 @@ class FilterHit:
 
 
 # How each reason a FilterHit gives starts, so a scan can tell its own from one the user wrote. Keep in step with passes_filters.
-OWN_REASON = re.compile(r"You blocked |The job asks for |The title has none of your title keywords: ")
+OWN_REASON = re.compile(r"You blocked |The job asks for |The title has |The posting's location, |The description says |The posting is \d+ days old")
 
 
-def passes_filters(job: dict, preferences) -> tuple[bool, list[FilterHit]]:
-    """Check a job (`company`, `role`, `description`) against the search filters in preferences. Returns whether it
-    passes, which it does unless a hit forces Skip, and every hit. Remote regions need judgment: Claude weighs them."""
+def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[bool, list[FilterHit]]:
+    """Check a job (`company`, `role`, `description`, and from a board its `location` and the day it was `posted`) against
+    the search filters in preferences. Returns whether it passes, which it does unless a hit forces Skip, and every hit.
+    Only a blocked company or too many years forces Skip: the other filters can misread a posting, so a fit report only
+    warns of them (a scan skips every hit). Where a job can be done from still needs judgment: Claude weighs it too."""
     if preferences is None:
         return True, []
     hits = []
@@ -372,7 +375,91 @@ def passes_filters(job: dict, preferences) -> tuple[bool, list[FilterHit]]:
     keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(FilterHit("title_keywords", job["role"], f"The title has none of your title keywords: {', '.join(keywords)}.", False))
+    location = _blocked_location(job, preferences)
+    if location:
+        hits.append(FilterHit("blocked_locations", *location))
+    phrase = _blocked_phrase(job, preferences)
+    if phrase:
+        hits.append(FilterHit("blocked_location_phrases", phrase, f"The description says “{phrase}”, one of your blocked location phrases.", False))
+    age = _age(job.get("posted"), today or date.today())
+    if age is not None and preferences.max_posting_age_days is not None and age > preferences.max_posting_age_days:
+        hits.append(FilterHit("max_posting_age_days", job["posted"], f"The posting is {age} days old; your limit is "
+                              f"{preferences.max_posting_age_days}.", False))
+    for word in preferences.blocked_title_words:
+        whole, term = _title_word(word)
+        if re.search(_term(term, whole_word=whole), job["role"], re.I):
+            hits.append(FilterHit("blocked_title_words", job["role"], f"The title has {term}, one of your blocked title words.", False))
+            break
     return not any(h.forces_skip for h in hits), hits
+
+
+_META_LINE = re.compile(r"[A-Z][A-Za-z ]{0,30}: \S.*")  # `Location: Remote - US`, as a fetched description starts
+_PLACES = re.compile(r"\s*(?:[;|/\u2022]|\bor\b)\s*", re.I)  # "Remote - US; London", "US / Canada", "US or EMEA"
+
+
+def _location_lines(job: dict) -> list[str]:
+    """Where a posting can be done from, in its own words: the `Location` and `Additional locations` lines a fetched
+    description starts with, or else the board's location."""
+    block = job["description"].lstrip().split("\n\n", 1)[0].splitlines()
+    meta = dict(line.split(": ", 1) for line in block) if block and all(_META_LINE.fullmatch(line) for line in block) else {}
+    lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [job.get("location") or ""]
+    return [" ".join(line.split()) for line in lines if line.strip()]
+
+
+def _named(terms: list[str], text: str) -> str | None:
+    """The first of the terms the text names, as written in the filter."""
+    return next((t for t in terms if t.strip() and re.search(_term(t), text, re.I)), None)
+
+
+def _blocked_location(job: dict, preferences) -> tuple[str, str, bool] | None:
+    """A posting ruled out by where it can be done from: each of its places names a blocked location, and none of them
+    one of the user's remote regions. A posting with no location, or "Remote" alone, is never ruled out."""
+    lines = _location_lines(job)
+    places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
+    if not places or not preferences.blocked_locations or any(_named(preferences.remote_regions, p) for p in places):
+        return None
+    named = [_named(preferences.blocked_locations, p) for p in places]
+    if not all(named):
+        return None
+    said = "; ".join(lines)
+    return said, f"The posting's location, {said}, names {named[0].strip()}, one of your blocked locations.", False
+
+
+def _blocked_phrase(job: dict, preferences) -> str | None:
+    """The words of a description that rule out where it can be done from ("US only"), unless it or the posting's
+    location also names one of the user's remote regions: then it is left for the fit report to judge."""
+    if not preferences.blocked_location_phrases:
+        return None
+    text = " ".join(re.sub(r"<[^<>]*>", " ", job["description"]).split())  # a description saved as markup reads the same
+    if _named(preferences.remote_regions, " ".join([text, *_location_lines(job)])):
+        return None
+    for phrase in preferences.blocked_location_phrases:
+        words = [re.escape(w) for w in re.split(r"[\s-]+", phrase) if w]
+        found = re.search(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", text, re.I) if words else None
+        if found:
+            return found.group()
+    return None
+
+
+def _age(posted, today: date) -> int | None:
+    """How many days ago a posting was posted (`2026-12-01`), or None when its board gives no date."""
+    try:
+        return (today - date.fromisoformat(posted)).days if isinstance(posted, str) else None
+    except ValueError:
+        return None
+
+
+def _title_word(word: str) -> tuple[bool, str]:
+    """A blocked title word, and whether only the whole word counts (`word: Lead`, as in career-ops)."""
+    whole = re.match(r"\s*word:", word, re.I)
+    return bool(whole), " ".join(word[whole.end() if whole else 0:].split())
+
+
+def _term(term: str, whole_word: bool = True) -> str:
+    """A pattern for words written in a filter: any case and spacing, never inside another word (`Lead` isn't in "Mislead";
+    `word:` aside, it is in "Leader")."""
+    words = r"\s+".join(re.escape(w) for w in term.split())
+    return rf"(?<!\w){words}" + (r"(?!\w)" if whole_word else "")
 
 
 LEGAL_SUFFIXES = {

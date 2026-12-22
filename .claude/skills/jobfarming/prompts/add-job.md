@@ -41,9 +41,9 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 
 ## 4. Check the search filters
 
-Run `uv run jobfarming filters data/jobs/<folder>`. It checks the job against the search filters in `preferences.yaml` (a blocked company, more years of experience than the user's limit, a title without the user's title keywords):
+Run `uv run jobfarming filters data/jobs/<folder>`. It checks the job against the search filters in `preferences.yaml` (a blocked company, more years of experience than the user's limit, a title without the user's title keywords or with a blocked title word, a location or eligibility phrase the user blocked):
 - **`[SKIP] … Deal-breaker: {…}`**: copy that deal-breaker into `fit.json` exactly as printed, and the verdict is Skip. Still list the requirements as below: the user may want to see them. `fit` refuses a report that leaves one out.
-- **`[WARN] …`**: not a deal-breaker. Mention it to the user in step 7.
+- **`[WARN] …`**: not a deal-breaker by itself. Mention it to the user in step 7. A warning about a blocked location or location phrase is a word match: judge it with `locations` and `remote_regions` in step 6, and if the job really can't be done from where the user can work, list it as a deal-breaker with the preference and the words the warning names.
 - **`[OK]`**: nothing to add.
 
 ## 5. Write `fit.json` in the job's folder

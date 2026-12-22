@@ -380,11 +380,7 @@ def _import_search(root: Path, folder: Path, report: ImportReport, today: date) 
     except OSError as e:
         report.notes.append(f"No company was brought over: {_unwritable(e, 'data/companies.yaml')}")
     _feeds(root, portals.get("job_boards"), report)
-    title = portals.get("title_filter") if isinstance(portals.get("title_filter"), dict) else {}
-    for name, key in (("title keywords", "positive"), ("titles to leave out", "negative")):
-        words = [str(word) for word in title.get(key) or [] if isinstance(word, (str, int, float))]
-        if words:
-            report.career_ops_filters[name] = words
+    report.career_ops_filters = _search_filters(folder, portals)
     postings = _inbox(folder, root, today, report)
     try:
         report.inbox = add_to_pipeline(root, postings) if postings else []
@@ -392,6 +388,66 @@ def _import_search(root: Path, folder: Path, report: ImportReport, today: date) 
         report.notes.append(f"The postings in career-ops' inbox weren't brought over: {e}")
     except OSError as e:
         report.notes.append(f"The postings in career-ops' inbox weren't brought over: {_unwritable(e, 'data/pipeline.yaml')}")
+
+
+# Each of career-ops' search filters the import reports, and the preference in preferences.yaml it would set. Never copied:
+# search settings are the user's (docs/DECISIONS.md), so the skill offers each and adds only what the user agrees to.
+FILTER_FIELDS = {
+    "title keywords": "title_keywords",
+    "titles to leave out": "blocked_title_words",
+    "locations always allowed": "remote_regions",
+    "your country": "remote_regions",
+    "locations allowed": "locations",
+    "locations blocked": "blocked_locations",
+    "eligibility phrases that rule a posting out": "blocked_location_phrases",
+    "eligibility phrases that keep one": "remote_regions",
+    "oldest posting, in days": "max_posting_age_days",
+    "years of experience": "max_years_required",
+}
+
+
+def _search_filters(folder: Path, portals: dict) -> dict[str, list[str]]:
+    """career-ops' search filters, by what they are (a key of FILTER_FIELDS), each as its own words. Only for the user to read."""
+    def block(value) -> dict:
+        return value if isinstance(value, dict) else {}
+
+    def words(value) -> list[str]:
+        return [str(w) for w in value if isinstance(w, (str, int, float)) and not isinstance(w, bool)] if isinstance(value, list) else []
+
+    title, where, eligible = (block(portals.get(key)) for key in ("title_filter", "location_filter", "country_eligibility_filter"))
+    profile = _career_profile(folder)
+    country = block(profile.get("location")).get("country")
+    found = {
+        "title keywords": words(title.get("positive")),
+        "titles to leave out": words(title.get("negative")),
+        "locations always allowed": words(where.get("always_allow")),
+        "your country": [str(country)] if isinstance(country, str) and country.strip() and (where or eligible) else [],
+        "locations allowed": words(where.get("allow")),
+        "locations blocked": words(where.get("block")) + words(where.get("block_hard")),
+        "eligibility phrases that rule a posting out": words(eligible.get("exclusionary")),
+        "eligibility phrases that keep one": words(eligible.get("inclusive")),
+    }
+    age = portals.get("max_posting_age_days")
+    if isinstance(age, (int, float)) and not isinstance(age, bool) and age > 0:
+        found["oldest posting, in days"] = [str(age)]
+    experience = block(portals.get("experience_filter"))
+    if experience.get("enabled") is True:
+        years = experience.get("years", block(profile.get("candidate")).get("years_of_experience"))
+        stretch = experience.get("stretch_years", 1)  # career-ops' default
+        mine = years if isinstance(years, (int, float)) and not isinstance(years, bool) else "your years (not found in config/profile.yml)"
+        found["years of experience"] = [f"{mine}, plus {stretch} to stretch"]
+    return {name: value for name, value in found.items() if value}
+
+
+def _career_profile(folder: Path) -> dict:
+    """career-ops' config/profile.yml, read only for the user's years of experience and country; {} when it can't be read."""
+    path = folder / "config" / "profile.yml"
+    text = _text(path) if path.is_file() else None
+    try:
+        profile = YAML(typ="safe").load(text) if text else None
+    except (YAMLError, ValueError):
+        return {}
+    return profile if isinstance(profile, dict) else {}
 
 
 def _feeds(root: Path, entries, report: ImportReport) -> None:

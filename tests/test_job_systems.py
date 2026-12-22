@@ -656,3 +656,27 @@ def test_a_link_that_only_looks_like_breezy_or_gem_sends_nothing(link):
     opener = answering((200, b"{}"))
     assert isinstance(fetch_job(link, opener), NotSupported)
     assert opener.asked == []
+
+
+def test_each_board_gives_the_day_a_posting_was_posted_where_its_job_system_says():
+    from datetime import UTC, datetime
+    now = datetime(2026, 12, 22, 12, tzinfo=UTC)
+    empty_feed = (200, b'<?xml version="1.0"?><rss version="2.0"><channel><title>Globex</title></channel></rss>')
+    smart = json.loads((FIXTURES / "smartrecruiters-board.json").read_text(encoding="utf-8"))
+    smart["content"][0]["releasedDate"] = "2026-12-05T10:00:00.000Z"
+    workday = json.loads((FIXTURES / "workday-board.json").read_text(encoding="utf-8"))
+    workday["jobPostings"][0]["postedOn"] = "Posted 3 Days Ago"
+    workday["jobPostings"][1]["postedOn"] = "Posted 30+ Days Ago"  # no telling how long ago
+    days = {
+        "https://globex.recruitee.com/": [answering(saved("recruitee-board.json")), ["2026-12-10"] * 2],
+        "https://globex.teamtailor.com/jobs": [answering(saved("teamtailor-feed.xml"), empty_feed), ["2026-12-18", None]],  # the second gives no date
+        "https://apply.workable.com/globex/": [answering(saved("workable-board.json")), ["2026-12-01"] * 2],
+        "https://careers.smartrecruiters.com/Globex1": [answering((200, json.dumps(smart).encode())), ["2026-12-05", None]],
+        f"{WORKDAY}/Careers": [answering((200, json.dumps(workday).encode()), (200, json.dumps({"total": 0, "jobPostings": []}).encode())),
+                               ["2026-12-19", None]],
+        "https://globex.breezy.hr/": [answering(saved("breezy-board.json")), ["2026-12-03", "2026-12-01"]],
+        "https://jobs.gem.com/globex": [answering(saved("gem-board.json")), ["2026-03-25", None]],  # created is not posted
+    }
+
+    for link, (opener, posted) in days.items():
+        assert [p.posted for p in read_board(link, opener, now=now).postings] == posted, link

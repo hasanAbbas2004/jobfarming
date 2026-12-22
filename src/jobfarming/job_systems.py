@@ -5,13 +5,14 @@ for all of them. URL patterns, endpoints, text extraction and the rules for what
 THIRD_PARTY_NOTICES.md).
 """
 
+import email.utils
 import html
 import json
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlsplit
 
@@ -65,6 +66,7 @@ class Read:
     text: str
     meta: dict = field(default_factory=dict)  # facts the description itself may not state (location, team)
     listed: bool = True  # False: Ashby serves it but marks it unlisted (`isListed: false`), as when it is off the board
+    posted: str | None = None  # the day it was first posted (2026-12-01), when the system says
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class Posting:
     company: str | None
     location: str | None
     description: str
+    posted: str | None = None  # the day it was first posted (2026-12-01), when its job system says: a scan skips one too old
 
 
 class JobSystem:
@@ -149,7 +152,26 @@ def to_posting(url: str, found: Read) -> Posting | None:
     if not role:
         return None
     return Posting(url, role, one_line(found.company) or None, one_line(found.meta.get("Location")) or None,
-                   with_meta(found.text, found.meta))
+                   with_meta(found.text, found.meta), found.posted)
+
+
+def posted_day(value) -> str | None:
+    """The day in UTC (2026-12-01) of a time as a job system writes it: ISO (`2026-12-01T10:00:00Z`, `2026-12-01 10:00:00
+    UTC`), milliseconds since 1970 (Lever) or an RSS date (Teamtailor). None for anything else: no date is never too old."""
+    try:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            moment = datetime.fromtimestamp(value / 1000, UTC)
+        elif isinstance(value, str) and value.strip():
+            text = re.sub(r"\s*UTC$", "+00:00", value.strip())
+            try:
+                moment = datetime.fromisoformat(text)
+            except ValueError:
+                moment = email.utils.parsedate_to_datetime(text)
+        else:
+            return None
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(UTC).date().isoformat()
 
 
 # Escaped letters (`Acme%20Labs`) are allowed, but never an escaped `.`, `/`, `\`, `%` or control character.
@@ -198,7 +220,8 @@ class Greenhouse(JobSystem):
                 return Closed(f"Its application deadline, {deadline:%Y-%m-%d %H:%M} ({deadline:%Z}), has passed.")
         location = (posting.get("location") or {}).get("name")
         content = html.unescape(posting.get("content") or "")  # Greenhouse escapes its HTML once more
-        return Read(posting["title"], posting.get("company_name"), html_to_text(content), {"Location": location})
+        return Read(posting["title"], posting.get("company_name"), html_to_text(content), {"Location": location},
+                    posted=posted_day(posting.get("first_published")))
 
     def posting_url(self, at, job_id):
         return f"{at.link}/jobs/{job_id}" if re.fullmatch(r"[0-9]+", job_id) else None
@@ -236,7 +259,8 @@ class Ashby(JobSystem):
         others = [place.get("location") for place in posting.get("secondaryLocations") or [] if isinstance(place, dict)]
         meta = {"Location": posting.get("location"), "Additional locations": _others(others, posting.get("location")),
                 "Type": _words(posting.get("employmentType")), "Work model": model}
-        return Read(posting["title"], None, clean(posting.get("descriptionPlain")), meta, posting.get("isListed") is not False)
+        return Read(posting["title"], None, clean(posting.get("descriptionPlain")), meta, posting.get("isListed") is not False,
+                    posted_day(posting.get("publishedAt")))
 
     def listed(self, at, item, now):
         job_id = str(item["id"])
@@ -276,7 +300,7 @@ class Lever(JobSystem):
         meta = {"Location": location, "Additional locations": _others(categories.get("allLocations"), location),
                 "Team": categories.get("team"), "Type": categories.get("commitment"),
                 "Work model": WORK_MODELS.get(str(posting.get("workplaceType")).lower())}
-        return Read(posting["text"], None, "\n\n".join(p for p in body if p), meta)
+        return Read(posting["text"], None, "\n\n".join(p for p in body if p), meta, posted=posted_day(posting.get("createdAt")))
 
     def items(self, data):
         return data  # Lever answers with the list itself
@@ -323,7 +347,8 @@ class Recruitee(Subdomain):
                       if offer.get(flag) is True), None)
         meta = {"Location": first, "Additional locations": _others(others, first), "Team": offer.get("department"),
                 "Type": _words(offer.get("employment_type_code")), "Work model": model}
-        return Read(offer["title"], offer.get("company_name"), _sections(("", offer.get("description")), ("Requirements", offer.get("requirements"))), meta)
+        return Read(offer["title"], offer.get("company_name"), _sections(("", offer.get("description")), ("Requirements", offer.get("requirements"))), meta,
+                    posted=posted_day(offer.get("published_at")))
 
     def items(self, data):
         return data["offers"]
@@ -385,7 +410,8 @@ class Teamtailor(Subdomain):
                          p.findtext("tt:country", None, self.spaces)) for p in item.iterfind("tt:locations/tt:location", self.spaces)]
         return {"id": link[2] if link else None, "slug": link[1] if link else "", "company": company, "places": [p for p in places if p],
                 "title": item.findtext("title"), "description": item.findtext("description") or "",
-                "team": item.findtext("tt:department", None, self.spaces), "model": self.models.get(item.findtext("remoteStatus") or "")}
+                "team": item.findtext("tt:department", None, self.spaces), "model": self.models.get(item.findtext("remoteStatus") or ""),
+                "posted": posted_day(item.findtext("pubDate"))}
 
     def read(self, data, job_id, now):
         job = next((j for j in data["jobs"] if j["id"] == job_id), None)
@@ -393,7 +419,7 @@ class Teamtailor(Subdomain):
             return NotOnBoard("The company's Teamtailor feed doesn't list this posting.")
         first = next(iter(job["places"]), None)
         meta = {"Location": first, "Additional locations": _others(job["places"], first), "Team": job["team"], "Work model": job["model"]}
-        return Read(job["title"], job["company"], html_to_text(job["description"]), meta)
+        return Read(job["title"], job["company"], html_to_text(job["description"]), meta, posted=job["posted"])
 
     def listed(self, at, item, now):
         found = self.read({"jobs": [item]}, item["id"], now)
@@ -454,7 +480,9 @@ class Workable(JobSystem):
         meta = {"Location": first, "Additional locations": _others(item["places"], first), "Team": item.get("department"),
                 "Type": item.get("employment_type"), "Work model": "Remote" if item.get("telecommuting") is True else None}
         url = f"{at.link}/j/{item['shortcode']}" if safe(item["shortcode"]) else None
-        return to_posting(url, Read(item["title"], item["company"], _sections(("", item.get("description"))), meta)) if url else None
+        found = Read(item["title"], item["company"], _sections(("", item.get("description"))), meta,
+                     posted=posted_day(item.get("published_on") or item.get("created_at")))
+        return to_posting(url, found) if url else None
 
 
 class SmartRecruiters(JobSystem):
@@ -501,7 +529,7 @@ class SmartRecruiters(JobSystem):
         meta = {"Location": re.sub(r"(?:\s*,)+", ",", full) if full else None,  # a missing region leaves `Lisbon, , Portugal`
                 "Team": (posting.get("department") or {}).get("label"), "Type": (posting.get("typeOfEmployment") or {}).get("label"),
                 "Work model": next((WORK_MODELS[k] for k in ("remote", "hybrid") if place.get(k) is True), None)}
-        return Read(posting["name"], (posting.get("company") or {}).get("name"), text, meta)
+        return Read(posting["name"], (posting.get("company") or {}).get("name"), text, meta, posted=posted_day(posting.get("releasedDate")))
 
     def items(self, data):
         return data["content"]
@@ -587,7 +615,15 @@ class Workday(JobSystem):
         path = item["externalPath"]
         if not path.startswith("/job/") or not self._safe_path(path.removeprefix("/job/")):
             return None
-        return to_posting(at.link + path, Read(item["title"], None, "", {"Location": item.get("locationsText")}))
+        return to_posting(at.link + path, Read(item["title"], None, "", {"Location": item.get("locationsText")},
+                                               posted=self._posted(item.get("postedOn"), now)))
+
+    def _posted(self, label, now: datetime) -> str | None:
+        """Workday says only how long ago: "Posted Today", "Posted 5 Days Ago", or "Posted 30+ Days Ago", which could be any time."""
+        days = re.fullmatch(r"posted\s+(?:(today)|(yesterday)|(\d+)\s+days?\s+ago)", str(label or "").strip(), re.I)
+        if days is None:
+            return None
+        return (now - timedelta(days=0 if days[1] else 1 if days[2] else int(days[3]))).astimezone(UTC).date().isoformat()
 
 
 def _joined(value) -> str | None:
@@ -731,7 +767,7 @@ class Breezy(Subdomain):
         url = f"{at.link}/p/{friendly}" if safe(friendly) and friendly.startswith(f"{job_id}-") else f"{at.link}/p/{job_id}"
         place = item.get("location") or {}
         meta = {"Location": place.get("name"), "Work model": "Remote" if place.get("is_remote") is True else None}
-        return to_posting(url, Read(item["name"], (item.get("company") or {}).get("name"), "", meta))
+        return to_posting(url, Read(item["name"], (item.get("company") or {}).get("name"), "", meta, posted=posted_day(item.get("published_date"))))
 
 
 class Gem(JobSystem):
@@ -763,7 +799,7 @@ class Gem(JobSystem):
         teams = [d.get("name") for d in posting.get("departments") or [] if isinstance(d, dict) and d.get("name")]
         model = {"remote": "Remote", "hybrid": "Hybrid", "in_office": "On-site"}.get(posting.get("location_type"))
         meta = {"Location": (posting.get("location") or {}).get("name"), "Team": ", ".join(teams), "Work model": model}
-        return Read(posting["title"], None, html_to_text(posting.get("content") or ""), meta)
+        return Read(posting["title"], None, html_to_text(posting.get("content") or ""), meta, posted=posted_day(posting.get("first_published_at")))
 
     def items(self, data):
         return data

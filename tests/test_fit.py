@@ -326,3 +326,26 @@ def test_a_writing_rule_is_never_a_deal_breaker_nor_backs_a_reason(tmp_path):
 
     reason = {"text": "You have 9 years of Kubernetes at Initech.", "cites": ["preferences"]}
     assert [w for w, _ in failures(check_fit(report(reason=reason), loaded, DESCRIPTION))] == ["reason"]
+
+
+WHERE_AND_TITLE = """\
+locations: [Remote, Karachi]
+blocked_locations: [US, San Francisco]
+blocked_location_phrases: [US only]
+blocked_title_words: [Senior]
+"""
+
+
+def test_a_blocked_location_phrase_or_title_word_is_only_a_warning_and_may_be_listed_in_the_filters_words(tmp_path):
+    filtered_profile(tmp_path)
+    (tmp_path / "data" / "profile" / "preferences.yaml").write_text(WHERE_AND_TITLE, encoding="utf-8")
+    loaded = load_profile(tmp_path)
+    description = "Location: Remote - US\nAdditional locations: San Francisco\n\n" + DESCRIPTION + "This role is US\nonly.\n"
+    job = {"company": "Globex", "role": "Senior Backend Engineer"}
+
+    assert failures(check_fit(report(), loaded, description, job)) == []  # the user chose the job: the fit report judges it
+
+    hits = [{"preference": "blocked_locations", "job_says": "Remote - US; San Francisco"},
+            {"preference": "blocked_location_phrases", "job_says": "US only"},
+            {"preference": "blocked_title_words", "job_says": "Senior Backend Engineer"}]
+    assert failures(check_fit(report(deal_breakers=hits, verdict="Skip"), loaded, description, job)) == []

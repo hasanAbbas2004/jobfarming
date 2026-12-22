@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.career_ops import CareerOpsError, import_career_ops
+from jobfarming.career_ops import FILTER_FIELDS, CareerOpsError, import_career_ops
 from jobfarming.jobs import add_job, jobs_folder, load_job, set_status
 
 SAMPLE = Path(__file__).parent / "fixtures" / "career-ops"
@@ -636,8 +636,51 @@ def test_a_second_import_adds_no_company_or_posting_and_leaves_both_files_as_the
 def test_career_ops_search_filters_are_reported_for_the_user_to_set_not_copied(root, career_ops):
     report = import_career_ops(root, with_search(career_ops), today=TODAY)
 
-    assert report.career_ops_filters == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"]}
+    assert report.career_ops_filters == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"],
+                                         "years of experience": ["your years (not found in config/profile.yml), plus 0 to stretch"]}
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_each_of_career_ops_search_filters_is_reported_with_the_preference_it_would_set(root, career_ops):
+    filters = """\
+location_filter:
+  always_allow: [Worldwide, Pakistan]
+  allow: [Remote, EMEA]
+  block: [United States, "EU -"]
+  block_hard: [India]
+country_eligibility_filter:
+  exclusionary: [must be based in the us]
+  inclusive: [work from anywhere]
+max_posting_age_days: 45
+experience_filter: {enabled: true, stretch_years: 0, action: drop}
+"""
+    (career_ops / "config").mkdir(exist_ok=True)
+    (career_ops / "config" / "profile.yml").write_text("candidate:\n  years_of_experience: 2.5\nlocation:\n  country: Pakistan\n", encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops, portals=PORTALS.replace("experience_filter: {enabled: true, stretch_years: 0, action: drop}\n", "") + filters), today=TODAY)
+
+    assert report.career_ops_filters == {
+        "title keywords": ["Product Manager", "AI"],
+        "titles to leave out": ["Clinical"],
+        "locations always allowed": ["Worldwide", "Pakistan"],
+        "your country": ["Pakistan"],
+        "locations allowed": ["Remote", "EMEA"],
+        "locations blocked": ["United States", "EU -", "India"],
+        "eligibility phrases that rule a posting out": ["must be based in the us"],
+        "eligibility phrases that keep one": ["work from anywhere"],
+        "oldest posting, in days": ["45"],
+        "years of experience": ["2.5, plus 0 to stretch"],
+    }
+    assert set(FILTER_FIELDS) >= set(report.career_ops_filters)
+    assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_an_experience_filter_turned_off_is_not_reported(root, career_ops):
+    portals = PORTALS.replace("enabled: true, stretch_years: 0", "enabled: false, stretch_years: 0")
+
+    report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
+
+    assert "years of experience" not in report.career_ops_filters
 
 
 def test_a_career_ops_without_portals_or_an_inbox_imports_its_tracker_as_before(root, career_ops):

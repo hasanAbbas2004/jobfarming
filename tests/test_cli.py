@@ -888,6 +888,19 @@ def test_filters_lists_what_the_job_fails_and_fit_insists_on_it_then_shows_the_r
     assert "Years of experience</strong>: the job says “5+ years of experience in payments.” — The job asks for 5+ years" in html
 
 
+def test_filters_warns_of_a_blocked_title_word_or_location_phrase_which_the_fit_report_judges(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences="blocked_title_words: [Senior]\nblocked_location_phrases: [US only]\n")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. This role is US only.\n", encoding="utf-8")
+    assert main(["add-job", "--company", "Globex", "--role", "Senior Backend Engineer", "--description-file", "pasted.txt"]) == 0
+    capsys.readouterr()
+
+    assert main(["filters", "globex-senior-backend-engineer"]) == 0
+    assert capsys.readouterr().out == (
+        "[WARN] The description says “US only”, one of your blocked location phrases.\n"
+        "[WARN] The title has Senior, one of your blocked title words.\n"
+    )
+
+
 def test_filters_with_none_set_or_none_failed_says_the_job_passes(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, skills=PYTHON)
     add_globex(root)
@@ -1751,7 +1764,9 @@ def test_log_with_no_file_says_so(tmp_path, monkeypatch, capsys):
 
 
 def test_thin_lists_each_thin_entry_and_says_when_there_are_none(tmp_path, monkeypatch, capsys):
-    full = "target_roles: [Analyst]\nlocations: [Remote]\nmin_salary: {amount: 1, currency: USD, period: year}\nwork_authorization: Any\n"
+    full = ("target_roles: [Analyst]\nlocations: [Remote]\nmin_salary: {amount: 1, currency: USD, period: year}\nwork_authorization: Any\n"
+            "max_years_required: 3\nblocked_title_words: [Senior]\nremote_regions: [Worldwide]\nblocked_locations: [US]\n"
+            "blocked_location_phrases: [US only]\nmax_posting_age_days: 45\n")
     story = "- {id: s, kind: story, title: T, situation: S, action: A, result: Saved 3 days}\n"
     root = repo(tmp_path, monkeypatch, experience=ACME, skills="- {id: excel, name: Excel}\n- {id: sql, name: SQL}\n", stories=story)
     capsys.readouterr()
@@ -1760,7 +1775,9 @@ def test_thin_lists_each_thin_entry_and_says_when_there_are_none(tmp_path, monke
     assert capsys.readouterr().out == (
         "[THIN] skills.yaml: No proof. Which role, bullet or project shows each one? (excel, sql)\n"
         "[THIN] preferences.yaml: Not set: target_roles, locations, min_salary, work_authorization. Jobs can't be judged against them.\n"
-        "2 thing(s) worth adding. None of them is an error.\n")
+        "[THIN] preferences.yaml: Search filters not set: max_years_required, blocked_title_words, blocked_locations, "
+        "blocked_location_phrases, max_posting_age_days. A scan lets through every posting they would rule out.\n"
+        "3 thing(s) worth adding. None of them is an error.\n")
 
     write = root / "data" / "profile"
     (write / "skills.yaml").write_text("- {id: sql, name: SQL, proof: [acme]}\n", encoding="utf-8")
@@ -2018,8 +2035,12 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     assert not any("already tracked" in line for line in out)
     assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
             "`/jobfarming scan` shows them.") in out
-    assert ("[NOTE] career-ops' search filters weren't copied, since they're your settings: title keywords: Product Manager, AI; "
-            "titles to leave out: Clinical. Set yours in data/profile/preferences.yaml (title_keywords).") in out
+    at = out.index("[NOTE] career-ops' search filters weren't copied, since they're your settings. Set the ones you want in "
+                   "data/profile/preferences.yaml, in the preference after each:")
+    assert out[at + 1:at + 4] == ["[NOTE]   title keywords (title_keywords): Product Manager, AI",
+                                  "[NOTE]   titles to leave out (blocked_title_words): Clinical",
+                                  "[NOTE]   years of experience (max_years_required): your years (not found in config/profile.yml), "
+                                  "plus 0 to stretch"]
     assert out[-1] == "Imported 5 applications from career-ops."
 
 

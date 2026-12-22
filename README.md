@@ -54,7 +54,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Your writing rules.** Tell Claude how you want your documents written ("keep the summary to two sentences", "cover letters: three short paragraphs", "never call me a founder") and it saves each rule in `data/profile/preferences.yaml`. Every CV, cover letter and application answer follows them after that. A rule can change wording and what is left out, never the facts.
 
-**Search filters.** Set these in `data/profile/preferences.yaml`, or ask Claude to. A company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. See [the profile format](docs/profile-format.md).
+**Search filters.** Set these in `data/profile/preferences.yaml`, or ask Claude to. A company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. A scan also skips titles with words you block (`Senior`, `Staff`), postings only open to places you block (`United States`, or "US only" in the description) unless they name one of your `remote_regions`, and postings older than your limit in days; for a job you add yourself these are only warnings, and Claude judges the rest. `uv run jobfarming thin` lists the filters you haven't set. See [the profile format](docs/profile-format.md).
 
 **Where you stand.** When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no"). It is recorded with the day. Ask "where do my applications stand?" for one line per job with its verdict and status.
 
@@ -63,14 +63,14 @@ In Claude Code, in this folder. You can type the commands below or just say what
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
 - **Remote job feeds.** Say "also check Remotive" to have each scan read a site that lists remote jobs from many companies: Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely or Working Nomads. A job found there and on the company's own board is listed once. Feeds often say "Anywhere" for a job open in one country only, so their postings say where the location came from, and Claude looks for the employer's own posting when you add one.
-- Set `title_keywords` in `preferences.yaml` before your first scan. Without them, every open posting on every board passes.
+- Set `title_keywords` in `preferences.yaml` before your first scan, and the location, title-word and posting-age filters if you can only work from some places. Without them, every open posting on every board passes.
 - A large board can take a minute or more, and a very large one is read only in part, which the scan says: the first 5,000 postings, or the newest 100 on Workday.
 - Workday limits how often it can be asked, so each company there takes about a minute and a half. If it refuses altogether (HTTP 429), try again later or paste the job's text.
 - SmartRecruiters, Workday and Breezy HR boards don't give descriptions, so your years-of-experience limit is checked when you add a job, not during the scan.
 - If you change your filters, the next scan checks the postings it already found again, as long as they are still listed.
 - Tracked companies are in `data/companies.yaml`, and everything found is in `data/pipeline.yaml`, marked passed or skipped with the reason. To overrule a filter for one posting, change its `filter` there: `skipped` without a `reason` (or with your own) rules it out for good, and `passed` with its `reason` left in place keeps it.
 
-**Moving from career-ops?** Say "import my career-ops search" and give its folder. Each application in its tracker becomes a job with its status, history and posting text. The companies it scans are tracked, if their boards are on a job system jobfarming reads, and the postings waiting in its inbox go to your pipeline; it lists every company it couldn't bring over, with why. Jobs you already saved are left as they are, and your profile and search filters are your own, never copied from career-ops.
+**Moving from career-ops?** Say "import my career-ops search" and give its folder. Each application in its tracker becomes a job with its status, history and posting text. The companies it scans are tracked, if their boards are on a job system jobfarming reads, and the postings waiting in its inbox go to your pipeline; it lists every company it couldn't bring over, with why. Jobs you already saved are left as they are, and your profile and search filters are your own, never copied from career-ops: it lists each of career-ops' filters, and Claude offers to set the ones you want.
 
 ## Known limits
 

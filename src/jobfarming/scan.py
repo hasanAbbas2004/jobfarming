@@ -216,8 +216,9 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
     def checked(posting, company_name: str, found: str, via: str | None) -> Found:
         """The posting as the pipeline lists it, checked with the search filters as they are now."""
-        job = {"company": company_name, "role": posting.role, "description": posting.description}
-        hits = passes_filters(job, preferences)[1]  # in a scan, a title without the keywords is skipped too
+        job = {"company": company_name, "role": posting.role, "description": posting.description, "location": posting.location,
+               "posted": posting.posted}
+        hits = passes_filters(job, preferences, today)[1]  # in a scan, every hit is skipped: a title without the keywords too
         reason = " ".join(h.reason for h in hits) or None
         return Found(posting.url, company_name, posting.role, posting.location, found, "skipped" if hits else "passed", reason, via)
 

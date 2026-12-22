@@ -130,7 +130,11 @@ title_keywords: [product, program]   # a title with none of these gets a warning
 max_years_required: 3                # a job that clearly requires more years of experience gets a Skip
 blocked_companies:                   # a job from one of these gets a Skip (case, accents, spaces, punctuation and a suffix like Inc or Technologies don't matter)
   - {name: Initech, reason: Interviewed in 2025; the process was a mess}
-remote_regions: [Worldwide, EMEA]    # a remote job limited to a region not listed here is a deal-breaker
+remote_regions: [Worldwide, EMEA, Pakistan]   # where a remote job must be open to: one limited to a region not listed here is a deal-breaker; a posting naming one is never ruled out by the three filters below
+blocked_locations: [United States, US, Europe, San Francisco]   # a posting whose every place names one of these, and none of remote_regions, is ruled out
+blocked_location_phrases: [US only, must be based in the US]    # a description that says one of these, and names none of remote_regions, is ruled out
+blocked_title_words: [Senior, Staff, Principal, "word: Lead"]   # a title with one of these is ruled out; `word:` (quoted) matches only the whole word
+max_posting_age_days: 45             # a scan skips a posting its board says is older than this many days
 # Your own rules for every CV, cover letter and application answer (optional):
 writing_rules:
   - Keep the summary to two or three sentences
@@ -138,5 +142,12 @@ writing_rules:
   - Never call me a founder
 ```
 `writing_rules` are your own rules, in plain words, for every CV, cover letter and application answer: what to keep short, what to lead with, a word never to use. Each is one line of text. A rule shapes wording and what is left out; it never adds a fact, so a rule asking for one the profile doesn't have can't be kept, and Claude says so. Tell Claude a rule ("never call me a founder") and it is saved here.
+
+**What the newer filters rule out, and how.** None of them forces a Skip in a fit report: each can misread a posting, so `filters` and `fit` only warn, and Claude judges the job (you chose it). A scan skips every posting any filter rules out, with the reason in `data/pipeline.yaml`. All matching ignores case and spacing, and a word never matches inside another word (`US` isn't in "Austin").
+- `blocked_locations` reads only the posting's location: the board's, or the `Location:` and `Additional locations:` lines a fetched description starts with. Places are split at `;`, `/`, `|` and "or", and the posting is ruled out only when every place names a blocked location: "Remote - US" is, "New York / Remote" isn't. A posting with no location, or "Remote" or "Worldwide" alone, is never ruled out (unless you block those words yourself).
+- `blocked_location_phrases` reads the whole description. A hyphen and a space count as the same (`US-based` is `US based`). A phrase must end where a word ends: `US only` isn't in "focus only", and `based in the US` isn't in "based in the USA".
+- `remote_regions` rescues a posting from both: one whose location (or, for a phrase, whose description) names one of your regions, such as "Remote - US or EMEA", is left for the fit report. List your own country here too. A word that appears in many descriptions ("worldwide") also lets through the ones that say it in passing, which a scan's summary then flags.
+- `blocked_title_words` match at the start of a word, like `title_keywords`: `Intern` also rules out "Internship" and "International". Write `"word: Intern"` (quoted, because of the colon) to match only the whole word.
+- `max_posting_age_days` counts from the day the board says a posting was first published. A board that gives no date (and Workday's "Posted 30+ Days Ago") never rules a posting out for its age. A saved job has no posting date, so `filters` and `fit` don't check it.
 
 A years figure counts only when the job clearly requires it of everyone: "5+ years of experience". A preferred figure ("ideally 5 years"), one for a single skill ("3 years with SQL", "5+ years of Python", "experience in Java"), years offered instead of a degree, a figure with "or an equivalent combination" a ceiling ("up to 10 years") and the company's or a colleague's experience ("Globex has 12 years of experience") never do.

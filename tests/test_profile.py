@@ -384,8 +384,26 @@ def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path
     assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
 
 
+def test_where_a_job_can_be_done_from_posting_age_and_blocked_title_words_load(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="""\
+        remote_regions: [Worldwide, Pakistan]
+        blocked_locations: [United States, San Francisco]
+        blocked_location_phrases: [US only, must be based in the US]
+        blocked_title_words: [Senior, "word: Lead"]
+        max_posting_age_days: 45
+        """)
+
+    preferences = load_profile(tmp_path).preferences
+    assert (preferences.blocked_locations, preferences.blocked_location_phrases) == (
+        ["United States", "San Francisco"], ["US only", "must be based in the US"])
+    assert (preferences.blocked_title_words, preferences.max_posting_age_days) == (["Senior", "word: Lead"], 45)
+
+
 WRITING_RULE = "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
 YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+AGE = "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`."
+TITLE_WORD = "write each as a word or words from a job title, like `- Senior`, or `- \"word: Lead\"` to match the whole word only."
 
 
 @pytest.mark.parametrize("preferences, message", [
@@ -398,6 +416,15 @@ YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3
     ("remote_regions: EMEA\n", "write a list, like `remote_regions: [first, second]`."),
     ("blocked_companies:\n  - {name: Initech}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
     ("blocked_companies:\n  - {name: '', reason: x}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+    ("max_posting_age_days: 0\n", AGE),
+    ("max_posting_age_days: 3651\n", AGE),
+    ("max_posting_age_days: 6 weeks\n", AGE),
+    ("blocked_locations: United States\n", "write a list, like `blocked_locations: [first, second]`."),
+    ("blocked_locations: ['  ']\n", "write each place as text, like `- United States`."),
+    ("blocked_location_phrases: ['']\n", "write each phrase as text, like `- US only`."),
+    ("blocked_title_words: [' ']\n", TITLE_WORD),
+    ("blocked_title_words: ['word:']\n", TITLE_WORD),
+    ("blocked_title_words:\n  - {word: Lead}\n", TITLE_WORD),
     ("writing_rules: Keep it short\n", "write a list, like `writing_rules: [first, second]`."),
     ("writing_rules:\n  - {short: yes}\n", WRITING_RULE),
     ("writing_rules:\n  - ''\n", WRITING_RULE),
