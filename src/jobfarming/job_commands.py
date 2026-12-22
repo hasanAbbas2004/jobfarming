@@ -4,7 +4,18 @@ from datetime import date
 from pathlib import Path
 
 from jobfarming.basics import NAMES_EXAMPLE, NO_JOBS
-from jobfarming.jobs import JobError, add_job, find_by_link, find_job, fit_status, list_jobs, load_job, record_check, set_status
+from jobfarming.jobs import (
+    JobError,
+    add_job,
+    find_by_link,
+    find_job,
+    fit_status,
+    list_jobs,
+    load_job,
+    posting_key,
+    record_check,
+    set_status,
+)
 from jobfarming.output import cant, fail, parse_json, user_path
 from jobfarming.search import Closed, Fetched, Open, check_open, fetch_job, posting_link, web_address
 
@@ -152,10 +163,26 @@ def _jobs(root: Path) -> int:
     for *cells, name in table:
         start = "  ".join(cell.ljust(w) for cell, w in zip(cells, widths, strict=True))
         print(f"{start}  {name}" if len(start) + 2 + len(name) <= JOBS_WIDTH else f"{start.rstrip()}\n  {name}")
+    _note_same_links(readable)
     for r in rows:
         if r.problem is not None:
             print(f"[FAIL] {r.slug}: {r.problem}")
     return 0 if len(readable) == len(rows) else 1
+
+
+def _note_same_links(rows: list) -> None:
+    """Note each job whose link names the posting another saved job's does (two saves of one job, as before the job store
+    told them apart), with how to set it aside. The one to keep is the first with a status still going; nothing is changed."""
+    by_posting = {}
+    for r in rows:
+        if key := posting_key(r.url):
+            by_posting.setdefault(key, []).append(r)
+    for same in by_posting.values():
+        keep = next((r for r in same if r.status not in (None, "Discarded")), same[0])
+        for r in same:
+            if r is not keep and r.status != "Discarded":
+                print(f"[NOTE] {r.slug} has the same link as {keep.slug}. If they are one job, set this one aside with "
+                      f"`uv run jobfarming status {r.slug} Discarded`: its files are kept.")
 
 
 COMMANDS = {

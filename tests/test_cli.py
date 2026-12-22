@@ -892,6 +892,26 @@ def test_jobs_stays_within_100_columns_and_puts_a_name_too_long_for_its_row_on_a
     assert len(long.slug) > 70 and max(len(line) for line in out.splitlines()) <= 100
 
 
+def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    link = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+    kept = saved_job(root, url=link)
+    main(["status", "canonical-junior-project-manager", "Applied"])
+    extra = add_job(root, "Canonical", "Junior PM", "text\n").folder  # saved before the fixes, with the same link
+    (extra / "state.yaml").write_text((extra / "state.yaml").read_text(encoding="utf-8") + f"url: {link}?gh_src=x\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()}
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    out = capsys.readouterr().out.splitlines()
+
+    assert out[-1] == (f"[NOTE] {extra.name} has the same link as {kept.name}. If they are one job, set this one aside with "
+                       f"`uv run jobfarming status {extra.name} Discarded`: its files are kept.")
+    assert len(out) == 4
+    assert {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()} == before
+
+
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
     from datetime import date
 
