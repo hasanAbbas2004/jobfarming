@@ -1,0 +1,27 @@
+{
+ "00-warning": "made-up",
+ "0-legal-notice": "Please link back to the URL found on Remotive.",
+ "job-count": 2,
+ "jobs": [
+  {
+   "id": 101,
+   "url": "https://remotive.com/remote-jobs/software-development/backend-engineer-101",
+   "title": "Backend Engineer",
+   "company_name": "Globex",
+   "category": "Software Development",
+   "job_type": "full_time",
+   "publication_date": "2026-12-18T17:17:18",
+   "candidate_required_location": "Worldwide",
+   "salary": "",
+   "description": "<p>Globex moves parcels.</p><ul><li>5+ years of experience with Python</li></ul>"
+  },
+  {
+   "id": 102,
+   "url": "https://remotive.com/remote-jobs/sales/account-executive-102",
+   "title": "Account Executive",
+   "company_name": "Initech",
+   "candidate_required_location": "USA",
+   "description": "<p>Sell things.</p>"
+  }
+ ]
+}

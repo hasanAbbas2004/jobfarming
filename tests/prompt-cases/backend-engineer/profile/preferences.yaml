@@ -2,3 +2,6 @@ target_roles: [Backend Engineer]
 locations: [Remote]
 min_salary: {amount: 50000, currency: USD, period: year}
 work_authorization: Citizen of Nigeria; works as a contractor
+writing_rules:
+  - Never describe me as passionate about anything
+  - Keep the summary to two sentences

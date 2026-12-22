@@ -20,6 +20,8 @@ Run `uv run jobfarming validate`. If it reports problems, show them and stop.
 - The job's `fit.json`: which requirements have evidence (and the entries that back them) and which are gaps.
 - The job's `description.txt`: to judge what matters to this employer. Never copy facts from it into the CV.
 
+**The user's writing rules.** Follow every rule in `writing_rules` in `data/profile/preferences.yaml`, if it has any (such as "Keep the summary to two sentences" or "Never call me a founder"). A rule can decide what to leave out, what to put first and how to word it. It never adds a fact: the facts rule always wins. If a rule can't be kept (it needs a fact the profile doesn't have, or two rules clash), keep the facts, and when you hand over, name the rule and say why it wasn't kept.
+
 ## 4. Write `data/jobs/<folder>/cv.json`
 
 Use the master CV's document shape and rules: read sections 3 and 4 of `prompts/master-cv.md` and follow them, with these changes:

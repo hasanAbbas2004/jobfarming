@@ -52,6 +52,8 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem are read through their public APIs (a Breezy HR posting's text from its own page). For other sites Claude reads the page, or asks you to paste it.
 
+**Your writing rules.** Tell Claude how you want your documents written ("keep the summary to two sentences", "cover letters: three short paragraphs", "never call me a founder") and it saves each rule in `data/profile/preferences.yaml`. Every CV, cover letter and application answer follows them after that. A rule can change wording and what is left out, never the facts.
+
 **Search filters.** Set these in `data/profile/preferences.yaml`, or ask Claude to. A company you blocked, or a job that clearly requires more years of experience than your limit, is always a Skip, with the reason shown. See [the profile format](docs/profile-format.md).
 
 **Where you stand.** When you apply, interview or hear back, say so ("I applied to Globex", "Acme said no"). It is recorded with the day. Ask "where do my applications stand?" for one line per job with its verdict and status.
@@ -60,6 +62,7 @@ In Claude Code, in this folder. You can type the commands below or just say what
 
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
+- **Remote job feeds.** Say "also check Remotive" to have each scan read a site that lists remote jobs from many companies: Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely or Working Nomads. A job found there and on the company's own board is listed once. Feeds often say "Anywhere" for a job open in one country only, so their postings say where the location came from, and Claude looks for the employer's own posting when you add one.
 - Set `title_keywords` in `preferences.yaml` before your first scan. Without them, every open posting on every board passes.
 - A large board can take a minute or more, and a very large one is read only in part, which the scan says: the first 5,000 postings, or the newest 100 on Workday.
 - Workday limits how often it can be asked, so each company there takes about a minute and a half. If it refuses altogether (HTTP 429), try again later or paste the job's text.

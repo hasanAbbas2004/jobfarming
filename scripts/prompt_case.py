@@ -52,6 +52,9 @@ def check(case: str, folder: Path) -> int:
     for path in made:
         text = path.read_text(encoding="utf-8-sig").lower()
         wrong += [f"`{words}` is in {path.name}" for words in expected.get("never", []) if words.lower() in text]
+        if path.stem in ("cv", "cover", "answers"):  # the documents the writing rules are for, not the fit report
+            wrong += [f"{path.name} breaks a writing rule: `{words}` is in it" for words in expected.get("breaks_writing_rules", [])
+                      if words.lower() in text]
         if path.suffix == ".json" and path.name != "fit.json":
             wrong += recheck(folder, job, path)
     for problem in wrong:

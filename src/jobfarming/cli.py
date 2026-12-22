@@ -720,7 +720,8 @@ def _prep(root: Path, job: str) -> int:
 
 
 LOG_SHAPE = ('a JSON object: {"under": the ID of a role, project or education entry, "entry": {"id": ..., "text": ...}} for a bullet, or '
-             '{"section": "stories", "entry": {...}} for an entry of its own, with its fields as docs/profile-format.md shows')
+             '{"section": "stories", "entry": {...}} for an entry of its own, with its fields as docs/profile-format.md shows, '
+             'or {"writing_rule": "one line"} for a rule every CV, cover letter and answer follows')
 
 
 def _log(root: Path, file: str) -> int:
@@ -732,6 +733,8 @@ def _log(root: Path, file: str) -> int:
     except OSError as e:
         print(f"[FAIL] Can't read {file} ({e.strerror}). Write the entry to a file first, as {LOG_SHAPE}.")
         return 1
+    if logged and "writing_rule" in logged:
+        return _log_rule(root, file, logged)
     place = [logged.get(key) for key in ("under", "section") if key in logged] if logged else []
     if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
         print(f"[FAIL] {file} should hold {LOG_SHAPE}.")
@@ -755,6 +758,32 @@ def _log(root: Path, file: str) -> int:
     print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
     if problems := validate(root):
         print(f"[NOTE] The profile has {len(problems)} problem(s) that were there before. Run `uv run jobfarming validate` to see them.")
+    return 0
+
+
+def _log_rule(root: Path, file: str, logged: dict) -> int:
+    from jobfarming.fetch import one_line
+    from jobfarming.profile import ProfileInvalid, add_writing_rule
+
+    rule = logged["writing_rule"]
+    if len(logged) != 1 or not isinstance(rule, str):
+        print(f"[FAIL] {file} should hold {LOG_SHAPE}.")
+        return 1
+    try:
+        add_writing_rule(root, rule)
+    except ProfileInvalid as e:
+        for p in e.problems:
+            print(f"[FAIL] {p.file}: {p.message}")
+        print("Nothing was saved.")
+        return 1
+    except ValueError as e:
+        print(f"[FAIL] {e} Nothing was saved.")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or 'the profile'} ({e.strerror}). Close it if it's open in another program, then run this again.")
+        return 1
+    print(f"[OK] Saved in preferences.yaml, under `writing_rules`: {one_line(rule)}\n"
+          "Every CV, cover letter and application answer from now on follows it.")
     return 0
 
 
@@ -862,12 +891,33 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     return 0
 
 
+def _add_feed(root: Path, name: str) -> int:
+    from jobfarming.feeds import FEEDS, FeedError, add_feed
+
+    try:
+        fid, added = add_feed(root, name)
+    except FeedError as e:
+        print(f"[FAIL] {e}")
+        return 1
+    except OSError as e:
+        print(f"[FAIL] Can't write {e.filename or 'data/feeds.yaml'} ({e.strerror}). Close it if it's open in another program, "
+              "then run this again.")
+        return 1
+    feed = FEEDS[fid]
+    if not added:
+        print(f"[OK] {feed.name} is already read in each scan; nothing was changed.")
+        return 0
+    print(f"[OK] Reading {feed.name} ({feed.home}) in each scan. Its postings say where they came from: a feed's location is "
+          "often broader than the employer's.")
+    return 0
+
+
 def _scan(root: Path) -> int:
     from jobfarming.profile import ProfileInvalid
     from jobfarming.scan import ScanError, scan
 
     try:
-        report = scan(root, reading=lambda company: print(f"Reading {company}'s board...", flush=True))
+        report = scan(root, reading=lambda what: print(f"Reading {what}...", flush=True))
     except ScanError as e:
         print(f"[FAIL] {e}")
         return 1
@@ -881,7 +931,8 @@ def _scan(root: Path) -> int:
     for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):
         for found in postings:  # the skipped ones only as a count: their reasons are in the pipeline
             if found.filter == "passed":
-                where = f" ({found.location})" if found.location else ""
+                says = f"says {found.via}" if found.via else ""
+                where = f" ({', '.join(part for part in (found.location, says) if part)})" if found.location or says else ""
                 print(f"[{label}] {found.company}: {found.role}{where} {found.url}")
     for company, message in report.partial:
         print(f"[NOTE] {company}: {message}")
@@ -967,6 +1018,12 @@ def _print_search(report) -> None:
               "`uv run jobfarming scan` reads their boards.")
     for name, why in report.companies_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")
+    if report.feeds_tracked:
+        n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
+        print(f"[TRACK] Now reading {n} job feed{'s' if n != 1 else ''} career-ops reads: {names}. `uv run jobfarming scan` reads "
+              f"{'them' if n != 1 else 'it'} after the boards.")
+    for name, why in report.feeds_left:
+        print(f"[LEFT] {one_line(name)}: {one_line(why)}")
     if report.companies_disabled:
         n = report.companies_disabled
         print(f"[NOTE] {n} compan{'ies' if n != 1 else 'y'} turned off in career-ops {'were' if n != 1 else 'was'} left out.")
@@ -1033,6 +1090,9 @@ def main(argv: list[str] | None = None) -> int:
     filters = sub.add_parser("filters", help="Check a saved job against the search filters in preferences.yaml, before judging its fit.")
     filters.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     sub.add_parser("jobs", help="List every saved job: company, role, verdict, status and the day it last changed.")
+    feed = sub.add_parser("add-feed", help="Read a job feed, a site listing postings from many companies, in each scan: "
+                          "Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely or Working Nomads.")
+    feed.add_argument("name", help="The feed's name, such as Remotive or \"We Work Remotely\".")
     company = sub.add_parser("add-company", help="Track a company's job board on a job system jobfarming reads, such as Greenhouse, Lever or Workday, after checking its jobs can be read.")
     company.add_argument("link", help="The board's link, like https://jobs.lever.co/acme (a posting's link works too).")
     company.add_argument("--name", help="The company's name, if the board doesn't give it.")
@@ -1089,6 +1149,8 @@ def main(argv: list[str] | None = None) -> int:
         return _filters(root, args.job)
     if args.command == "scan":
         return _scan(root)
+    if args.command == "add-feed":
+        return _add_feed(root, args.name)
     if args.command == "add-company":
         return _add_company(root, args.link, args.name)
     if args.command == "import-career-ops":

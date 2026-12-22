@@ -1,0 +1,15 @@
+{
+ "apiVersion": "made-up",
+ "friendlyNotice": "Please ensure Jobicy is clearly credited with a direct link to the source.",
+ "hasMore": false,
+ "jobs": [
+  {
+   "id": 301,
+   "url": "https://jobicy.com/jobs/301-backend-engineer",
+   "jobTitle": "Backend Engineer",
+   "companyName": "Stark",
+   "jobGeo": "EMEA",
+   "jobDescription": "<p>Globex moves parcels.</p><ul><li>5+ years of experience with Python</li></ul>"
+  }
+ ]
+}
