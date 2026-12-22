@@ -4,8 +4,10 @@ Each board is read through its job system's public API, the way career-ops'
 scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -52,18 +54,52 @@ class ScanReport:
 
 
 def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
+    """The opener, asking one job system one thing at a time and pausing between two requests to it, even when several
+    boards are read at once."""
     asked: set[str] = set()
+    turns: dict[str, threading.Lock] = {}
+    guard = threading.Lock()
     opener = patient(opener, wait)
 
     def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
         host = urlsplit(url).hostname or ""
         domain = ".".join(host.split(".")[-2:])  # the job system: some give each company a host of its own
-        if domain in asked:
-            wait(next((system.seconds_between for system in SYSTEMS if system.owns(host)), JobSystem.seconds_between))
-        asked.add(domain)
-        return opener(url, *data)
+        with guard:
+            turn = turns.setdefault(domain, threading.Lock())
+        with turn:
+            if domain in asked:
+                wait(next((system.seconds_between for system in SYSTEMS if system.owns(host)), JobSystem.seconds_between))
+            asked.add(domain)
+            return opener(url, *data)
 
     return throttled
+
+
+SECONDS_BETWEEN_WRITES = 20.0  # a pipeline of thousands of postings takes seconds to write: once a board, it made a long scan longer
+
+
+def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: threading.Event) -> list[Future]:
+    """Run each (key, read) on a worker of its key's own, in order, and different keys at the same time: one job system's
+    boards one after another, as its pace asks, and several systems at once. Each read's answer, or what it raised, is in its
+    future. Once `stop` is set, no read starts."""
+    futures = [Future() for _ in reads]
+    groups: dict[object, list] = {}
+    for (key, read), future in zip(reads, futures, strict=True):
+        groups.setdefault(key, []).append((read, future))
+    for group in groups.values():  # daemon threads: a scan stopped with Ctrl+C stops at once
+        threading.Thread(target=_read_in_turn, args=(group, stop), daemon=True).start()
+    return futures
+
+
+def _read_in_turn(group: list, stop: threading.Event) -> None:
+    for read, future in group:
+        if stop.is_set():
+            future.cancel()
+            continue
+        try:
+            future.set_result(read())
+        except BaseException as e:  # noqa: BLE001 - given to the scan, which raises it
+            future.set_exception(e)
 
 
 def companies_file(root: Path) -> Path:
@@ -264,24 +300,17 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         by_name.setdefault(same, new)
         return True
 
+    # Each job system's boards are read one after another, at its own pace, and different systems (and feeds) at the same
+    # time; the postings are taken in the order of the files, so the pipeline reads the same whatever answers first.
+    steps: list[tuple[str, str | None, str | None, str | Future]] = []  # (name, what is read, the feed's name, its board or a problem)
+    reads: list[tuple[object, Callable[[], object]]] = []
     for name, link, problem in (_company(company) for company in companies):
         if problem:
-            report.failed.append((name or link or "an entry", problem))
+            steps.append((name or link or "an entry", None, None, problem))
             continue
-        if reading:
-            reading(f"{name}'s board")
-        board = read_board(link, opener)
-        if isinstance(board, BoardFailure):
-            report.failed.append((name, board.message))
-            continue
-        report.read += 1
-        if board.partial:
-            report.partial.append((name, board.partial))
-        changed = False
-        for posting in board.postings:
-            changed |= take(posting, name, None)
-        if changed:  # after each board, so a scan stopped partway keeps what it found; nothing new: untouched
-            write_yaml(path, entries)
+        found = find_board(link)
+        reads.append((found[0].name if found else None, lambda link=link: read_board(link, opener)))
+        steps.append((name, f"{name}'s board", None, len(reads) - 1))
     read_feeds = set()
     for entry in feeds:
         fid = feed_id(entry) if isinstance(entry, str) else None
@@ -289,23 +318,38 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             continue  # listed twice: read once, since a feed allows only a few reads a day
         read_feeds.add(fid)
         if fid is None:
-            report.failed.append((one_line(str(entry)) or "an entry", f"`{one_line(str(entry))}` in data/feeds.yaml isn't a job feed "
-                                 f"jobfarming reads. It reads {feed_names()}: fix or delete that line."))
+            steps.append((one_line(str(entry)) or "an entry", None, None, f"`{one_line(str(entry))}` in data/feeds.yaml isn't a job "
+                          f"feed jobfarming reads. It reads {feed_names()}: fix or delete that line."))
             continue
-        feed = FEEDS[fid]
-        if reading:
-            reading(feed.name)
-        board = read_feed(fid, opener)
-        if isinstance(board, BoardFailure):
-            report.failed.append((feed.name, board.message))
-            continue
-        report.read += 1
-        if board.partial:
-            report.partial.append((feed.name, board.partial))
-        changed = False
-        for posting in board.postings:
-            changed |= take(posting, posting.company, feed.name)
-        if changed:
+        reads.append((fid, lambda fid=fid: read_feed(fid, opener)))
+        steps.append((FEEDS[fid].name, FEEDS[fid].name, FEEDS[fid].name, len(reads) - 1))
+    stop = threading.Event()
+    boards = _read_at_once(reads, stop)
+    unsaved, whole, written = False, True, time.monotonic()
+    try:
+        for name, what, via, step in steps:
+            if isinstance(step, str):
+                report.failed.append((name, step))
+                continue
+            if reading:
+                reading(what)
+            board = boards[step].result()
+            if isinstance(board, BoardFailure):
+                report.failed.append((name, board.message))
+                continue
+            report.read += 1
+            if board.partial:
+                report.partial.append((name, board.partial))
+            whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
+            for posting in board.postings:
+                unsaved |= take(posting, posting.company if via else name, via)
+            whole = True
+            if unsaved and time.monotonic() - written >= SECONDS_BETWEEN_WRITES:  # so a scan stopped partway keeps what it found
+                write_yaml(path, entries)
+                unsaved, written = False, time.monotonic()
+    finally:
+        stop.set()
+        if unsaved and whole:  # nothing new: untouched
             write_yaml(path, entries)
     return report
 

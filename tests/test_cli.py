@@ -949,6 +949,18 @@ def boards(monkeypatch, *answers):
     return asked
 
 
+def boards_by_system(monkeypatch, **answers):
+    """Like `boards`, with a queue for each job system (`lever=[...]`), since different systems are read at the same time."""
+    queues = {system: list(queue) for system, queue in answers.items()}
+
+    def opener(url, **limits):
+        status, name = next(queue for system, queue in queues.items() if system in url).pop(0)
+        return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
+
+    monkeypatch.setattr("jobfarming.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+
+
 def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     boards(monkeypatch, (200, "greenhouse-board.json"), (200, "lever-board.json"), (200, "lever-board.json"))
@@ -973,7 +985,7 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
     (root / "data" / "companies.yaml").write_text(
         "- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n- {name: Nobody, board: https://jobs.lever.co/nobody}\n",
         encoding="utf-8")
-    boards(monkeypatch, (200, "greenhouse-board.json"), (404, None), (200, "greenhouse-board.json"), (200, "lever-board.json"))
+    boards_by_system(monkeypatch, greenhouse=[(200, "greenhouse-board.json")] * 2, lever=[(404, None), (200, "lever-board.json")])
     capsys.readouterr()
 
     assert main(["scan"]) == 1
