@@ -291,22 +291,16 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
         if key in saved or (key in seen and known is None):
             return False
-        listed = by_name.get(same) if same is not None and not known else None
-        if same is not None and not known and same in saved_names:
+        named = same if not known else None  # one found earlier is already its entry
+        listed = by_name.get(named) if named else None
+        if named and named in saved_names:
             return False  # a job already saved, posted again under another link or in another place
         if listed is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
         if listed is not None and listed.get("via"):  # found on a feed first: the company's own board has the better link
             earlier.pop(posting_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
             by_scan = _filtered_by_scan(listed)
-            listed["url"] = posting.url  # and location: the feed's was often too broad
-            if posting.location:
-                listed["location"] = posting.location
-            else:
-                listed.pop("location", None)
-            last = list(listed)[-1]
-            del listed["via"]
-            _keep_trailing_comments(listed, last)
+            _adopt_board_link(listed, posting)
             seen.add(key)
             if by_scan:  # checked again with the board's text, which may differ from the feed's
                 now = checked(posting, str(listed.get("company") or company_name), str(listed.get("found")), None)
@@ -346,7 +340,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
     # Each job system's boards are read one after another, at its own pace, and different systems (and feeds) at the same
     # time; the postings are taken in the order of the files, so the pipeline reads the same whatever answers first.
-    steps: list[tuple[str, str | None, str | None, str | Future]] = []  # (name, what is read, the feed's name, its board or a problem)
+    # Each step is (name, the company its postings are from: None for a feed's, the feed's name, its read or a problem).
+    steps: list[tuple[str, str | None, str | None, int | str]] = []
     reads: list[tuple[object, Callable[[], object]]] = []
     for name, link, problem in (_company(company) for company in companies):
         if problem:
@@ -354,7 +349,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             continue
         found = find_board(link)
         reads.append((found[0].name if found else None, lambda link=link: read_board(link, opener)))
-        steps.append((name, f"{name}'s board", None, len(reads) - 1))
+        steps.append((name, name, None, len(reads) - 1))
     read_feeds = set()
     for entry in feeds:
         fid = feed_id(entry) if isinstance(entry, str) else None
@@ -366,17 +361,17 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                           f"feed jobfarming reads. It reads {feed_names()}: fix or delete that line."))
             continue
         reads.append((fid, lambda fid=fid: read_feed(fid, opener)))
-        steps.append((FEEDS[fid].name, FEEDS[fid].name, FEEDS[fid].name, len(reads) - 1))
+        steps.append((FEEDS[fid].name, None, FEEDS[fid].name, len(reads) - 1))
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
     unsaved, whole, written = False, True, time.monotonic()
     try:
-        for name, what, via, step in steps:
+        for name, company, via, step in steps:
             if isinstance(step, str):
                 report.failed.append((name, step))
                 continue
             if reading:
-                reading(what)
+                reading(via or f"{name}'s board")
             board = boards[step].result()
             if isinstance(board, BoardFailure):
                 report.failed.append((name, board.message))
@@ -386,7 +381,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 report.partial.append((name, board.partial))
             whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
             for posting in board.postings:
-                unsaved |= take(posting, posting.company if via else name, via)
+                unsaved |= take(posting, company or posting.company, via)
             whole = True
             if unsaved and time.monotonic() - written >= SECONDS_BETWEEN_WRITES:  # so a scan stopped partway keeps what it found
                 write_yaml(path, entries)
@@ -396,6 +391,19 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         if unsaved and whole:  # nothing new: untouched
             write_yaml(path, entries)
     return report
+
+
+def _adopt_board_link(listed: CommentedMap, posting) -> None:
+    """Give a pipeline entry found on a feed the link and location of the same posting on its company's board, which are
+    better: a feed's location was often too broad."""
+    listed["url"] = posting.url
+    if posting.location:
+        listed["location"] = posting.location
+    else:
+        listed.pop("location", None)
+    last = list(listed)[-1]
+    del listed["via"]
+    _keep_trailing_comments(listed, last)
 
 
 def same_job(company, role) -> tuple[str, str] | None:

@@ -42,11 +42,11 @@ def slug_for(company: str, role: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:100].rstrip("-")
 
 
-def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
-            fill_link: bool = True) -> Job:
+def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
-    overwritten, except that one saved without a link gains the link given (unless `fill_link` is False). It is already there if a saved job's link names the same posting, or if one has the same company and
-    role, unless both have links naming different postings (one company can post one title twice, in two cities).
+    overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link
+    names the same posting, or if one has the same company and role, unless both have links naming different postings
+    (one company can post one title twice, in two cities).
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -66,7 +66,7 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
             state = load_job(folder)
             saved = posting_key(state.get("url"))
             if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
-                if fill_link and key and not (isinstance(state.get("url"), str) and state["url"].strip()):
+                if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
                     state["url"] = url
                     _write_state(folder, state)
                     return Job(slug, folder, created=False, link_added=True)
@@ -354,15 +354,13 @@ def record_check(folder: Path, is_open: bool, today: date | None = None) -> None
     _write_state(Path(folder), state)
 
 
-def fill_state(folder: Path, key: str, value) -> bool:
+def fill_state(folder: Path, key: str, value) -> None:
     """Add a line the job's state file doesn't have yet (such as `career_ops_score`); one already there stays as it is.
-    Every other line, comments included, stays as it was. Whether it was added."""
+    Every other line, comments included, stays as it was."""
     state = load_job(folder)
-    if state.get(key) is not None:
-        return False
-    state[key] = value
-    _write_state(Path(folder), state)
-    return True
+    if state.get(key) is None:
+        state[key] = value
+        _write_state(Path(folder), state)
 
 
 FIT_REPORT = "fit-report"

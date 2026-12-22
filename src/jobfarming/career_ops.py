@@ -177,8 +177,7 @@ _REPORT_SCORE = re.compile(r"^\*\*Score:\*\*\s*(\d(?:\.\d+)?)\s*/\s*5\b", re.MUL
 def _score(row: dict, report: str) -> float | None:
     """career-ops' score out of 5 for the row (`4.2/5`): the tracker's Score column, or its report's Score line."""
     found = _SCORE.match(row.get("score", "").replace("**", "").strip()) or _REPORT_SCORE.search(report)
-    score = float(found.group(1)) if found else None
-    return score if score is not None and score <= 5 else None
+    return float(found[1]) if found and float(found[1]) <= 5 else None
 
 
 def _number(text: str) -> int | None:

@@ -44,8 +44,9 @@ UNITS = {
 
 def _numbers(text: str) -> dict[str, str]:
     """Numbers normalized so formats compare equal: 40% = 40 percent, $5k = $5,000. Kinds differ: 40 is not 40%."""
-    found = {}
+    found, taken = {}, []
     for m in NUMBER.finditer(text):
+        taken.append(m.span())  # "million" in "$1.2 million" is already counted
         currency, whole, decimals, multiplier, times, pct_sign, pct_word, unit = m.groups()
         value = Decimal(whole.replace(",", "") + (f".{decimals}" if decimals else ""))
         value *= MULTIPLIERS.get((multiplier or "").strip().lower(), 1)
@@ -53,7 +54,6 @@ def _numbers(text: str) -> dict[str, str]:
         if unit:
             kind = UNITS.get(unit.lower(), unit.lower())
         found[f"{kind}:{format(value.normalize(), 'f')}"] = m.group(0)
-    taken = [m.span() for m in NUMBER.finditer(text)]  # "million" in "$1.2 million" is already counted
     for m in NUMBER_WORD.finditer(text):
         if any(start <= m.start() < end for start, end in taken):
             continue
@@ -270,7 +270,7 @@ def _check(line: Line, profile: Profile, extra_sources: dict, common: str, work:
     unproven = set()
     about_work = [i for i in cited if i not in skills and i not in extra_sources]
     if about_work or work:
-        related = set().union(set(), *(profile.family(i) for i in about_work))  # a role and its bullets prove alike
+        related = set().union(*(profile.family(i) for i in about_work))  # a role and its bullets prove alike
         unproven = {i for i in cited if i in skills and not set(profile.get(i).proof) & related}
     texts = [_source_text(entry(i)) for i in cited if i not in unproven]
     known = _known("\n".join([*texts, common]))
