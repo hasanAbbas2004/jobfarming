@@ -44,7 +44,7 @@ def _check_import(root: Path) -> int:
     except ProfileInvalid as e:
         return fail(f"[FAIL] {e}")
     except (OSError, UnicodeDecodeError) as e:
-        return fail(cant("read", e, source))
+        return fail(cant("read", e, f"A file in {source}"))
     if not text.strip():
         return fail(f"[FAIL] The saved CV text in {source} is empty. Run `/jobfarming import` again, or paste your CV's text into cv.txt.")
     unsupported = check_source(profile, text)
