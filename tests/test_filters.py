@@ -420,6 +420,8 @@ BLOCKED = ["United States", "US", "U.S.", "Europe", "San Francisco", "EU -"]
     ("Remote - US; Lahore, Pakistan", None),  # one of its places isn't blocked
     ("New York / Remote", None),
     ("Remote - US or EMEA", None),  # a place in your remote regions
+    ("Remote - US or Lahore, Pakistan", None),  # split at "or": Lahore isn't blocked
+    ("Remote - US or Europe", "US"),  # both places blocked
     ("Remote, Worldwide (US preferred)", None),
 ])
 def test_a_posting_whose_every_place_is_a_blocked_location_and_none_your_regions_is_ruled_out(location, blocked):

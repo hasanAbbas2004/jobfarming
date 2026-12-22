@@ -978,3 +978,52 @@ def test_a_read_only_seen_list_is_never_replaced(tmp_path):
         assert seen.read_text(encoding="utf-8") == "https://jobs.lever.co/acme/1\n"
     finally:
         seen.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_long_scan_saves_what_it_found_so_far_as_it_goes(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.SECONDS_BETWEEN_WRITES", 0)
+    root = tracked(tmp_path, CANONICAL + CANONICAL.replace("canonical", "acme").replace("Canonical", "Acme"))
+    on_disk_when_acme_was_asked = []
+
+    def opener(url):
+        if "acme" in url:  # answers once Canonical's postings are on disk, or after 5 seconds
+            path, waited = root / "data" / "pipeline.yaml", 0
+            while not path.exists() and waited < 50:
+                threading.Event().wait(0.1)
+                waited += 1
+            on_disk_when_acme_was_asked.append([e["company"] for e in pipeline(root)] if path.exists() else None)
+        return saved("greenhouse-board.json")
+
+    scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert on_disk_when_acme_was_asked == [["Canonical", "Canonical"]]  # written while the scan waited for Acme's board
+
+
+def test_a_scan_goes_on_when_a_saved_jobs_state_file_is_broken(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    broken = root / "data" / "jobs" / "globex-backend-engineer"
+    broken.mkdir(parents=True)
+    (broken / "state.yaml").write_text("company: [Globex\n", encoding="utf-8")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == 2 and report.failed == []
+
+
+def test_a_scan_stopped_partway_asks_for_no_more_boards(tmp_path):
+    import time
+    lever = "".join(PALANTIR.replace("palantir", f"hooli{n}").replace("Palantir Technologies", f"Hooli {n}") for n in range(5))
+    root = tracked(tmp_path, lever)
+    asked = []
+
+    def opener(url):
+        asked.append(url)
+        if "hooli0" in url:
+            raise KeyboardInterrupt
+        return saved("lever-board.json")
+
+    with pytest.raises(KeyboardInterrupt):
+        scan(root, opener, wait=lambda s: None, today=TODAY)
+    time.sleep(0.5)  # time enough for a worker that went on
+
+    assert len(asked) <= 2  # the one stopped at, and at most the one read ahead

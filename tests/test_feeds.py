@@ -333,3 +333,29 @@ def test_a_posting_a_complete_feed_no_longer_lists_is_marked_closed_and_one_from
 
     assert report.closed == 1  # Remotive lists every open posting; RemoteOK only its newest
     assert [(e["company"], "closed" in e) for e in pipeline(tmp_path)] == [("Globex", False), ("Initech", True), ("Umbrella", False)]
+
+
+def test_a_feed_posting_of_a_role_a_board_listed_in_the_same_scan_adds_nothing(tmp_path):
+    remotive = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
+    remotive["jobs"] = remotive["jobs"][:1]  # Globex's Backend Engineer, Worldwide
+    setup(tmp_path, ["remotive"], companies="- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n")
+
+    report = scan(tmp_path, by_host(greenhouse_io=(200, json.dumps(COMPANY_BOARD).encode()), remotive_com=(200, json.dumps(remotive).encode())),
+                  wait=lambda s: None)
+
+    assert [(f.url, f.location, f.via) for f in report.added] == [("https://job-boards.greenhouse.io/globex/jobs/7", "Lisbon", None)]
+    assert [(e["url"], e["location"], e.get("via")) for e in pipeline(tmp_path)] == [
+        ("https://job-boards.greenhouse.io/globex/jobs/7", "Lisbon", None)]
+
+
+def test_a_board_posting_with_no_location_takes_over_a_feed_entry_without_the_feeds_location(tmp_path):
+    setup(tmp_path, ["remotive"])
+    scan(tmp_path, answering(saved("remotive.json")), wait=lambda s: None)
+    (tmp_path / "data" / "companies.yaml").write_text("- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n", encoding="utf-8")
+    board = {"jobs": [{**COMPANY_BOARD["jobs"][0], "location": {"name": ""}}]}
+
+    scan(tmp_path, by_host(greenhouse_io=(200, json.dumps(board).encode()), remotive_com=saved("remotive.json")), wait=lambda s: None)
+
+    globex = [e for e in pipeline(tmp_path) if e["company"] == "Globex"]
+    assert globex == [{"url": "https://job-boards.greenhouse.io/globex/jobs/7", "company": "Globex", "role": "Backend Engineer",
+                       "found": globex[0]["found"], "filter": "passed"}]  # "Worldwide" was the feed's, not the employer's
