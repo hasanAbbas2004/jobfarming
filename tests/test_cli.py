@@ -1801,7 +1801,8 @@ def test_log_saves_while_another_file_is_broken_and_says_so(tmp_path, monkeypatc
     capsys.readouterr()
 
     assert log(root, {"under": "acme", "entry": {"id": "acme-signup", "text": "Cut signup time 40%"}}) == 0
-    assert "[NOTE] The profile has 2 problem(s) that were there before" in capsys.readouterr().out
+    assert ("[NOTE] The profile has 2 problem(s). Run `uv run jobfarming validate` to see them. They were there before this entry.\n"
+            in capsys.readouterr().out)
 
 
 def test_log_with_no_file_says_so(tmp_path, monkeypatch, capsys):

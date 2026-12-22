@@ -4,7 +4,7 @@ from pathlib import Path
 
 from jobfarming.basics import one_line
 from jobfarming.documents import check_source
-from jobfarming.output import cant, fail, json_object, print_problems, profile_invalid, user_path
+from jobfarming.output import cant, fail, json_object, print_problems, user_path
 from jobfarming.profile import (
     LOGGED_PREFERENCES,
     NO_PROFILE,
@@ -15,6 +15,7 @@ from jobfarming.profile import (
     entry_yaml,
     has_profile,
     load_profile,
+    problems_found,
     profile_folder,
     validate,
 )
@@ -47,7 +48,7 @@ def _check_import(root: Path) -> int:
         profile = load_profile(root)
         text = "\n".join(f.read_text(encoding="utf-8-sig") for f in files)  # -sig: Windows tools often add a BOM
     except ProfileInvalid as e:
-        return fail(profile_invalid(e))
+        return fail(f"[FAIL] {e}")
     except (OSError, UnicodeDecodeError) as e:
         return fail(cant("read", e, source))
     if not text.strip():
@@ -92,7 +93,7 @@ def _log(root: Path, file: str) -> int:
     where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
     print(f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}", end="")
     if problems := validate(root):
-        print(f"[NOTE] The profile has {len(problems)} problem(s) that were there before. Run `uv run jobfarming validate` to see them.")
+        print(f"[NOTE] {problems_found(len(problems))} They were there before this entry.")
     return 0
 
 
@@ -105,8 +106,7 @@ def _log_preference(root: Path, file: str, logged: dict) -> int:
     try:
         saved = add(root, value)
     except ProfileInvalid as e:
-        for p in e.problems:
-            print(f"[FAIL] {p.file}: {p.message}")
+        print_problems(e.problems)
         return fail("Nothing was saved.")
     except AlreadyThere as e:
         print(f"[OK] {e} Nothing was added.")
@@ -126,7 +126,7 @@ def _thin(root: Path) -> int:
     try:
         found = thin_entries(load_profile(root))
     except ProfileInvalid as e:
-        return fail(profile_invalid(e))
+        return fail(f"[FAIL] {e}")
     for thin in found:
         about = f" ({', '.join(thin.entries)})" if thin.entries else ""
         print(f"[THIN] {thin.file}: {thin.message}{about}")

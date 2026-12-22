@@ -36,10 +36,6 @@ def print_problems(problems) -> None:
         print(f"[FAIL] {where}: {p.message}")
 
 
-def profile_invalid(e) -> str:
-    return f"[FAIL] The profile has {len(e.problems)} problem(s). Run `uv run jobfarming validate` to see them."
-
-
 def user_path(root: Path, file: str) -> Path:
     """A path as the user gave it; a relative one that isn't there from here is read from the repo root."""
     path = Path(file)
@@ -92,10 +88,8 @@ def open_job(root: Path, job: str, read):
         return folder, *read(folder)
     except FileNotFoundError as e:
         print(f"[FAIL] {e.filename} doesn't exist. {JOB_FILE_FIXES.get(Path(e.filename).name, 'Check the path.')}")
-    except JobError as e:
+    except (JobError, ProfileInvalid) as e:  # each says what to do about it
         print(f"[FAIL] {e}")
-    except ProfileInvalid as e:
-        print(profile_invalid(e))
     except (OSError, UnicodeDecodeError) as e:  # only description.txt is read as text
         print(cant("read", e, folder / "description.txt" if folder else job))
     return None

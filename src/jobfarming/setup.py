@@ -74,14 +74,14 @@ def _chromium() -> Check:
 
 
 def _profile(root: Path) -> Check:
-    from jobfarming.profile import NO_PROFILE, has_profile, validate  # needs the dependencies, which are checked first
+    from jobfarming.profile import NO_PROFILE, has_profile, problems_found, validate  # needs the dependencies, checked first
 
     if not has_profile(root):
         return Check("profile", True, note=NO_PROFILE)
     problems = validate(root)
     if not problems:
         return Check("profile", True)
-    return Check("profile", False, f"{len(problems)} problem(s). Run `uv run jobfarming validate` to see them.")
+    return Check("profile", False, problems_found(len(problems)))
 
 
 def _dependency(module: str) -> Check:

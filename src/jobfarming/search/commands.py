@@ -10,7 +10,6 @@ from jobfarming.output import (
     open_job,
     passed_and_skipped,
     plural,
-    profile_invalid,
     read_description,
     verb,
 )
@@ -74,10 +73,8 @@ def _add_feed(root: Path, name: str) -> int:
 def _scan(root: Path) -> int:
     try:
         report = scan(root, reading=lambda what: print(f"Reading {what}...", flush=True))
-    except ScanError as e:
+    except (ScanError, ProfileInvalid) as e:
         return fail(f"[FAIL] {e}")
-    except ProfileInvalid as e:
-        return fail(profile_invalid(e))
     except OSError as e:
         return fail(cant("read or write", e, "the data folder"))
     for label, postings in (("NEW", report.added), ("PASSES NOW", report.rechecked)):

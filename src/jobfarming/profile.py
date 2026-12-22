@@ -228,10 +228,15 @@ class AlreadyThere(ValueError):
     """What was to be added to the profile is there already, so nothing was written."""
 
 
+def problems_found(n: int) -> str:
+    """The one wording for a profile with problems, with its fix."""
+    return f"The profile has {n} problem(s). Run `uv run jobfarming validate` to see them."
+
+
 class ProfileInvalid(Exception):
     def __init__(self, problems: list[Problem]):
         self.problems = problems
-        super().__init__(f"The profile has {len(problems)} problem(s).")
+        super().__init__(problems_found(len(problems)))
 
 
 def _read(path: Path, problems: list[Problem], draft: str | None = None):

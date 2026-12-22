@@ -27,7 +27,6 @@ from jobfarming.output import (
     load_object,
     not_json,
     open_job,
-    profile_invalid,
     read_description,
     user_path,
 )
@@ -55,9 +54,7 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
     try:
         profile = load_profile(root)
         job = load_job(path.parent) if (path.parent / "state.yaml").exists() else None
-    except ProfileInvalid as e:
-        return refuse(profile_invalid(e))
-    except JobError as e:
+    except (JobError, ProfileInvalid) as e:
         return refuse(f"[FAIL] {e}")
     kind = path.stem.lower()
     if job is not None and MOCK_FILE.fullmatch(path.name):
@@ -362,10 +359,8 @@ def _mock(root: Path, file: str) -> int:
         state = load_job(folder)
         profile = load_profile(root)
         content = path.read_bytes()
-    except JobError as e:
+    except (JobError, ProfileInvalid) as e:
         return fail(f"[FAIL] {e}")
-    except ProfileInvalid as e:
-        return fail(profile_invalid(e))
     except OSError as e:
         return fail(cant("read", e, path))
     out = path.with_suffix(".html")
