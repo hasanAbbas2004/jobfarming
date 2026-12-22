@@ -513,7 +513,9 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
 
 
 @pytest.mark.parametrize("url, expected", [
-    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem posting links. "
+    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] This link isn't on a job system or job feed jobfarming reads: it reads Greenhouse, Ashby, Lever, "
+                                               "Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem posting links, and postings "
+                                               "on the job feeds Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads. "
                                                "Open the link to check by hand. Nothing was changed.\n"),
     (None, "[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: run add-job again with --link. Nothing was changed.\n"),
 ])
@@ -2249,3 +2251,43 @@ def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_posting
 
     assert main(["scan"]) == 1
     assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n")
+
+
+def test_scan_counts_the_postings_taken_down_and_those_closed_long_ago_it_removed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    entry = "- url: https://job-boards.greenhouse.io/canonical/jobs/{n}\n  company: Canonical\n  role: Role {n}\n  found: 2000-01-01\n  filter: passed\n"
+    (root / "data" / "pipeline.yaml").write_text(entry.format(n=1) + entry.format(n=2) + "  closed: 2000-02-01\n", encoding="utf-8")
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out.endswith(
+        "1 posting in your pipeline was taken down from its board: it is marked `closed:` in data/pipeline.yaml.\n"
+        "1 posting closed 30 or more days ago was removed from data/pipeline.yaml.\n")
+
+
+def test_scan_counts_the_postings_left_out_for_roles_already_saved(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    add_job(root, "Canonical", "Senior Data Engineer", "Saved earlier.\n", url="https://job-boards.greenhouse.io/canonical/jobs/1")
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out.endswith(
+        "1 posting for a role you've already saved was left out: a saved job has the same company and role (`uv run jobfarming jobs`).\n")
+
+
+def test_check_open_asks_jobicy_about_a_posting_saved_from_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://jobicy.com/jobs/301-backend-engineer")
+    asked = []
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: asked.append(url) or (410, b""))
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 0
+    assert capsys.readouterr().out == "[CLOSED] Jobicy no longer lists this posting: it expired or was taken down.\n"
+    assert asked == ["https://jobicy.com/api/jobs?jobId=301"]
+    assert load_job(folder)["open"] is False

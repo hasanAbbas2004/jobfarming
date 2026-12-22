@@ -491,6 +491,7 @@ def test_a_role_saved_as_a_job_is_not_new_under_another_link(tmp_path):
                   wait=lambda s: None, today=TODAY)
 
     assert [f.role for f in report.added] == ["Data Engineer"]
+    assert report.saved_roles == 1  # counted, so the user can look: it may be a second opening
 
 
 def test_a_posting_another_tool_had_already_found_is_not_new(tmp_path):
@@ -776,3 +777,253 @@ def test_a_date_that_does_not_exist_is_reported_with_its_file(tmp_path, file):
 
     with pytest.raises(ScanError, match=rf"{file}.*date that doesn't exist"):
         scan(tmp_path, opener=lambda *_: (200, b"[]"), wait=lambda _: None)
+
+
+def test_with_only_remote_regions_a_scan_skips_a_posting_that_names_none_of_them(tmp_path):
+    root = tracked(tmp_path, CANONICAL, "remote_regions: [EMEA]\nonly_remote_regions: true\n")
+
+    scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert [(e["role"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
+        ("Junior Project Manager", "skipped", "The posting's location, Home Based - Americas; Home Based - APAC, names none of your "
+         "remote regions (EMEA)."),
+        ("Senior Data Engineer", "passed", None),
+    ]
+
+
+ONLY_EMEA = "remote_regions: [EMEA]\nonly_remote_regions: true\n"
+
+
+def test_a_role_skipped_in_one_place_is_reported_where_it_passes_in_the_same_scan(tmp_path):
+    root = tracked(tmp_path, GLOBEX, ONLY_EMEA)
+    board = globex_board((1, "Backend Engineer", "London"), (2, "Backend Engineer", "Remote - EMEA"), (3, "Backend Engineer", "Paris"))
+
+    report = scan(root, answering(board), wait=lambda s: None, today=TODAY)
+
+    assert [(e["url"][-1], e["location"], e["filter"]) for e in pipeline(root)] == [("1", "London", "skipped"),
+                                                                                  ("2", "Remote - EMEA; Paris", "passed")]
+    assert [(f.url[-1], f.filter) for f in report.added] == [("1", "skipped"), ("2", "passed")]
+
+
+def test_a_role_skipped_in_an_earlier_scan_is_reported_when_a_new_posting_of_it_passes(tmp_path):
+    root = tracked(tmp_path, GLOBEX, ONLY_EMEA)
+    scan(root, answering(globex_board((1, "Backend Engineer", "London"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "London"), (2, "Backend Engineer", "Remote - EMEA"))),
+                  wait=lambda s: None, today=date(2026, 12, 18))
+
+    assert [(f.url[-1], f.location, f.filter) for f in report.added] == [("2", "Remote - EMEA", "passed")]
+    assert [(e["url"][-1], e["filter"], e["found"]) for e in pipeline(root)] == [("1", "skipped", "2026-12-17"), ("2", "passed", "2026-12-18")]
+
+
+def test_a_role_the_user_skipped_by_hand_hides_its_other_postings(tmp_path):
+    root = tracked(tmp_path, GLOBEX, ONLY_EMEA)
+    (root / "data" / "pipeline.yaml").write_text("- url: https://job-boards.greenhouse.io/globex/jobs/1\n  company: Globex\n"
+                                                 "  role: Backend Engineer\n  filter: skipped  # not for me\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "London"), (2, "Backend Engineer", "Remote - EMEA"))),
+                  wait=lambda s: None, today=TODAY)
+
+    assert report.added == []
+
+
+def test_a_posting_its_board_no_longer_lists_is_marked_closed_and_open_again_if_it_comes_back(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Data Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=date(2026, 12, 18))
+
+    assert report.closed == 1
+    assert [(e["role"], e.get("closed")) for e in pipeline(root)] == [("Backend Engineer", None), ("Data Engineer", date(2026, 12, 18))]
+    assert report.added == []
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Data Engineer", "Lisbon"))),
+                  wait=lambda s: None, today=date(2026, 12, 19))
+
+    assert report.closed == 0
+    assert [e.get("closed") for e in pipeline(root)] == [None, None]
+
+
+def test_a_role_still_listed_under_another_link_is_not_closed(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"), (2, "Backend Engineer", "Berlin"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board((2, "Backend Engineer", "Berlin"))), wait=lambda s: None, today=TODAY)
+
+    assert report.closed == 0 and "closed" not in pipeline(root)[0]
+
+
+@pytest.mark.parametrize("answer", [(503, b""), TimeoutError("timed out")])
+def test_a_board_that_failed_closes_nothing(tmp_path, answer):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(answer), wait=lambda s: None, today=TODAY)
+
+    assert report.closed == 0 and "closed" not in pipeline(root)[0]
+
+
+def test_a_board_read_only_in_part_closes_nothing(tmp_path):
+    root = tracked(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")
+
+    def board(first: int, total: int):
+        def opener(url):
+            offset = int(url.rpartition("=")[2])
+            if offset >= 100:
+                return 503, b""
+            jobs = [{"id": str(n), "name": f"Dev {n}"} for n in range(first + offset, first + min(offset + 100, total))]
+            return 200, json.dumps({"totalFound": total, "content": jobs}).encode()
+        return opener
+
+    scan(root, board(0, 2), wait=lambda s: None, today=TODAY)
+    report = scan(root, board(500, 300), wait=lambda s: None, today=TODAY)  # its first 100 postings, then a failure
+
+    assert report.partial and report.closed == 0
+    assert [e.get("closed") for e in pipeline(root)[:2]] == [None, None]
+
+
+def test_a_posting_whose_board_was_not_read_stays_as_it_was(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://jobs.lever.co/hooli/1\n  company: Hooli\n  role: Gone Engineer\n  found: 2026-12-01\n  filter: passed\n",
+                    encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert "closed" not in pipeline(root)[0]
+
+
+def test_closing_a_posting_keeps_the_comments_around_it(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://job-boards.greenhouse.io/globex/jobs/2  # applied by email\n  company: Globex\n  role: Data Engineer\n"
+                    "  found: 2026-12-01\n  filter: passed\n# ask Sam\n"
+                    "- url: https://job-boards.greenhouse.io/globex/jobs/1\n  company: Globex\n  role: Backend Engineer\n"
+                    "  found: 2026-12-01\n  filter: passed\n", encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("- url: https://job-boards.greenhouse.io/globex/jobs/2  # applied by email\n")
+    assert "  filter: passed\n  closed: 2026-12-17\n# ask Sam\n- url: https://job-boards.greenhouse.io/globex/jobs/1\n" in text
+
+
+def test_a_posting_closed_a_month_ago_is_dropped_unless_the_user_wrote_on_it(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    entry = "- url: https://job-boards.greenhouse.io/globex/jobs/{n}\n  company: Globex\n  role: Role {n}\n  found: 2026-10-01\n  {rest}\n"
+    path.write_text("".join(entry.format(n=n, rest=rest) for n, rest in [
+        (2, "filter: passed\n  closed: 2026-11-17"),  # 30 days ago: dropped
+        (3, "filter: passed\n  closed: 2026-11-18"),  # 29 days ago: kept
+        (4, "filter: passed  # ask Sam\n  closed: 2026-11-01"),  # the user wrote on it: kept
+        (5, "filter: skipped\n  reason: too far\n  closed: 2026-11-01"),  # a result the user wrote: kept
+    ]), encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 1
+    assert [e["url"][-1] for e in pipeline(root)] == ["3", "4", "5", "1"]
+
+
+def test_ctrl_c_stops_a_scan_at_once_while_it_waits_for_a_slow_board(tmp_path):
+    import _thread
+    import time
+    root = tracked(tmp_path, CANONICAL)
+    answered = threading.Event()
+
+    def slow(url):
+        answered.wait(timeout=10)
+        return saved("greenhouse-board.json")
+
+    threading.Timer(0.3, _thread.interrupt_main).start()  # Ctrl+C, as the console sends it
+    start = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            scan(root, slow, wait=lambda s: None, today=TODAY)
+        assert time.monotonic() - start < 3  # not once the board answers: on Windows a wait without a timeout can't be interrupted
+    finally:
+        answered.set()
+
+
+def test_a_job_system_reads_only_a_few_boards_ahead_of_the_one_the_scan_is_taking(tmp_path):
+    others = "".join(CANONICAL.replace("canonical", f"acme{n}").replace("Canonical", f"Acme {n}") for n in range(5))
+    root = tracked(tmp_path, PALANTIR + others)
+    greenhouse_asked, when_lever_answered = [], []
+
+    def opener(url):
+        if "lever" in url:
+            threading.Event().wait(0.5)  # a slow board, first in the file: the scan waits for it
+            when_lever_answered.append(len(greenhouse_asked))
+            return saved("lever-board.json")
+        greenhouse_asked.append(url)
+        return saved("greenhouse-board.json")
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert when_lever_answered == [2]  # the others' answers wait in memory only two at a time
+    assert len(greenhouse_asked) == 5 and report.failed == []
+
+
+def test_a_read_only_seen_list_is_never_replaced(tmp_path):
+    import stat
+
+    from jobfarming.search import add_seen
+    (tmp_path / "data").mkdir()
+    seen = tmp_path / "data" / "seen.txt"
+    seen.write_text("https://jobs.lever.co/acme/1\n", encoding="utf-8")
+    seen.chmod(stat.S_IREAD)
+    try:
+        with pytest.raises(PermissionError, match="read-only"):
+            add_seen(tmp_path, ["https://jobs.lever.co/acme/2"])
+        assert seen.read_text(encoding="utf-8") == "https://jobs.lever.co/acme/1\n"
+    finally:
+        seen.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_long_scan_saves_what_it_found_so_far_as_it_goes(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.SECONDS_BETWEEN_WRITES", 0)
+    root = tracked(tmp_path, CANONICAL + CANONICAL.replace("canonical", "acme").replace("Canonical", "Acme"))
+    on_disk_when_acme_was_asked = []
+
+    def opener(url):
+        if "acme" in url:  # answers once Canonical's postings are on disk, or after 5 seconds
+            path, waited = root / "data" / "pipeline.yaml", 0
+            while not path.exists() and waited < 50:
+                threading.Event().wait(0.1)
+                waited += 1
+            on_disk_when_acme_was_asked.append([e["company"] for e in pipeline(root)] if path.exists() else None)
+        return saved("greenhouse-board.json")
+
+    scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert on_disk_when_acme_was_asked == [["Canonical", "Canonical"]]  # written while the scan waited for Acme's board
+
+
+def test_a_scan_goes_on_when_a_saved_jobs_state_file_is_broken(tmp_path):
+    root = tracked(tmp_path, CANONICAL)
+    broken = root / "data" / "jobs" / "globex-backend-engineer"
+    broken.mkdir(parents=True)
+    (broken / "state.yaml").write_text("company: [Globex\n", encoding="utf-8")
+
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == 2 and report.failed == []
+
+
+def test_a_scan_stopped_partway_asks_for_no_more_boards(tmp_path):
+    import time
+    lever = "".join(PALANTIR.replace("palantir", f"hooli{n}").replace("Palantir Technologies", f"Hooli {n}") for n in range(5))
+    root = tracked(tmp_path, lever)
+    asked = []
+
+    def opener(url):
+        asked.append(url)
+        if "hooli0" in url:
+            raise KeyboardInterrupt
+        return saved("lever-board.json")
+
+    with pytest.raises(KeyboardInterrupt):
+        scan(root, opener, wait=lambda s: None, today=TODAY)
+    time.sleep(0.5)  # time enough for a worker that went on
+
+    assert len(asked) <= 2  # the one stopped at, and at most the one read ahead

@@ -172,6 +172,7 @@ class Preferences(_Model):
     max_years_required: int | None = Field(default=None, ge=0, le=50)
     blocked_companies: list[BlockedCompany] = []
     remote_regions: list[str] = []
+    only_remote_regions: bool = False  # a posting's location must name one of remote_regions, or no place at all
     blocked_locations: list[Place] = []
     blocked_location_phrases: list[Place] = []
     blocked_title_words: list[TitleWord] = []
