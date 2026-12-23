@@ -1178,3 +1178,16 @@ def test_with_no_preferences_a_scan_leaves_every_skip_as_it_was(tmp_path):
     report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
     assert report.rechecked == [] and pipeline(root)[0]["filter"] == "skipped"
+
+
+def test_a_comment_indented_under_a_closed_posting_keeps_it_and_stays_under_it(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(closed_entry(2, "  # applied via referral, keep\n") + closed_entry(3), encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 1
+    assert "  closed: 2026-11-01\n  # applied via referral, keep\n- url: https://job-boards.greenhouse.io/globex/jobs/1\n" in path.read_text(
+        encoding="utf-8")  # 3 is gone, and the note stays under 2
+    assert [e["url"][-1] for e in pipeline(root)] == ["2", "1"]

@@ -134,6 +134,7 @@ class Pipeline:
             if not bare.strip() or bare.lstrip().startswith("#"):
                 waiting.append(line)
             elif bare == "-" or bare.startswith("- "):
+                waiting = _give_back(groups, waiting)
                 groups.append((waiting, [line]))
                 waiting = []
             elif not groups or not bare.startswith(" "):
@@ -142,6 +143,7 @@ class Pipeline:
                 groups[-1][1].extend(waiting + [line])
                 waiting = []
         anchors: dict = {}
+        waiting = _give_back(groups, waiting)
         chunks = [_chunk(above, own, anchors) for above, own in groups]
         return cls([c.entry for c in chunks], chunks, "".join(waiting), newline or "")
 
@@ -191,6 +193,18 @@ def _tokens(item) -> list[CommentToken]:
     if isinstance(item, (list, tuple)):
         return [t for sub in item for t in _tokens(sub)]
     return []
+
+
+def _give_back(groups: list, waiting: list[str]) -> list[str]:
+    """Give the comment lines indented under an entry, right after it, to that entry; returns the rest of `waiting`, the
+    lines above the next one."""
+    if not groups:
+        return waiting
+    under = 0
+    while under < len(waiting) and waiting[under][:1] in (" ", "\t") and waiting[under].lstrip().startswith("#"):
+        under += 1
+    groups[-1][1].extend(waiting[:under])
+    return waiting[under:]
 
 
 def _chunk(above: list[str], own: list[str], anchors: dict) -> _Chunk:
