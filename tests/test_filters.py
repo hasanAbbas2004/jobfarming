@@ -831,3 +831,43 @@ def test_a_feeds_location_naming_your_region_does_not_vouch_for_a_description_th
     _, hits = passes_filters(job, preferences(remote_regions=["EMEA", "Anywhere"], only_remote_regions=True))
 
     assert [h.job_says for h in hits] == says
+
+
+OPENSESAME = ("Location: Remote\n\nAbout OpenSesame\n\nOpenSesame is transforming workforce development.\n\n"
+              "Location: This position can be based anywhere in the US. We operate as a remote-first company and invest in "
+              "all-company in-person meetings several times a year.\n\n"
+              "Performance Driven: We're looking for self-starters. All positions can be based anywhere in the US, and require up "
+              "to 20 days of travel per year, with senior management and leadership teams requiring up to 35 days.\n")
+
+
+def test_a_location_line_that_is_a_sentence_saying_anywhere_in_a_place_is_judged_by_that_place():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "OpenSesame", "role": "Applied AI Engineer, Internal Automation", "description": OPENSESAME,
+           "url": "https://boards.greenhouse.io/opensesame/jobs/8435728"}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Worldwide", "Global", "Anywhere", "Pakistan", "EMEA", "APAC"],
+                                              only_remote_regions=True))
+
+    assert [(h.preference, h.job_says) for h in hits] == [("remote_regions", "can be based anywhere in the US")]
+
+
+BRIDGER = ("Program Manager (APAC)\nBridger Photonics, Inc.\nLocation: Australia\n\nAbout\nBridger creates LiDAR sensors.\n"
+           "This position is based in Perth, Australia\n")
+
+
+@pytest.mark.parametrize("job, only_regions, hit", [
+    ({"location": "Australia", "description": "Bridger creates LiDAR sensors."}, True, "blocked_locations"),  # as a scan reads it
+    ({"description": BRIDGER}, False, "blocked_locations"),  # as `filters` reads the saved job: its location is in the description
+    ({"description": BRIDGER}, True, "remote_regions"),  # the description says Perth, Australia: one reason is enough
+    ({"description": "About\nBridger creates LiDAR sensors.\nThis position is based in Perth, Australia\n"}, False, "blocked_locations"),
+])
+def test_a_blocked_location_wins_over_a_region_of_yours_in_the_title(job, only_regions, hit):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Bridger Photonics", "role": "Program Manager (APAC)",
+           "url": "https://himalayas.app/companies/bridger-photonics-inc/jobs/program-manager-apac", **job}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Worldwide", "Anywhere", "Pakistan", "EMEA", "APAC", "Asia"],
+                                              only_remote_regions=only_regions, blocked_locations=["Australia"]))
+
+    assert [h.preference for h in hits] == [hit]
+

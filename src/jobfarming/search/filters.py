@@ -482,7 +482,7 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
     lines, title = _location_lines(job), _title_places(job.get("role"))
     where = (_outside_regions(lines, title, preferences) or _based_outside_regions(job, lines, preferences)
-             or _blocked_location(lines, title, preferences))
+             or _blocked_location(lines, title, preferences, job))
     hits += [hit for hit in (where, _blocked_phrase(job, lines, preferences)) if hit]
     posted = iso_day(job.get("posted"))
     age = ((today or date.today()) - posted).days if posted else None
@@ -505,6 +505,8 @@ def _location_lines(job: dict) -> list[str]:
     description starts with, or else the board's location."""
     block = job["description"].lstrip().split("\n\n", 1)[0].splitlines()
     meta = dict(line.split(": ", 1) for line in block) if block and all(_META_LINE.fullmatch(line) for line in block) else {}
+    if not meta and len(block) <= 5:  # "Program Manager (APAC)", "Bridger Photonics, Inc.", "Location: Australia", as from a feed
+        meta = dict(line.split(": ", 1) for line in block if re.fullmatch(r"(?:Location|Additional locations): \S.*", line))
     lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [job.get("location") or ""]
     return [" ".join(line.split()) for line in lines if line.strip()]
 
@@ -572,12 +574,17 @@ def _counts(term: str, text: str, match: re.Match) -> bool:
     return not after or not re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", after[1]))  # "in the World" is still anywhere
 
 
-def _blocked_location(lines: list[str], title: list[str], preferences) -> FilterHit | None:
-    """A posting ruled out by where it can be done from (`lines`, see _location_lines): each of its places names a blocked
-    location, or its title (`title`, see _title_places) names one; and none of them names one of the user's remote regions.
-    A posting with no location, or "Remote" alone, is never ruled out."""
+def _blocked_location(lines: list[str], title: list[str], preferences, job: dict | None = None) -> FilterHit | None:
+    """A posting ruled out by where it can be done from (`lines`, see _location_lines; with none, where its description says
+    it is based): each of its places names a blocked location, and none of them one of the user's remote regions; or its
+    title (`title`, see _title_places) names one. A region of yours in the title doesn't vouch for a blocked location
+    ("Program Manager (APAC)" in Australia). A posting with no location, or "Remote" alone, is never ruled out."""
+    if not preferences.blocked_locations:
+        return None
+    if not lines and job:
+        lines = list(dict.fromkeys(place for _, place in _based_statements(job.get("description") or "") if _names_a_place(place)))
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
-    if not preferences.blocked_locations or any(_named(preferences.remote_regions, p) for p in [*places, *title]):
+    if any(_named(preferences.remote_regions, p) for p in places):
         return None
     named = [_named(preferences.blocked_locations, p) for p in places]
     if places and all(named):
@@ -626,8 +633,10 @@ _COMPANY_LINE = re.compile(r"(?:headquarters|hq|offices?)\s*:\s*(\S.*)", re.I)
 _REMOTE_LINE = re.compile(r"remote\s*,\s*(\S.{0,60})", re.I)
 _REMOTE_PIECE = re.compile(r"\bremote\s*,\s*([^;|/]+)", re.I)
 _BASED_PHRASE = re.compile(r"\b(?:must|should|needs? to|required to)\s+be\s+(?:based|located|living|residing|resident)\s+in\s+([^.;!?\n]{2,100})"
-                           r"|\bopen to (?:candidates|applicants|people|talent)(?: who are)?(?: (?:based|located|living))?\s+in\s+([^.;!?\n]{2,100})", re.I)
-_CLAUSE_AFTER = re.compile(r"\s+(?:to|who|and will|if|with|in order|for)\b.*$|[\s,]+$", re.I)
+                           r"|\bopen to (?:candidates|applicants|people|talent)(?: who are)?(?: (?:based|located|living))?\s+in\s+([^.;!?\n]{2,100})"
+                           r"|\b(?:can|may|will)\s+be\s+(?:based|located)\s+(?:anywhere\s+)?(?:with)?in\s+([^.;!?\n]{2,100})"
+                           r"|\b(?:position|role|job)\s+is\s+(?:based|located)\s+in\s+([^.;!?\n]{2,100})", re.I)
+_CLAUSE_AFTER = re.compile(r"\s*,\s*(?:and|but|which|while)\b.*$|\s+(?:to|who|and will|if|with|in order|for)\b.*$|[\s,]+$", re.I)
 _PLACE_PIECES = re.compile(r"\s*(?:[;|/,\u2022]|\bor\b|\band\b)\s*", re.I)
 
 
@@ -639,14 +648,15 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
     for i, line in enumerate(lines):
         if not line or line.startswith("Location (as "):  # a feed's own location, read as the posting's location
             continue
-        if (m := _LABEL_LINE.fullmatch(line)) or (m := _REMOTE_LINE.fullmatch(line)):
-            found.append((line, m[1]))
+        m = _LABEL_LINE.fullmatch(line) or _REMOTE_LINE.fullmatch(line)
+        if m and len(m[1].split()) <= 6:  # a sentence after the label ("Location: This position can be based anywhere in
+            found.append((line, m[1]))    # the US. ...") is read for what it says below
             continue
         if m := _COMPANY_LINE.fullmatch(line):
             found += [(piece[0].strip(), piece[1].strip()) for piece in _REMOTE_PIECE.finditer(m[1])]
             continue
         for m in _BASED_PHRASE.finditer(line):
-            place = _CLAUSE_AFTER.sub("", m[1] or m[2])
+            place = _CLAUSE_AFTER.sub("", next(g for g in m.groups() if g))
             words = m[0][:m[0].rfind(place) + len(place)]
             if place.endswith(":"):  # "open to candidates in any of the following countries:", then a list
                 items = []
