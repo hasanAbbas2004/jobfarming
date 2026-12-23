@@ -256,7 +256,9 @@ def fetch_posting(url: str, opener: Opener) -> Fetched | Closed | NotSupported |
                         for item in feed.items({"jobs": [job]}) if (p := _posting(feed, item))), None)
     except (ValueError, UnicodeDecodeError, RecursionError, KeyError, TypeError, AttributeError):
         posting = None
-    if posting is None or not posting.description.strip():
+    text = posting.description.partition("\n\n")[2] if posting and posting.description.startswith("Location (as ") else \
+        posting.description if posting else ""
+    if posting is None or not text.strip():  # the feed's location line alone is no posting
         return Unreadable(f"{name}'s answer doesn't hold this posting: it may have expired, or the link is wrong. {PASTE}")
     return Fetched(posting.role, posting.company, posting.description, name)
 

@@ -374,3 +374,38 @@ def test_a_remotive_posting_is_not_read_since_its_reads_are_kept_for_scans():
 
     assert isinstance(job, NotSupported) and "Remotive" in job.reason and opener.asked == []
 
+
+def failing(error: BaseException):
+    asked = []
+
+    def opener(url: str) -> tuple[int, bytes]:
+        asked.append(url)
+        raise error
+
+    opener.asked = asked
+    return opener
+
+
+JOBICY = "https://jobicy.com/jobs/4417-product-manager"
+
+
+@pytest.mark.parametrize("opener, kind, says", [
+    (answering(410, b""), Closed, ["no longer lists this posting"]),
+    (answering(503, b""), Unreadable, ["HTTP 503", "Paste"]),
+    (failing(OSError("down")), Unreadable, ["Couldn't reach Jobicy (down)", "Paste"]),
+    (edited("jobicy-posting.json", jobs=[{**json.loads((FIXTURES / "jobicy-posting.json").read_text(encoding="utf-8"))["jobs"][0],
+                                          "jobDescription": ""}]), Unreadable, ["doesn't hold this posting", "Paste"]),
+])
+def test_a_feed_posting_that_cant_be_read_says_why_with_its_fix(opener, kind, says):
+    job = fetch_job(JOBICY, opener)
+
+    assert isinstance(job, kind) and all(words in job.reason for words in says)
+
+
+def test_a_himalayas_link_to_no_one_posting_is_not_asked_about():
+    opener = saved("himalayas-posting.json")
+
+    job = fetch_job("https://himalayas.app/companies/hooli", opener)
+
+    assert isinstance(job, Unreadable) and "isn't a link to one Himalayas posting" in job.reason and opener.asked == []
+
