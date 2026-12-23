@@ -2525,3 +2525,16 @@ def test_a_himalayas_posting_is_added_from_its_link_through_himalayas_api(tmp_pa
     assert load_job(folder)["url"] == "https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac"
     assert "This position is based in Perth, Australia" in (folder / "description.txt").read_text(encoding="utf-8")
 
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_add_company_writes_companies_yaml_with_the_files_own_line_endings(tmp_path, monkeypatch, newline):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_bytes(("# my boards\n" + REMOVE_PALANTIR).replace("\n", newline).encode())
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+
+    assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
+
+    written = path.read_bytes().decode()
+    assert "Canonical" in written and written.count(newline) == written.count("\n") == 4
+
