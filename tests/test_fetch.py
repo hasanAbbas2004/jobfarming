@@ -340,4 +340,4 @@ def test_a_title_and_company_are_one_plain_line():
 
 
 def test_a_link_whose_address_cannot_exist_is_unreadable():
-    assert isinstance(fetch_job(f"https://{'a' * 70}.recruitee.com/o/dev"), Unreadable)  # refused before any connection
+    assert isinstance(fetch_job(f"https://{'a' * 70}.recruitee.com/o/dev"), Unreadable)  # a host name part over 63 characters can't be looked up
