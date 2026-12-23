@@ -30,10 +30,14 @@ from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.search.pipeline import NotPlain, Pipeline
 
 
-@lru_cache(maxsize=1 << 16)
 def _key(url) -> str:
-    """posting_key, once a link: a scan asks for each pipeline entry's several times."""
-    return posting_key(url) if isinstance(url, str) else posting_key(None)
+    """posting_key, once a link: a scan asks for each pipeline entry's several times. Only a string is a link."""
+    return _string_key(url) if isinstance(url, str) else posting_key(None)
+
+
+@lru_cache(maxsize=1 << 16)
+def _string_key(url: str) -> str:
+    return posting_key(url)
 
 
 class ScanError(Exception):
@@ -277,30 +281,32 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
     """Check again, with the search filters as they are now, each open entry whose result is the scan's own: one no board or
     feed listed this scan from what the pipeline saved of it (company, role, location), keeping the skips only its text could
     tell; and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
-    changed = False
+    changed, now_listed = False, {f.url: f for f in report.rechecked}
     for entry in entries:
-        if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry) or posting_key(entry.get("url")) in saved:
+        if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry) or _key(entry.get("url")) in saved:
             continue
         role, company = entry.get("role"), entry.get("company")
         old = reasons_in(entry.get("reason") or "")
         if not isinstance(role, str) or not role.strip() or old is None:
             continue
         company = company if isinstance(company, str) else ""
-        if id(entry) in touched:
+        if id(entry) in touched or preferences is None:  # no preferences file: nothing to check against, so each reason stays
             now = [(key, text) for key, text in old if key != "saved_role"]
         else:
             location = entry.get("location") if isinstance(entry.get("location"), str) else None
             hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
             now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
-            now += [(key, text) for key, text in old if key in _TEXT_ONLY and preferences is not None and _TEXT_ONLY[key](preferences)]
+            now += [(key, text) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)]
         if same_job(company, role) in saved_names:
             now.append(("saved_role", SAVED_ROLE))
         reason = " ".join(text for _, text in sorted(now, key=lambda pair: _ORDER.index(pair[0]) if pair[0] in _ORDER else 0)) or None
         found = Found(str(entry.get("url")), company, role, entry.get("location"), str(entry.get("found")),
                       "skipped" if reason else "passed", reason, entry.get("via"))
         if found.filter != entry["filter"]:
-            report.rechecked = [f for f in report.rechecked if f.url != found.url] + [found]
+            now_listed.pop(found.url, None)  # checked earlier this scan too: once, as it is now
+            now_listed[found.url] = found
         changed |= _recheck(entry, found)
+    report.rechecked = list(now_listed.values())
     return changed
 
 

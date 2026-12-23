@@ -1158,3 +1158,23 @@ def test_a_posting_of_a_role_saved_as_a_job_no_longer_counts_as_passed(tmp_path)
 
     assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("skipped", "You've already saved this role as a job.")]
     assert [f.filter for f in report.rechecked] == ["skipped"]
+
+
+def test_an_entry_whose_link_is_a_list_is_kept_and_the_scan_goes_on(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text("- url: [a, b]\n  role: Odd\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == 1 and pipeline(root)[0] == {"url": ["a", "b"], "role": "Odd"}
+
+
+def test_with_no_preferences_a_scan_leaves_every_skip_as_it_was(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(
+        "- url: https://jobs.lever.co/hooli/1\n  company: Hooli\n  role: Data Engineer\n  found: '2026-12-01'\n  filter: skipped\n"
+        "  reason: 'The job asks for 8+ years of experience; your limit is 3.'\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert report.rechecked == [] and pipeline(root)[0]["filter"] == "skipped"
