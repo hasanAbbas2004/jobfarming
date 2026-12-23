@@ -174,10 +174,14 @@ def _jobs(root: Path) -> int:
     return 0 if len(readable) == len(rows) else 1
 
 
+FINAL_STATUSES = ("Hired", "Rejected", "Discarded")  # nothing more is sent for these
+
+
 def _note_documents(root: Path, rows: list) -> None:
     """Note each job's CV, cover letter or answers that no longer pass the trace check, so an outdated one isn't sent. Only
-    the jobs with documents are read, and the profile once."""
-    folders = [jobs_folder(root) / r.slug for r in rows if has_documents(jobs_folder(root) / r.slug)]
+    the jobs with documents are read, and the profile once; not those of an application that is over (FINAL_STATUSES)."""
+    folders = [jobs_folder(root) / r.slug for r in rows
+               if r.status not in FINAL_STATUSES and has_documents(jobs_folder(root) / r.slug)]
     if not folders:
         return
     try:

@@ -969,6 +969,20 @@ def test_jobs_notes_a_document_that_no_longer_passes_the_trace_check_and_one_tha
     ]
 
 
+@pytest.mark.parametrize("status, noted", [("Applied", True), ("Rejected", False), ("Discarded", False), ("Hired", False)])
+def test_jobs_notes_no_outdated_document_of_an_application_that_is_over(tmp_path, monkeypatch, capsys, status, noted):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON,
+                preferences="never_use: [Co-Founder]\n")
+    folder = add_globex(root)
+    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
+    assert main(["status", "globex-backend-engineer", status]) == 0
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert ("[NOTE]" in capsys.readouterr().out) == noted
+
+
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
     from datetime import date
 
