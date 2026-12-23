@@ -582,12 +582,14 @@ def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHi
     return FilterHit("remote_regions", said, REASONS["location_text"].format(said=said), False)
 
 
-_SENTENCE_END = re.compile(r"[.!?;](?=\s+[A-Z\"“(]|\s*$)")  # not the dots of "U.K." or "e.g. remote"
+# A sentence ends at a semicolon, and at a stop before a space or the end: not inside "U.K." or "U.S.", nor after an abbreviation.
+_STOP = re.compile(r";|[.!?](?=\s|$)")
+_ABBREVIATION = re.compile(r"(?:\b(?:[A-Za-z]\.)+[A-Za-z]|\b[A-Z]|\b(?:etc|vs|approx|incl|Inc|Ltd|Co|Mr|Ms|Dr|St|No))$")
 
 
 def _sentence_at(text: str, start: int, end: int) -> str:
     """The sentence of the text that holds text[start:end]."""
-    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
+    ends = [m.end() for m in _STOP.finditer(text) if m[0] != "." or not _ABBREVIATION.search(" " + text[max(0, m.start() - 20):m.start()])]
     before = max((i for i in ends if i <= start), default=0)
     after = min((i for i in ends if i > end), default=len(text))
     return text[before:after]

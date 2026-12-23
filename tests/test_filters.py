@@ -580,6 +580,9 @@ def test_only_remote_regions_and_a_blocked_location_give_one_reason():
     ("US only. Our customers are across Asia.", "Remote", "US only"),
     ("We are a global team. This role is US only.", "Remote", "US only"),  # nor in an earlier one
     ("Our Asia and U.K. teams hire US only.", "Remote", None),  # "U.K." doesn't end the sentence
+    ("US only; global team spread across Asia", "Remote", "US only"),  # a semicolon always ends one
+    ("Hiring US only. our team is in Asia.", "Remote", "US only"),  # so does a stop before a lowercase word
+    ("US only, e.g. not for Asia", "Remote", None),  # but not an abbreviation's
     ("This role is US only, or remote from Pakistan.", "Remote", None),  # in the same sentence
     ("This role is US only.", "Remote - EMEA", None),  # or in the posting's location
 ])
