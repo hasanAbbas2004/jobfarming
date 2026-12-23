@@ -376,11 +376,11 @@ def test_a_saved_role_on_a_board_and_on_a_feed_is_left_out_and_counted_once(tmp_
 
 def test_a_feed_posting_labelled_anywhere_whose_text_says_where_it_is_based_is_skipped(tmp_path):
     rss = (FIXTURES / "weworkremotely.rss").read_text(encoding="utf-8").replace(
-        "&lt;p&gt;Globex moves parcels.&lt;/p&gt;", "&lt;p&gt;Headquarters: Berlin, Germany; Warsaw, Poland&lt;/p&gt;&lt;p&gt;#LI-HYBRID&lt;/p&gt;")
+        "&lt;p&gt;Globex moves parcels.&lt;/p&gt;", "&lt;p&gt;Headquarters: Berlin, Germany; Remote, Germany; Warsaw, Poland&lt;/p&gt;&lt;p&gt;#LI-HYBRID&lt;/p&gt;")
     setup(tmp_path, ["weworkremotely"], preferences="remote_regions: [Anywhere, Pakistan]\nonly_remote_regions: true\n")
 
     scan(tmp_path, answering((200, rss.encode())), wait=lambda s: None)
 
     tyrell = pipeline(tmp_path)[0]
     assert (tyrell["company"], tyrell["filter"], tyrell["reason"]) == (
-        "Tyrell", "skipped", "The description says “Headquarters: Berlin, Germany; Warsaw, Poland”, naming none of your remote regions.")
+        "Tyrell", "skipped", "The description says “Remote, Germany”, naming none of your remote regions.")

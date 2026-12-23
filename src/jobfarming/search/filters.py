@@ -508,34 +508,58 @@ def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
     return _hit("remote_regions", said, False, said=said)
 
 
-# Where a description says the job is based: a line `Headquarters: Berlin, Germany`, `Locations: London, Paris` or
-# `Remote, Germany`, or words such as "must be based in X" and "open to candidates in X". A company's blurb ("offices in 20
-# countries", "customers in Europe") isn't one.
-_LABEL_LINE = re.compile(r"(?:(?:job |work |office )?locations?|headquarters|hq|offices?)\s*:\s*(\S.*)", re.I)
+# Where a description says the job is based: a line `Locations: London, Paris` or `Remote, Germany`, the `Remote, X` places
+# a `Headquarters:` or `Offices:` line lists (the rest of it is where the company is), or words such as "must be based in X"
+# and "open to candidates in X", with the places on the next lines when they end in a colon. A company's blurb ("offices in
+# 20 countries", "customers in Europe") isn't one, and neither are words that name no place ("in the same time zone").
+_LABEL_LINE = re.compile(r"(?:(?:job |work )?locations?)\s*:\s*(\S.*)", re.I)
+_COMPANY_LINE = re.compile(r"(?:headquarters|hq|offices?)\s*:\s*(\S.*)", re.I)
 _REMOTE_LINE = re.compile(r"remote\s*,\s*(\S.{0,60})", re.I)
+_REMOTE_PIECE = re.compile(r"\bremote\s*,\s*([^;|/]+)", re.I)
 _BASED_PHRASE = re.compile(r"\b(?:must|should|needs? to|required to)\s+be\s+(?:based|located|living|residing|resident)\s+in\s+([^.;!?\n]{2,100})"
                            r"|\bopen to (?:candidates|applicants|people|talent)(?: who are)?(?: (?:based|located|living))?\s+in\s+([^.;!?\n]{2,100})", re.I)
 _CLAUSE_AFTER = re.compile(r"\s+(?:to|who|and will|if|with|in order|for)\b.*$|[\s,]+$", re.I)
+_PLACE_PIECES = re.compile(r"\s*(?:[;|/,\u2022]|\bor\b|\band\b)\s*", re.I)
 
 
 def _based_statements(description: str) -> list[tuple[str, str]]:
     """Each statement of where the job is based in a description: (its words, the places part)."""
     found = []
     text = html_to_text(description) if _MARKUP.search(description or "") else description or ""
-    for line in (" ".join(raw.split()) for raw in text.splitlines()):
+    lines = [" ".join(raw.split()) for raw in text.splitlines()]
+    for i, line in enumerate(lines):
         if not line or line.startswith("Location (as "):  # a feed's own location, read as the posting's location
             continue
         if (m := _LABEL_LINE.fullmatch(line)) or (m := _REMOTE_LINE.fullmatch(line)):
             found.append((line, m[1]))
             continue
+        if m := _COMPANY_LINE.fullmatch(line):
+            found += [(piece[0].strip(), piece[1].strip()) for piece in _REMOTE_PIECE.finditer(m[1])]
+            continue
         for m in _BASED_PHRASE.finditer(line):
             place = _CLAUSE_AFTER.sub("", m[1] or m[2])
-            found.append((m[0][:m[0].rfind(place) + len(place)], place))
+            words = m[0][:m[0].rfind(place) + len(place)]
+            if place.endswith(":"):  # "open to candidates in any of the following countries:", then a list
+                items = []
+                for item in lines[i + 1:i + 30]:
+                    bare = _LIST_MARKER.sub("", item, count=1).strip()
+                    if not bare or not (_LIST_MARKER.match(item) or len(bare.split()) <= 4):
+                        break
+                    items.append(bare)
+                place = ", ".join(items)
+                words = f"{words} {place}"
+            found.append((words, place))
     return found
 
 
 def _names_a_place(text: str) -> bool:
-    return any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in _PLACES.split(re.sub(r"#\w[\w-]*", " ", text)) if p.strip())
+    """Whether the words name a place: a piece of one to three capitalized words, once words like "remote" are left out."""
+    for piece in _PLACE_PIECES.split(re.sub(r"#\w[\w-]*", " ", text)):
+        words = [w.strip("()[]\"'.:") for w in _NOT_A_PLACE.sub(" ", piece).split()]
+        words = [w for w in words if w]
+        if 1 <= len(words) <= 3 and all(w[0].isupper() for w in words):
+            return True
+    return False
 
 
 def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHit | None:
