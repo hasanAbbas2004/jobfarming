@@ -607,7 +607,7 @@ def _blocked_location(lines: list[str], title: list[str], preferences, job: dict
 _NOT_A_PLACE = re.compile(r"\b(?:remote(?:ly)?|hybrid|home|based|homebased|work(?:ing)?|from|wfh|telecommute|virtual|distributed"
                           r"|flexible|fully|full|time|first|friendly|optional|office|in-office|on-?site|anywhere|worldwide"
                           r"|global(?:ly)?|any|multiple|various|locations?|world|earth|time\s?zones?|timezones?|zones?|countr(?:y|ies)"
-                          r"|international(?:ly)?|everywhere|in|the|of|a|an|and|all|on|to|for|with|within)\b", re.I)
+                          r"|international(?:ly)?|everywhere|in|the|of|a|an|and|all|on|to|for|with|within|only)\b", re.I)
 
 
 def _outside_regions(lines: list[str], title: list[str], preferences) -> FilterHit | None:
@@ -648,8 +648,20 @@ _PLACE_PIECES = re.compile(r"\s*(?:[;|/,\u2022]|\bor\b|\band\b)\s*", re.I)
 
 
 # Words after a `Location:` label that read as a sentence, not a list of places: a verb, or one sentence ending before another.
-_READS_AS_A_SENTENCE = re.compile(r"\b(?:can|may|will|must|should|could)\s+be\b|\b(?:is|are)\s+(?:based|located|open|remote)\b"
-                                  r"|[a-z]{2}[.!?]\s+[A-Z]", re.I)
+_SENTENCE_VERB = re.compile(r"\b(?:can|may|will|must|should|could)\s+be\b|\b(?:is|are)\s+(?:based|located|open|remote)\b", re.I)
+_SENTENCE_STOP = re.compile(r"\b([A-Za-z]*[a-z]{2})[.!?]\s+[A-Z][a-z]")  # "…in the US. We are", not "St. Louis"
+_SHORT_FORMS = {"st", "ft", "mt", "dr", "mr", "ms", "mrs", "jr", "sr", "inc", "ltd", "co", "corp", "ave", "rd", "blvd", "etc", "vs"}
+
+
+def _reads_as_a_sentence(text: str) -> bool:
+    return bool(_SENTENCE_VERB.search(text)) or any(m[1].casefold() not in _SHORT_FORMS for m in _SENTENCE_STOP.finditer(text))
+
+
+def _lists_places(text: str) -> bool:
+    """Whether the words after a `Location:` label list places: every piece names one, or none at all ("Remote")."""
+    pieces = [p for p in _PLACE_PIECES.split(text) if p.strip()]
+    places = [_names_a_place(p) for p in pieces]
+    return any(places) and all(named or not re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p, named in zip(pieces, places, strict=True))
 
 
 def _based_statements(description: str) -> list[tuple[str, str]]:
@@ -661,8 +673,10 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
         if not line or line.startswith("Location (as "):  # a feed's own location, read as the posting's location
             continue
         m = _LABEL_LINE.fullmatch(line) or _REMOTE_LINE.fullmatch(line)
-        if m and not _READS_AS_A_SENTENCE.search(m[1]):  # a sentence after the label ("Location: This position can be based
-            found.append((line, m[1]))                    # anywhere in the US. ...") is read for what it says below
+        # A sentence after the label ("Location: This position can be based anywhere in the US. ...") is read below for
+        # what it says; words that list no places ("Location: Our team collaborates with offices in Berlin") aren't one.
+        if m and not _reads_as_a_sentence(m[1]) and (_lists_places(m[1]) or m.re is _REMOTE_LINE):
+            found.append((line, m[1]))
             continue
         if m := _COMPANY_LINE.fullmatch(line):
             found += [(piece[0].strip(), piece[1].strip()) for piece in _REMOTE_PIECE.finditer(m[1])]
@@ -687,7 +701,8 @@ _LINKING = {"de", "da", "do", "dos", "das", "del", "la", "le", "of", "the", "y",
 def _known_areas(preferences) -> frozenset[str]:
     """The areas a lowercase place may name: those of _SAME_AREA, and the user's remote regions and blocked locations."""
     names = [n for group in _SAME_AREA for n in group] + list(preferences.remote_regions) + list(preferences.blocked_locations)
-    return frozenset(" ".join(n.casefold().split()) for n in names if isinstance(n, str) and n.strip())
+    return frozenset(" ".join(n.casefold().split()) for n in names  # a code ("US") counts only in capitals: "us" is a word
+                     if isinstance(n, str) and n.strip() and not n.replace(".", "").isupper())
 
 
 def _names_a_place(text: str, known: frozenset[str] = frozenset()) -> bool:

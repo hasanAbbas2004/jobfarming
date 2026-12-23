@@ -959,3 +959,29 @@ def test_a_location_naming_another_name_of_your_region_passes():
 
     assert passes_filters(job, preferences(remote_regions=["Great Britain"], only_remote_regions=True))[1] == []
 
+
+@pytest.mark.parametrize("description, says", [
+    ("Location: St. Louis, MO", ["Location: St. Louis, MO"]),
+    ("Location: Ft. Worth, TX", ["Location: Ft. Worth, TX"]),
+    ("Location: Our distributed team collaborates with offices in Berlin and London", []),
+    ("Locations: Work with us from anywhere", []),
+])
+def test_a_location_label_reads_as_places_only_when_it_lists_places(description, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "description": "Location (as Remotive gives it, often too broad): Anywhere\n\n" + description}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan", "EMEA"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == says
+
+
+def test_us_in_lowercase_is_a_word_even_when_your_regions_name_the_us():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "description": "Location (as Remotive gives it, often too broad): Anywhere\n\nYou must be based in us time."}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan"], blocked_locations=["US"], only_remote_regions=True))
+
+    assert hits == []
+
