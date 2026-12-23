@@ -20,16 +20,16 @@ Why, and what it replaces: [ADR 0003](../adr/0003-a-localhost-app-runs-claude-co
 
 Module 3 note: Go, Maybe or Skip stays the verdict. A 0–100 fit score with a shortlist flag is already planned (`docs/DECISIONS.md`, Deferred: "return with discovery"); module 3 decides whether it comes with the app.
 
-## Build slices for modules 1 and 2 (proposed, to plan as issues)
+## Build slices for modules 1 and 2 (issues #74 to #79)
 
 Each slice is usable on its own, built test-first at seams agreed beforehand (each spec lists the ones it proposes).
 
-1. **App shell:** `jobfarming app`, the token and Host checks, the frame, Settings › Health, a Today with setup state only.
-2. **Profile by hand:** My profile with forms for every section, `edit_entry`, `remove_entry`, `set_preferences`, problems and thin entries, Search filters and Writing rules in Settings. No AI.
-3. **Find jobs without AI:** Companies and feeds (check, then track; stop tracking; feeds on and off), scans in the background, the Find jobs screen, Not for me, Add a job by link or text.
-4. **Connect AI:** the Claude Code boundary, the task store, Settings › Connect AI, the AI tasks panel, `cv-text`.
-5. **CV import in the app:** onboarding steps 1 to 7, app mode in the import prompt, Import another CV.
-6. **The rest of module 1's AI:** Log a win in own words, the master CV built in the background.
+1. **App shell (#74):** `jobfarming app`, the token and Host checks, the frame, Settings › Health, a Today with setup state only.
+2. **Profile by hand (#75):** My profile with forms for every section, `edit_entry`, `remove_entry`, `set_preferences`, problems and thin entries, Search filters and Writing rules in Settings. No AI.
+3. **Find jobs without AI (#76):** Companies and feeds (check, then track; stop tracking; feeds on and off), scans in the background, the Find jobs screen, Not for me, Add a job by link or text.
+4. **Connect AI (#77):** the Claude Code boundary, the task store, Settings › Connect AI, the AI tasks panel, `cv-text`.
+5. **CV import in the app (#78):** onboarding steps 1 to 7, app mode in the import prompt, Import another CV.
+6. **The rest of module 1's AI (#79):** Log a win in own words, the master CV built in the background.
 
 Slices 2 and 3 need no AI and can be built in either order after slice 1.
 
