@@ -613,9 +613,11 @@ def _outside_regions(lines: list[str], title: list[str], preferences) -> FilterH
     if not preferences.only_remote_regions or not regions:
         return None
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
-    if any(_named(regions, p) for p in places + title):
+    located = any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places)
+    # A location that names no place ("Remote", a feed's "Anywhere in the World") leaves it to a place the title names.
+    if any(_named(regions, p) for p in (places + title if located or not title else title)):
         return None
-    if not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):  # the location names no place
+    if not located:
         if not title:
             return None
         said = "; ".join(title)

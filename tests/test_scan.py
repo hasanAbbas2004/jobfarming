@@ -1679,3 +1679,38 @@ def test_a_pipeline_another_program_holds_for_a_moment_is_still_written(tmp_path
 
     assert len(refused) == 5 and [e["url"][-1] for e in pipeline(root)] == ["1"]
 
+
+REGIONS = "remote_regions: [Worldwide, Anywhere, Pakistan, EMEA]\nonly_remote_regions: true\n"
+
+
+def test_an_entry_from_a_feed_no_scan_reads_is_checked_again_with_its_title(tmp_path):
+    root = tracked(tmp_path, GLOBEX, REGIONS)
+    (root / "data" / "pipeline.yaml").write_text(
+        "- url: https://weworkremotely.com/remote-jobs/typeform-senior-ai-engineer-eu\n  company: Typeform\n"
+        "  role: Senior AI Engineer - EU\n  location: Anywhere in the World\n  found: '2026-12-21'\n  filter: passed\n"
+        "- url: https://nodesk.co/remote-jobs/intermedia-product-lead-healthcare-software-solutions/\n  company: Intermedia\n"
+        "  role: Product Lead, Healthcare Software Solutions\n  found: '2026-12-21'\n  filter: passed\n", encoding="utf-8")
+    (root / "data" / "profile" / "preferences.yaml").write_text(REGIONS + "blocked_title_words: [Healthcare]\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e["reason"]) for e in pipeline(root)] == [
+        ("skipped", "The title names EU, none of your remote regions."),
+        ("skipped", "The title has Healthcare, one of your blocked title words.")]
+    assert len(report.rechecked) == 2
+
+
+@pytest.mark.parametrize("prefs, now", [("title_keywords: [product manager]\n", "skipped"), ("", "passed")])
+def test_the_entry_of_a_saved_job_whose_link_has_tracking_parameters_is_checked_again_and_never_offered(tmp_path, prefs, now):
+    root = tracked(tmp_path, GLOBEX, prefs)
+    (root / "data" / "pipeline.yaml").write_text(
+        "- url: https://weworkremotely.com/remote-jobs/jetbrains-ai-engineer?utm_source=feed&utm_medium=rss\n"
+        "  company: JetBrains\n  role: AI Engineer\n  location: Anywhere in the World\n  found: '2026-12-21'\n  filter: passed\n"
+        "  via: We Work Remotely\n", encoding="utf-8")
+    add_job(root, "JetBrains", "AI Engineer", "Saved.\n", url="https://weworkremotely.com/remote-jobs/jetbrains-ai-engineer")
+
+    report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["filter"] == now
+    assert report.added == [] and report.rechecked == []
+
