@@ -579,6 +579,8 @@ def test_only_remote_regions_and_a_blocked_location_give_one_reason():
 @pytest.mark.parametrize("description, location, says", [
     ("This role is US only. We are a global team.", "Remote", "US only"),  # a region named in another sentence doesn't count
     ("US only. Our customers are across Asia.", "Remote", "US only"),
+    ("We are a global team. This role is US only.", "Remote", "US only"),  # nor in an earlier one
+    ("Our Asia and U.K. teams hire US only.", "Remote", None),  # "U.K." doesn't end the sentence
     ("This role is US only, or remote from Pakistan.", "Remote", None),  # in the same sentence
     ("This role is US only.", "Remote - EMEA", None),  # or in the posting's location
 ])

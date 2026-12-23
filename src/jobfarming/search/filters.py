@@ -482,11 +482,15 @@ def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
     return _hit("remote_regions", said, False, said=said, regions=", ".join(regions))
 
 
+_SENTENCE_END = re.compile(r"[.!?;](?=\s+[A-Z\"“(]|\s*$)")  # not the dots of "U.K." or "e.g. remote"
+
+
 def _sentence_at(text: str, start: int, end: int) -> str:
     """The sentence of the text that holds text[start:end]."""
-    before = max(text.rfind(mark, 0, start) for mark in ".!?;")
-    after = [i for i in (text.find(mark, end) for mark in ".!?;") if i >= 0]
-    return text[before + 1:min(after) if after else len(text)]
+    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
+    before = max((i for i in ends if i <= start), default=0)
+    after = min((i for i in ends if i > end), default=len(text))
+    return text[before:after]
 
 
 def _blocked_phrase(job: dict, lines: list[str], preferences) -> FilterHit | None:
