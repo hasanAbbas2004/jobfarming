@@ -13,6 +13,7 @@ from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
 
@@ -27,6 +28,12 @@ from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_b
 from jobfarming.search.filters import OWN_REASON, SAVED_ROLE, company_key, filter_result, passes_filters, reasons_in, short_reason
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.search.pipeline import NotPlain, Pipeline
+
+
+@lru_cache(maxsize=1 << 16)
+def _key(url) -> str:
+    """posting_key, once a link: a scan asks for each pipeline entry's several times."""
+    return posting_key(url) if isinstance(url, str) else posting_key(None)
 
 
 class ScanError(Exception):
@@ -370,12 +377,12 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     pipe = _load_pipeline(path)
     entries = pipe.entries
     found_on = (today or date.today()).isoformat()
-    keyed = [(posting_key(e.get("url")), e) for e in entries if isinstance(e, dict)]
+    keyed = [(_key(e.get("url")), e) for e in entries if isinstance(e, dict)]
     seen = {key for key, _ in keyed}
     earlier = {key: e for key, e in keyed if _filtered_by_scan(e)}
     states = saved_states(root)
-    saved = {posting_key(state["url"]) for state in states if state.get("url")}
-    seen |= saved | {posting_key(link) for link in _seen_links(root)}
+    saved = {_key(state["url"]) for state in states if state.get("url")}
+    seen |= saved | {_key(link) for link in _seen_links(root)}
     # The same job on a feed and on its company's board is one entry: postings are matched by company and role too.
     saved_names = {same_job(state["company"], state["role"]) for state in states}
     by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
@@ -393,7 +400,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
     def take(posting, company_name: str, via: str | None) -> bool:
         """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""
-        key, same = posting_key(posting.url), same_job(company_name, posting.role)
+        key, same = _key(posting.url), same_job(company_name, posting.role)
         known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
         if key in saved or (key in seen and known is None):
             return False
@@ -406,7 +413,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         if listed is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
         if listed is not None and listed.get("via"):  # found on a feed first: the company's own board has the better link
-            earlier.pop(posting_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
+            earlier.pop(_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
             by_scan = _filtered_by_scan(listed)
             _adopt_board_link(listed, posting)
             touched.add(id(listed))
@@ -536,7 +543,7 @@ class Listing:
 
 
 def _listing(board: Board, via: str | None) -> Listing:
-    return Listing(board.link, via, frozenset(posting_key(p.url) for p in board.postings),
+    return Listing(board.link, via, frozenset(_key(p.url) for p in board.postings),
                    frozenset(same_job(p.company, p.role) if via else _role(p.role) for p in board.postings))
 
 
@@ -558,7 +565,7 @@ def _close_taken_down(pipe: Pipeline, listings: list[Listing], today: date) -> t
             board, name = boards.get(found[1].link.lower()) if found else None, _role(entry.get("role"))
         if board is None:
             continue
-        on = posting_key(entry["url"]) in board.keys or (name is not None and name in board.names)
+        on = _key(entry["url"]) in board.keys or (name is not None and name in board.names)
         if on and "closed" in entry:
             last = list(entry)[-1]
             del entry["closed"]
