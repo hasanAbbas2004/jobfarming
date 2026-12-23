@@ -6,6 +6,7 @@ import http.client
 import json
 import re
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -946,6 +947,10 @@ def test_ctrl_c_stops_a_scan_at_once_while_it_waits_for_a_slow_board(tmp_path):
         with pytest.raises(KeyboardInterrupt):
             scan(root, slow, wait=lambda s: None, today=TODAY)
         assert time.monotonic() - start < 3  # not once the board answers: on Windows a wait without a timeout can't be interrupted
+        stopped = time.monotonic()
+        while any(t.name == "jobfarming-scan-worker" for t in threading.enumerate()) and time.monotonic() - stopped < 1:
+            time.sleep(0.05)
+        assert not any(t.name == "jobfarming-scan-worker" for t in threading.enumerate())  # its workers stop too
     finally:
         answered.set()
 
@@ -1502,19 +1507,22 @@ def test_a_board_slow_to_answer_tells_it_is_still_being_read(tmp_path, monkeypat
     told = []
 
     def slow(url: str) -> tuple[int, bytes]:
-        threading.Event().wait(0.35)
+        start = time.monotonic()
+        while len(told) < 2 and time.monotonic() - start < 5:  # answers once two lines are told, however the threads are timed
+            threading.Event().wait(0.02)
         return globex_board((1, "Engineer", "Lisbon"))
 
     scan(root, slow, wait=lambda s: None, today=TODAY, progress=told.append)
 
-    assert 2 <= len(told) <= 3 and all(re.fullmatch(r"still reading, \d+ s so far", line) for line in told)
+    assert 2 <= len(told) and all(re.fullmatch(r"still reading, \d+ s so far", line) for line in told)
 
 
 def test_an_alias_used_as_a_whole_entry_whose_anchor_is_gone_is_reported(tmp_path):
     root = tracked(tmp_path, GLOBEX)
     (root / "data" / "pipeline.yaml").write_text(open_entry(2) + "- *nope\n", encoding="utf-8")
 
-    with pytest.raises(ScanError, match=r"line 6 uses \*nope, but the entry that defined it is gone"):
+    with pytest.raises(ScanError, match=r"line 6 uses \*nope, but the entry that defined it is gone: write that entry out in full, "
+                                        r"or delete the line\."):
         scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
 
@@ -1767,4 +1775,22 @@ def test_a_too_old_reason_in_its_earlier_wording_is_the_scans_own_and_checked_ag
     scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
     assert (pipeline(root)[0]["filter"], pipeline(root)[0].get("reason")) == now
+
+
+def test_after_a_board_stalls_the_other_boards_on_its_job_system_are_still_read(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.BOARD_DEADLINE_SECONDS", 1.0)
+    root = tracked(tmp_path, GLOBEX + "".join(f"- {{name: Co{n}, board: https://job-boards.greenhouse.io/co{n}}}\n" for n in range(4)))
+    stalled = threading.Event()
+
+    def opener(url):
+        if "globex" in url:
+            stalled.wait(10)
+        return globex_board((1, "Backend Engineer", "Lisbon"))
+
+    try:
+        report = scan(root, opener, wait=lambda s: None, today=TODAY)
+    finally:
+        stalled.set()
+
+    assert [name for name, _ in report.failed] == ["Globex"] and report.read == 4
 

@@ -140,7 +140,7 @@ def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: thread
         groups.setdefault(key, []).append((read, future))
         slots.setdefault(key, threading.Semaphore(READ_AHEAD))
     for key, group in groups.items():  # daemon threads: a scan stopped with Ctrl+C stops at once
-        threading.Thread(target=_read_in_turn, args=(group, slots[key], stop), daemon=True).start()
+        threading.Thread(target=_read_in_turn, args=(group, slots[key], stop), daemon=True, name="jobfarming-scan-worker").start()
     return [(future, slots[key]) for (key, _), future in zip(reads, futures, strict=True)]
 
 
