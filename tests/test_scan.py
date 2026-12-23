@@ -1040,3 +1040,36 @@ def test_a_closed_day_an_earlier_scan_wrote_as_an_alias_is_written_out_in_full(t
     text = path.read_text(encoding="utf-8")
     assert "&id" not in text and "*id" not in text
     assert [(e["url"][-1], e.get("closed")) for e in pipeline(root)] == [("2", date(2026, 12, 10)), ("3", date(2026, 12, 10)), ("1", None)]
+
+
+def closed_entry(n: int, rest: str = "") -> str:
+    return (f"- url: https://job-boards.greenhouse.io/globex/jobs/{n}\n  company: Globex\n  role: Role {n}\n  found: '2026-10-01'\n"
+            f"  filter: passed\n  closed: 2026-11-01\n{rest}")
+
+
+@pytest.mark.parametrize("text, kept", [
+    (closed_entry(2) + "# keep 3: recruiter replied\n" + closed_entry(3), "# keep 3: recruiter replied\n- url: https://job-boards.greenhouse.io/globex/jobs/3\n"),
+    ("# keep 2: recruiter replied\n" + closed_entry(2) + closed_entry(3), "# keep 2: recruiter replied\n- url: https://job-boards.greenhouse.io/globex/jobs/2\n"),
+])
+def test_a_posting_closed_long_ago_with_a_comment_above_it_is_kept_with_its_comment(tmp_path, text, kept):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 1
+    assert kept in path.read_text(encoding="utf-8")
+    assert len(pipeline(root)) == 2
+
+
+@pytest.mark.parametrize("rest", ["  note: call Sam\n", "  closed: last week\n"])
+def test_a_closed_posting_the_user_added_a_field_to_or_whose_day_is_not_a_date_is_kept(tmp_path, rest):
+    root = tracked(tmp_path, GLOBEX)
+    entry = closed_entry(2).replace("  closed: 2026-11-01\n", "") + ("  closed: 2026-11-01\n" if "note" in rest else "") + rest
+    (root / "data" / "pipeline.yaml").write_text(entry, encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 0
+    assert pipeline(root)[0]["url"].endswith("/2")

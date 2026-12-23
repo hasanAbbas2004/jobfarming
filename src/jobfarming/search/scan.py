@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -462,6 +462,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     return report
 
 
+SCAN_FIELDS = {f.name for f in fields(Found)} | {"closed"}  # what a scan writes in an entry
 CLOSED_KEPT_DAYS = 30  # a posting closed this long ago leaves the pipeline, unless the user wrote on it
 
 
@@ -512,6 +513,8 @@ def _role(role) -> str | None:
 def _closed_long_ago(pipe: Pipeline, entry, today: date) -> bool:
     """Whether a pipeline entry was closed CLOSED_KEPT_DAYS ago or more, and the scan alone wrote it."""
     if not isinstance(entry, CommentedMap) or "closed" not in entry or not _filtered_by_scan(entry):
+        return False
+    if not set(entry) <= SCAN_FIELDS:  # the user added a field of their own
         return False
     if pipe.commented(entry):
         return False  # the user wrote on it, above it or after it on its line
