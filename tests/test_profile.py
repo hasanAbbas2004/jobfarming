@@ -875,3 +875,21 @@ def test_a_problem_inside_an_entry_names_its_place_counted_from_one(tmp_path):
                                                           "    - id: saynt-two\n"))
 
     assert [p.message for p in validate(tmp_path)] == ["`bullets` item 2, `text`: this field is required."]
+
+@pytest.mark.parametrize("files, message", [
+    ({"preferences": "only_remote_regions: ture\n"}, "`only_remote_regions`: use true or false, like `only_remote_regions: true`."),
+    ({"preferences": "min_salary: {amount: 5, currency: USD, period: week}\n"},
+     "`min_salary.period`: write one of 'year', 'month' or 'hour'."),
+    ({"preferences": "min_salary: 5000\n"},
+     "`min_salary`: write it as fields under it, each `name: value` on its own line, as docs/profile-format.md shows."),
+    ({"preferences": "work_authorization: [a]\n"},
+     "`work_authorization`: write it as one line of text, in quotes if it starts with [ or { or is only a number, like `\"2024\"`."),
+    ({"experience": EXPERIENCE.replace("titles: [Co-Founder, Product Manager, AI Engineer]", "titles: []")},
+     "`titles`: give at least one, like `titles: [first]`."),
+    ({"stories": STORIES.replace("kind: story", "kind: tale")}, "`kind`: write one of 'story' or 'key-decision'."),
+])
+def test_every_problem_pydantic_finds_carries_its_fix(tmp_path, files, message):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, **files)
+
+    assert [p.message for p in validate(tmp_path)] == [message]

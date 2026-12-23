@@ -370,7 +370,25 @@ def _plain(err) -> str:
         return "this field is required."
     if err["type"] == "extra_forbidden":
         return "this field isn't part of the profile format. Check the spelling."
-    return f"{err['msg']}."
+    field = next((part for part in reversed(err["loc"]) if isinstance(part, str)), "field")
+    ctx = err.get("ctx") or {}
+    if err["type"] in ("bool_type", "bool_parsing"):
+        return f"use true or false, like `{field}: true`."
+    if err["type"] == "literal_error":
+        return f"write one of {ctx.get('expected')}."
+    if err["type"] in ("model_type", "model_attributes_type", "dict_type"):
+        return "write it as fields under it, each `name: value` on its own line, as docs/profile-format.md shows."
+    if err["type"] == "string_type":
+        return 'write it as one line of text, in quotes if it starts with [ or { or is only a number, like `"2024"`.'
+    if err["type"] == "too_short":
+        return f"give at least one, like `{field}: [first]`."
+    if err["type"] in ("string_too_short", "string_pattern_mismatch"):
+        return "write some text here: it can't be empty or blank."
+    if err["type"] == "string_too_long":
+        return f"shorten it to {ctx.get('max_length')} characters or fewer."
+    if err["type"] in ("int_type", "int_parsing", "int_from_float"):
+        return f"write a whole number in digits, like `{field}: 3`."
+    return f"{err['msg']}. See docs/profile-format.md for how to write it."
 
 
 def _check(model: type[_Model], item, file: str, problems: list[Problem], fallback: str | None):
