@@ -21,6 +21,7 @@ from urllib.parse import unquote_plus, urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.events import AliasEvent
 
 from jobfarming.basics import at_line, not_utf8, one_line, write_atomic
 from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, tells_jobs_apart, write_yaml
@@ -832,7 +833,12 @@ def _entry(name: str, link: str) -> CommentedMap:
     return entry
 
 
-_ANCHOR_OR_ALIAS = re.compile(r"(?:^|[\s\[{,:-])[&*][A-Za-z0-9_-]+", re.M)
+def _has_anchor_or_alias(text: str) -> bool:
+    """Whether YAML text uses an anchor (`&a`) or alias (`*a`), as ruamel reads it: words like them in a comment don't count."""
+    try:
+        return any(isinstance(event, AliasEvent) or getattr(event, "anchor", None) for event in YAML().parse(text))
+    except YAMLError:
+        return False  # the load says what is wrong
 
 
 def remove_company(root: Path, which: str) -> Tracked:
@@ -846,7 +852,7 @@ def remove_company(root: Path, which: str) -> Tracked:
     companies, _ = _read_companies(path)
     raw = _read_text(path, newline="")
     cant = "data/companies.yaml isn't one company a line or block, so its lines can't be told apart: delete that company's lines by hand."
-    if _ANCHOR_OR_ALIAS.search(raw):  # `- *a` repeats an entry written elsewhere: its lines aren't its own
+    if _has_anchor_or_alias(raw.replace("\r\n", "\n")):  # `- *a` repeats an entry written elsewhere: its lines aren't its own
         raise ScanError(cant)
     which = one_line(which)
     board, key = find_board(which), company_key(which)

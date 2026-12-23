@@ -2592,3 +2592,13 @@ def test_check_open_with_a_hand_edited_link_that_isnt_one_says_so(tmp_path, monk
     main(["check-open", str(folder)])
     assert capsys.readouterr().out.startswith("[UNKNOWN]")  # no traceback
 
+
+def test_remove_company_is_not_put_off_by_words_like_an_alias_in_a_comment(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# *all* remote, & more\n" + REMOVE_PALANTIR + "- name: Nobody  # *maybe* gone\n  board: https://jobs.lever.co/nobody\n",
+                    encoding="utf-8")
+
+    assert main(["remove-company", "Nobody"]) == 0
+    assert path.read_text(encoding="utf-8") == "# *all* remote, & more\n" + REMOVE_PALANTIR
+
