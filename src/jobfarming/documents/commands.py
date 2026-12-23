@@ -17,7 +17,7 @@ from jobfarming.documents.render import (
     render_mock,
     render_prep,
 )
-from jobfarming.documents.trace import check_document
+from jobfarming.documents.trace import NEVER_USED, check_document
 from jobfarming.jobs import FIT_REPORT, JobError, find_job, load_job, record_output
 from jobfarming.output import (
     bytes_if_there,
@@ -67,17 +67,67 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
     # A cover letter or an application answer may cite `job`: the company and role names, and nothing else about the job.
     # A CV may not: there a title or company named from the job reads as the user's own history.
     # An answer may also cite the job's description (a question such as "Why this company?") and the user's preferences.
+    try:
+        return document, profile, job, kind, _check(document, profile, job, kind, path)
+    except (OSError, UnicodeDecodeError) as e:
+        return refuse(cant("read", e, path.parent / "description.txt"))
+
+
+def _check(document: dict, profile, job, kind: str, path: Path) -> list:
+    """The trace results of a document of a kind whose shape was checked. Raises OSError or UnicodeDecodeError when the
+    job's description.txt, which application answers may cite, can't be read."""
     sources = {"job": f"{job['company']}\n{job['role']}"} if kind in ("cover", "answers") else {}
     if kind == "answers":
         description = path.parent / "description.txt"
-        try:
-            sources["job-description"] = description.read_text(encoding="utf-8-sig") if description.exists() else ""
-        except (OSError, UnicodeDecodeError) as e:
-            return refuse(cant("read", e, description))
+        sources["job-description"] = description.read_text(encoding="utf-8-sig") if description.exists() else ""
         if profile.preferences is not None:
             sources["preferences"] = _asked_on_forms(profile.preferences)
-    return document, profile, job, kind, check_document(
-        document, profile, sources, letter=kind == "cover", apart=("job-description", "preferences") if kind == "answers" else ())
+    return check_document(document, profile, sources, letter=kind == "cover", apart=("job-description", "preferences") if kind == "answers" else ())
+
+
+# A job's documents, by kind, as `jobs` names them.
+DOCUMENTS = {"cv": "its CV", "cover": "its cover letter", "answers": "its application answers"}
+
+
+def has_documents(folder: Path) -> bool:
+    return any((Path(folder) / f"{kind}.json").is_file() for kind in DOCUMENTS)
+
+
+def document_notes(folder: Path, job: dict, profile) -> list[str]:
+    """One line for each document in a job's folder that no longer passes its trace check, as after a word was added to
+    never_use, or that can't be checked: so an old CV isn't sent. A document that is broken never stops the others."""
+    folder, notes = Path(folder), []
+    for kind, what in DOCUMENTS.items():
+        path = folder / f"{kind}.json"
+        if not path.is_file():
+            continue
+        run = f"`uv run jobfarming trace data/jobs/{folder.name}/{path.name}`"
+        try:
+            document = load_object(path.read_bytes())
+        except ValueError:
+            why = f"{path.name} isn't valid JSON"
+        except OSError as e:
+            why = f"{path.name} can't be read ({e.strerror or e})"
+        else:
+            why = f"{path.name} isn't the shape of one" if _shape_problem(document, kind, job) else None
+        if why is None:
+            try:
+                results = _check(document, profile, job, kind, path)
+            except Exception as e:  # noqa: BLE001 - a document written by hand can break the check; the list goes on
+                why = f"checking it failed ({type(e).__name__})"
+        if why:
+            notes.append(f"{folder.name}: {what} can't be checked: {why}. Fix it before you send it: run {run} to see where.")
+            continue
+        failed = [r for _, r in results if r.status == "fail"]
+        if failed:
+            words = list(dict.fromkeys(m[1] for r in failed for reason in r.reasons if (m := NEVER_USED.match(reason))))
+            used = " and ".join(f'"{w}"' for w in words)
+            reason = (f"it uses {used}, which {'is' if len(words) == 1 else 'are'} in never_use"
+                      if words else f"{len(failed)} of its lines no longer match your profile")
+            plural = kind == "answers"
+            notes.append(f"{folder.name}: {what} no longer pass{'' if plural else 'es'} the trace check ({reason}). Rewrite "
+                         f"{'them' if plural else 'it'} before you send {'them' if plural else 'it'}: run {run} to see the lines.")
+    return notes
 
 
 def _asked_on_forms(preferences) -> str:

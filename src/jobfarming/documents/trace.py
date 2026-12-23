@@ -367,6 +367,9 @@ def check_document(document, profile: Profile, extra_sources: dict | None = None
     return [(where, _with_never_used(next(checked), never_use) if isinstance(item, Line) else item) for where, item in found]
 
 
+NEVER_USED = re.compile(r"uses `(.+?)`, which your preferences say a document must never use")  # the reason below, and its word
+
+
 def _with_never_used(result: Result, never_use: list[str]) -> Result:
     """The result, failed with a reason for each word or phrase from `never_use` its text uses (a heading or a line
     that states nothing included: the word would still be printed)."""

@@ -4,12 +4,14 @@ from datetime import date
 from pathlib import Path
 
 from jobfarming.basics import NAMES_EXAMPLE, NO_JOBS
+from jobfarming.documents.commands import document_notes, has_documents
 from jobfarming.jobs import (
     JobError,
     add_job,
     find_by_link,
     find_job,
     fit_status,
+    jobs_folder,
     list_jobs,
     load_job,
     posting_key,
@@ -17,6 +19,7 @@ from jobfarming.jobs import (
     set_status,
 )
 from jobfarming.output import cant, fail, parse_json, user_path
+from jobfarming.profile import ProfileInvalid, load_profile
 from jobfarming.search import Closed, Fetched, Open, check_open, fetch_job, posting_link, web_address
 
 
@@ -163,11 +166,33 @@ def _jobs(root: Path) -> int:
     for *cells, name in table:
         start = "  ".join(cell.ljust(w) for cell, w in zip(cells, widths, strict=True))
         print(f"{start}  {name}" if len(start) + 2 + len(name) <= JOBS_WIDTH else f"{start.rstrip()}\n  {name}")
+    _note_documents(root, readable)
     _note_same_links(readable)
     for r in rows:
         if r.problem is not None:
             print(f"[FAIL] {r.slug}: {r.problem}")
     return 0 if len(readable) == len(rows) else 1
+
+
+def _note_documents(root: Path, rows: list) -> None:
+    """Note each job's CV, cover letter or answers that no longer pass the trace check, so an outdated one isn't sent. Only
+    the jobs with documents are read, and the profile once."""
+    folders = [jobs_folder(root) / r.slug for r in rows if has_documents(jobs_folder(root) / r.slug)]
+    if not folders:
+        return
+    try:
+        profile = load_profile(root)
+    except ProfileInvalid:
+        print("[NOTE] The jobs' CVs, cover letters and answers weren't checked, since the profile has problems: run "
+              "`uv run jobfarming validate` and fix them.")
+        return
+    for folder in folders:
+        try:
+            job = load_job(folder)
+        except JobError:
+            continue  # listed below with its fix
+        for note in document_notes(folder, job, profile):
+            print(f"[NOTE] {note}")
 
 
 def _note_same_links(rows: list) -> None:

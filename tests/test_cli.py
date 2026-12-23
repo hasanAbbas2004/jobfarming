@@ -943,6 +943,32 @@ def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(t
     assert {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()} == before
 
 
+FOUNDER = "- id: saynt\n  organization: Saynt AI\n  start: 2024-03\n  end: present\n  titles: [Co-Founder]\n"
+
+
+def test_jobs_notes_a_document_that_no_longer_passes_the_trace_check_and_one_that_isnt_json(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
+    assert main(["trace", "data/jobs/globex-backend-engineer/cv.json"]) == 0
+    capsys.readouterr()
+    assert main(["jobs"]) == 0
+    assert "[NOTE]" not in capsys.readouterr().out
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("never_use: [Co-Founder]\n", encoding="utf-8")
+    (folder / "cover.json").write_text("{not json", encoding="utf-8")
+    assert main(["jobs"]) == 0
+    notes = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[NOTE]")]
+
+    assert notes == [
+        '[NOTE] globex-backend-engineer: its CV no longer passes the trace check (it uses "Co-Founder", which is in never_use). '
+        "Rewrite it before you send it: run `uv run jobfarming trace data/jobs/globex-backend-engineer/cv.json` to see the lines.",
+        "[NOTE] globex-backend-engineer: its cover letter can't be checked: cover.json isn't valid JSON. "
+        "Fix it before you send it: run `uv run jobfarming trace data/jobs/globex-backend-engineer/cover.json` to see where.",
+    ]
+
+
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
     from datetime import date
 
