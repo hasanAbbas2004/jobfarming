@@ -1877,3 +1877,18 @@ def test_an_anchor_a_users_field_shares_is_kept_and_the_file_stays_valid(tmp_pat
     values = [v for e in entries[:2] for k, v in e.items() if k in ("note", "closed")]
     assert date(2026, 11, 1) in values and all(isinstance(v, date) for v in values)
 
+
+def test_a_board_given_up_on_while_its_job_system_is_busy_asks_no_more(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.BOARD_DEADLINE_SECONDS", 0.3)
+    root = tracked(tmp_path, GLOBEX)
+    asked = []
+
+    def busy(url):
+        asked.append(url)
+        return 429, b""
+
+    report = scan(root, busy, wait=lambda seconds: threading.Event().wait(0.25), today=TODAY)  # each pause outlasts the deadline
+    threading.Event().wait(0.6)  # time for the read given up on to ask again, if it would
+
+    assert [name for name, _ in report.failed] == ["Globex"] and len(asked) <= 2
+

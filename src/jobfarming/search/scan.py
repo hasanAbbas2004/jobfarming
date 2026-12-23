@@ -92,7 +92,12 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     turns: dict[str, threading.Lock] = {}
     since: dict[str, float] = {}  # when each job system's request now under way started
     guard = threading.Lock()
-    opener = patient(opener, wait)
+    def waiting(seconds: float) -> None:
+        _not_given_up()
+        wait(seconds)
+        _not_given_up()
+
+    opener = patient(opener, waiting)
 
     def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
         _not_given_up()
@@ -102,7 +107,15 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
             turn = turns.setdefault(domain, threading.Lock())
         # A request still under way after BOARD_DEADLINE_SECONDS was given up on (see _read_by_deadline): it keeps the old
         # lock, and the requests after it take turns on a new one.
-        while not turn.acquire(timeout=0.2):
+        while True:
+            if turn.acquire(timeout=0.2):
+                with guard:
+                    if turns[domain] is turn:
+                        break
+                    replaced = turns[domain]  # a read given up on still held it, and others moved on to a new turn
+                turn.release()
+                turn = replaced
+                continue
             _not_given_up()
             with guard:
                 if turns[domain] is turn and time.monotonic() - since.get(domain, time.monotonic()) >= BOARD_DEADLINE_SECONDS:
