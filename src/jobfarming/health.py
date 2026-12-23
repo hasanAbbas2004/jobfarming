@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,22 @@ def health_check(root: Path, required_modules: Iterable[str] = REQUIRED_MODULES)
     if data_area.ok and dependencies_ok:
         checks.append(_profile(Path(root)))
     return checks
+
+
+def _find_claude() -> str | None:
+    """Where the `claude` program is, if it's installed (the system boundary tests replace)."""
+    return shutil.which("claude")
+
+
+def claude_code() -> Check:
+    """For the app only: the chat runs inside Claude Code, so `doctor` never needs it."""
+    if _find_claude():
+        return Check("Claude Code (AI)", True)
+    return Check(
+        "Claude Code (AI)", False,
+        "Not found. Install Claude Code (https://claude.com/claude-code), sign in once by running `claude`, "
+        "then press Run again. Everything that needs no AI works without it.",
+    )
 
 
 def _chromium() -> Check:

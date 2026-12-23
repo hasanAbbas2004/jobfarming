@@ -1100,6 +1100,9 @@ def main(argv: list[str] | None = None) -> int:
     importer = sub.add_parser("import-career-ops", help="Import a job search kept in career-ops: one job for each application "
                               "in its tracker, with its status and history. Jobs already saved are left as they are.")
     importer.add_argument("path", help="The folder career-ops is installed in.")
+    app = sub.add_parser("app", help="Start the jobfarming app on this computer (http://127.0.0.1:8765) and open it in your browser.")
+    app.add_argument("--port", type=int, help="The port to use. By default 8765, or the next free one.")
+    app.add_argument("--no-browser", action="store_true", help="Only print the address to open.")
     args = parser.parse_args(argv)
     if args.command == "add-job" and args.link is not None and args.url is not None:
         add_job.error("--link goes with --description-file. With --url, the link is already saved.")
@@ -1119,6 +1122,15 @@ def main(argv: list[str] | None = None) -> int:
 
         if not install_chromium():
             print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again.")
+    if args.command == "app":
+        from jobfarming.app.server import serve
+
+        try:
+            serve(root, args.port, open_browser=not args.no_browser)
+        except OSError as e:
+            print(f"[FAIL] app: the port is taken or can't be used ({e}). Start it with another, like `uv run jobfarming app --port 8800`.")
+            return 1
+        return 0
     if args.command == "validate":
         return _validate(root)
     if args.command == "log":

@@ -96,6 +96,16 @@ uv run jobfarming doctor
 
 Each check prints `[ok]` or `[FAIL]` with the fix. The command exits with an error code if anything fails.
 
+## The app (early preview)
+
+A local app is being built beside the chat (`docs/app/`). It runs only on this computer and works on the same `data/` folder, so you can use it and `/jobfarming` side by side:
+
+```
+uv run jobfarming app
+```
+
+It opens your browser at `http://127.0.0.1:8765` (or the next free port). Keep the window open while you use it; Ctrl+C stops it. For now it shows Today and the health check; the other screens say what they will do and how to do it in the chat meanwhile.
+
 ## Privacy and safety
 
 **Where your data is.** Everything about you lives in `data/`: your profile and one folder per job. That folder is ignored by git, so it is never committed or pushed, even from a fork. Running setup again never overwrites it.
