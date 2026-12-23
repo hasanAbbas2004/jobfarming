@@ -539,6 +539,26 @@ def test_with_only_remote_regions_a_posting_must_name_one_of_your_regions_or_no_
                                   "(Worldwide, Global, Anywhere, Pakistan, EMEA, APAC, Asia).")
 
 
+@pytest.mark.parametrize("location, ruled_out", [
+    ("Remote - Anywhere in the World", False),
+    ("100% Remote", False),
+    ("Remote (any timezone)", False),
+    ("Remote - any time zone", False),
+    ("International / Remote", False),
+    ("Remote, in any country", False),
+    ("Remote - Earth", False),
+    ("Remote - US", True),
+    ("Remote (US time zones)", True),
+])
+def test_words_for_anywhere_name_no_place(location, ruled_out):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": location}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan", "EMEA"], only_remote_regions=True))
+
+    assert [h.preference for h in hits] == (["remote_regions"] if ruled_out else [])
+
+
 def test_without_only_remote_regions_a_place_you_did_not_block_still_passes():
     from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Product Manager", "description": "Fully remote.", "location": "Romania"}

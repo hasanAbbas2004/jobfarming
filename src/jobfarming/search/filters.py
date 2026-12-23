@@ -461,10 +461,12 @@ def _blocked_location(lines: list[str], preferences) -> FilterHit | None:
     return _hit("blocked_locations", said, False, said=said, place=named[0].strip())
 
 
-# Words that say how or where in general a job is done, not a place: "Remote", "Hybrid", "Home Based", "Multiple locations".
+# Words that say how or where in general a job is done, not a place: "Remote", "Hybrid", "Home Based", "Multiple locations",
+# "Anywhere in the World", "Remote (any timezone)", and the small words between them.
 _NOT_A_PLACE = re.compile(r"\b(?:remote(?:ly)?|hybrid|home|based|homebased|work(?:ing)?|from|wfh|telecommute|virtual|distributed"
                           r"|flexible|fully|full|time|first|friendly|optional|office|in-office|on-?site|anywhere|worldwide"
-                          r"|global(?:ly)?|any|multiple|various|locations?)\b", re.I)
+                          r"|global(?:ly)?|any|multiple|various|locations?|world|earth|time\s?zones?|timezones?|zones?|countr(?:y|ies)"
+                          r"|international(?:ly)?|everywhere|in|the|of|a|an|and|all|on|to|for|with|within)\b", re.I)
 
 
 def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
@@ -474,7 +476,7 @@ def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
     if not preferences.only_remote_regions or not regions:
         return None
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
-    if any(_named(regions, p) for p in places) or not any(re.search(r"\w", _NOT_A_PLACE.sub(" ", p)) for p in places):
+    if any(_named(regions, p) for p in places) or not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):
         return None
     said = "; ".join(lines)
     return _hit("remote_regions", said, False, said=said, regions=", ".join(regions))
