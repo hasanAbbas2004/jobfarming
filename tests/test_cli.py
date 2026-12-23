@@ -2111,13 +2111,14 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
 
 
 def test_importing_again_counts_the_companies_already_tracked_instead_of_listing_each(tmp_path, monkeypatch, capsys):
-    from test_career_ops import with_search
+    from test_career_ops import fake_boards, with_search
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
     with_search(source)
     (tmp_path / "repo").mkdir()
     repo(tmp_path / "repo", monkeypatch)
+    fake_boards(monkeypatch)
     assert main(["import-career-ops", str(source)]) == 0
     capsys.readouterr()
 
@@ -2129,17 +2130,19 @@ def test_importing_again_counts_the_companies_already_tracked_instead_of_listing
 
 
 def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
-    from test_career_ops import with_search
+    from test_career_ops import fake_boards, with_search
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
     with_search(source)
     (tmp_path / "repo").mkdir()
     repo(tmp_path / "repo", monkeypatch)
+    fake_boards(monkeypatch)
     capsys.readouterr()
 
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ["Reading Acme's board...", "Reading Globex's board..."]  # before tracking them, as add-company does
     assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
     assert "[LEFT] Acme again: the same board as Acme" in out
     assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
@@ -2251,7 +2254,9 @@ def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(t
 
 
 def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkeypatch, capsys):
-    from test_career_ops import PORTALS, with_search
+    from test_career_ops import PORTALS, fake_boards, with_search
+
+    fake_boards(monkeypatch)
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)

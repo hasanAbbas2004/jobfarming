@@ -24,6 +24,28 @@ def career_ops(tmp_path) -> Path:
     return folder
 
 
+FIXTURES = Path(__file__).parent / "fixtures"
+BOARDS = {"ashbyhq": "scan/ashby-board.json", "greenhouse": "scan/greenhouse-board.json", "lever": "scan/lever-board.json",
+          "gem.com": "systems/gem-board.json", "breezy": "systems/breezy-board.json"}
+
+
+def answer_boards(url, *data, **limits):
+    """A saved answer for each job system's board: the import reads a board before it tracks it."""
+    name = next(name for host, name in BOARDS.items() if host in url)
+    return 200, (FIXTURES / name).read_bytes()
+
+
+def fake_boards(monkeypatch) -> None:
+    """The network boundary: every board read by the import gets a saved answer, and nothing waits."""
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", answer_boards)
+    monkeypatch.setattr("jobfarming.career_ops.time.sleep", lambda seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def boards(monkeypatch):
+    fake_boards(monkeypatch)
+
+
 @pytest.fixture
 def root(tmp_path) -> Path:
     repo = tmp_path / "repo"
@@ -657,6 +679,31 @@ def test_companies_career_ops_tracks_on_a_job_system_jobfarming_reads_are_tracke
     assert report.companies_left == [("Acme again", "the same board as Acme")]
     assert report.companies_unreadable == [("Initech", "careers.initech.example")]  # said in one line with the rest
     assert report.companies_disabled == 1
+
+
+def test_a_board_that_cant_be_read_is_left_with_why_and_the_others_are_read_once_before_they_are_tracked(root, career_ops):
+    asked, read = [], []
+
+    def opener(url, *data):
+        asked.append(url)
+        return (404, b"") if "greenhouse" in url else answer_boards(url)
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY, opener=opener, reading=read.append)
+
+    assert yaml_file(root, "companies.yaml") == [{"name": "Acme", "board": "https://jobs.ashbyhq.com/acme"}]
+    assert read == ["Acme's board", "Globex's board"]  # Acme again is Acme's board: read once
+    assert len(asked) == 2
+    [(name, why)] = [left for left in report.companies_left if left[0] == "Globex"]
+    assert why == ("its board couldn't be read, so it isn't tracked: Greenhouse has no board called `globex` (HTTP 404). Open the "
+                   "company's careers page, follow it to its list of jobs, and track it with `uv run jobfarming add-company <that link>`.")
+
+
+def test_a_reimport_reads_no_board_already_tracked(root, career_ops):
+    import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY, opener=lambda url, *data: pytest.fail(f"{url} was read again"))
+
+    assert report.companies_already_tracked == 2
 
 
 def test_a_company_already_tracked_is_left_as_it_is_and_the_file_keeps_its_comments(root, career_ops):
