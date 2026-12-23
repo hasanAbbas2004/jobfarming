@@ -1112,3 +1112,49 @@ def test_a_reason_an_earlier_scan_wrote_with_every_remote_region_is_written_shor
     scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=date(2026, 11, 2))
 
     assert pipeline(root)[0]["reason"] == now
+
+
+def test_a_posting_no_board_lists_by_its_link_is_checked_again_from_what_the_pipeline_saved(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "title_keywords: [manager]\n")
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://remotive.com/remote-jobs/product/data-engineer-9\n  company: Hooli\n  role: Data Engineer\n"
+                    "  location: Worldwide\n  found: '2026-12-01'\n  filter: passed\n  via: Remotive\n"
+                    "- url: https://job-boards.greenhouse.io/globex/jobs/1\n  company: Globex\n  role: Backend Engineer\n"
+                    "  found: '2026-12-01'\n  filter: passed\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board((2, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert [(f.role, f.filter) for f in report.rechecked] == [("Data Engineer", "skipped"), ("Backend Engineer", "skipped")]
+    assert [(e["filter"], e.get("reason"), "closed" in e) for e in pipeline(root)] == [
+        ("skipped", "The title has none of your title keywords: manager.", False),
+        ("skipped", "The title has none of your title keywords: manager.", False),  # listed again under another link: still open
+    ]
+
+
+def test_a_skip_only_a_postings_text_can_tell_stays_when_it_is_checked_again_from_what_the_pipeline_saved(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_years_required: 3\ntitle_keywords: [engineer]\n")
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("- url: https://jobs.lever.co/hooli/1\n  company: Hooli\n  role: Data Engineer\n  found: '2026-12-01'\n"
+                    "  filter: skipped\n  reason: 'The job asks for 8+ years of experience; your limit is 3. The title has none of your "
+                    "title keywords: manager.'\n", encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e["reason"]) for e in pipeline(root)] == [("skipped", "The job asks for 8+ years of experience; your limit is 3.")]
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("title_keywords: [engineer]\n", encoding="utf-8")
+    report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("passed", None)]  # the years filter was taken off
+    assert [f.filter for f in report.rechecked] == ["passed"]
+
+
+def test_a_posting_of_a_role_saved_as_a_job_no_longer_counts_as_passed(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+    add_job(root, "Globex", "Backend Engineer", "Saved.\n", url="https://job-boards.greenhouse.io/globex/jobs/9")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("skipped", "You've already saved this role as a job.")]
+    assert [f.filter for f in report.rechecked] == ["skipped"]

@@ -391,9 +391,26 @@ def _as_pattern(template: str) -> str:
 
 
 # Reasons earlier scans gave: still the scan's own.
-_EARLIER_REASONS = ["The posting's location, {said}, names none of your remote regions ({regions})."]
+_EARLIER_REASONS = {"remote_regions": "The posting's location, {said}, names none of your remote regions ({regions})."}
+SAVED_ROLE = "You've already saved this role as a job."  # a scan's reason for a posting of a role saved as a job
 # A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
-OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *_EARLIER_REASONS]), re.DOTALL)
+OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *_EARLIER_REASONS.values()])
+                        + f"|{re.escape(SAVED_ROLE)}", re.DOTALL)
+_EACH_REASON = [(key, re.compile(_as_pattern(template) + r"(?= |$)", re.DOTALL))
+                for key, template in [*REASONS.items(), *_EARLIER_REASONS.items(), ("saved_role", SAVED_ROLE)]]
+
+
+def reasons_in(reason: str) -> list[tuple[str, str]] | None:
+    """Each sentence of a scan's reason, with the preference it is for (or `saved_role`); None when other words are in it."""
+    found, at = [], 0
+    while at < len(reason):
+        matches = [(m.end(), key) for key, pattern in _EACH_REASON if (m := pattern.match(reason, at))]
+        if not matches:
+            return None
+        end, key = min(matches)
+        found.append((key, reason[at:end]))
+        at = end + 1
+    return found
 _EVERY_REGION = re.compile(r"(names none of your remote regions) \((?:[^()]|\([^()]*\))*\)\.(?= The |$)")
 
 

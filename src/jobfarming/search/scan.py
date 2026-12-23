@@ -24,7 +24,7 @@ from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, te
 from jobfarming.search import fetch
 from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
 from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
-from jobfarming.search.filters import OWN_REASON, company_key, filter_result, passes_filters, short_reason
+from jobfarming.search.filters import OWN_REASON, SAVED_ROLE, company_key, filter_result, passes_filters, reasons_in, short_reason
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.search.pipeline import NotPlain, Pipeline
 
@@ -256,6 +256,47 @@ def _write_pipeline(path: Path, pipeline: Pipeline) -> None:
     write_atomic(path, pipeline.text(os.linesep).encode("utf-8"))
 
 
+# What only a posting's text can tell: a pipeline entry checked again from its saved fields keeps such a skip while the filter is on.
+_TEXT_ONLY = {"max_years_required": lambda p: p.max_years_required is not None,
+              "blocked_location_phrases": lambda p: bool(p.blocked_location_phrases),
+              "max_posting_age_days": lambda p: p.max_posting_age_days is not None,  # its age only grows
+              "location_text": lambda p: p.only_remote_regions and any(r.strip() for r in p.remote_regions)}
+_ORDER = ["blocked_companies", "max_years_required", "title_keywords", "remote_regions", "blocked_locations", "location_text",
+          "blocked_location_phrases", "max_posting_age_days", "blocked_title_words", "saved_role"]  # as passes_filters gives them
+
+
+def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[str], saved_names: set, today: date | None,
+                      report: ScanReport) -> bool:
+    """Check again, with the search filters as they are now, each open entry whose result is the scan's own: one no board or
+    feed listed this scan from what the pipeline saved of it (company, role, location), keeping the skips only its text could
+    tell; and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
+    changed = False
+    for entry in entries:
+        if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry) or posting_key(entry.get("url")) in saved:
+            continue
+        role, company = entry.get("role"), entry.get("company")
+        old = reasons_in(entry.get("reason") or "")
+        if not isinstance(role, str) or not role.strip() or old is None:
+            continue
+        company = company if isinstance(company, str) else ""
+        if id(entry) in touched:
+            now = [(key, text) for key, text in old if key != "saved_role"]
+        else:
+            location = entry.get("location") if isinstance(entry.get("location"), str) else None
+            hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
+            now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
+            now += [(key, text) for key, text in old if key in _TEXT_ONLY and preferences is not None and _TEXT_ONLY[key](preferences)]
+        if same_job(company, role) in saved_names:
+            now.append(("saved_role", SAVED_ROLE))
+        reason = " ".join(text for _, text in sorted(now, key=lambda pair: _ORDER.index(pair[0]) if pair[0] in _ORDER else 0)) or None
+        found = Found(str(entry.get("url")), company, role, entry.get("location"), str(entry.get("found")),
+                      "skipped" if reason else "passed", reason, entry.get("via"))
+        if found.filter != entry["filter"]:
+            report.rechecked = [f for f in report.rechecked if f.url != found.url] + [found]
+        changed |= _recheck(entry, found)
+    return changed
+
+
 def _shorten_reasons(entries: list) -> bool:
     """Write the scan's own reasons as they are written now (see short_reason); whether any changed."""
     changed = False
@@ -339,6 +380,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     saved_names = {same_job(state["company"], state["role"]) for state in states}
     by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
     shortened = _shorten_reasons(entries)
+    touched: set[int] = set()  # entries this scan checked with a posting's own text, or added
     added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
     left_for_saved: set = set()  # roles left out for a saved job's, by company and role: one on a feed and a board counts once
 
@@ -367,6 +409,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             earlier.pop(posting_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
             by_scan = _filtered_by_scan(listed)
             _adopt_board_link(listed, posting)
+            touched.add(id(listed))
             seen.add(key)
             if by_scan:  # checked again with the board's text, which may differ from the feed's
                 now = checked(posting, str(listed.get("company") or company_name), str(listed.get("found")), None)
@@ -386,6 +429,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
         entry = entry or checked(posting, company_name, str(known.get("found")) if known else found_on, via)
         if known:
+            touched.add(id(known))
             was = known["filter"]
             if entry.filter != was:
                 report.rechecked.append(entry)
@@ -397,6 +441,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         if listed is not None or same not in by_name:
             by_name[same] = new
         added_now[id(new)] = len(report.added) - 1
+        touched.add(id(new))
         return True
 
     def _also_at(entry: CommentedMap, location: str | None) -> bool:
@@ -466,6 +511,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 _write_pipeline(path, pipe)
                 unsaved, written = False, time.monotonic()
                 took = written - started
+        unsaved |= _recheck_the_rest(entries, touched, preferences, saved, saved_names, today, report)
         report.closed, report.dropped, changed = _close_taken_down(pipe, listings, today or date.today())
         unsaved |= changed
     finally:
