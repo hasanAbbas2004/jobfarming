@@ -1806,7 +1806,7 @@ def test_after_a_board_stalls_the_other_boards_on_its_job_system_are_still_read(
     ("The job asks for 5/8+ years of experience; your limit is 3.", "max_years_required: 4\n",
      ("skipped", "The job asks for 5/8+ years of experience; your limit is 4.")),
     ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 40\n",  # found 7 days before TODAY
-     ("skipped", "The posting is 57 days old; your limit is 40.")),
+     ("skipped", "The posting was 50 days old when found; your limit is 40.")),
     ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 60\n", ("passed", None)),
 ])
 def test_a_skip_only_a_postings_text_could_tell_is_restated_with_todays_limit(tmp_path, reason, prefs, now):
@@ -1820,7 +1820,7 @@ def test_a_skip_only_a_postings_text_could_tell_is_restated_with_todays_limit(tm
 
 
 @pytest.mark.parametrize("found, prefs, now", [
-    ("2026-11-27", "max_posting_age_days: 40\n", ("skipped", "The posting is 45 days old; your limit is 40.")),  # 25 + 20 days
+    ("2026-11-27", "max_posting_age_days: 40\n", ("skipped", "The posting was 25 days old when found; your limit is 40.")),  # 25 + 20 days
     ("2026-11-27", "max_posting_age_days: 50\n", ("passed", None)),
     (None, "max_posting_age_days: 50\n", ("skipped", "The posting is 25 days old; your limit is 30.")),  # no day it was found: kept
 ])
@@ -1832,4 +1832,48 @@ def test_a_postings_age_is_judged_as_it_is_today(tmp_path, found, prefs, now):
     scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
     assert (pipeline(root)[0]["filter"], pipeline(root)[0].get("reason")) == now
+
+
+def test_two_changes_of_the_age_limit_in_a_row_count_the_posting_age_once(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 8\n")
+    prefs = root / "data" / "profile" / "preferences.yaml"
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://startup.jobs/hooli-1", found="2026-12-01",
+                                                           reason="The posting is 10 days old; your limit is 5."), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=date(2026, 12, 4))  # 13 days old
+    first = (pipeline(root)[0]["filter"], pipeline(root)[0].get("reason"))
+    prefs.write_text("max_posting_age_days: 32\n", encoding="utf-8")
+    scan(root, answering(globex_board()), wait=lambda s: None, today=date(2026, 12, 21))  # 30 days old
+
+    assert first == ("skipped", "The posting was 10 days old when found; your limit is 8.")
+    assert (pipeline(root)[0]["filter"], pipeline(root)[0].get("reason")) == ("passed", None)
+
+
+def test_a_hand_edited_limit_that_isnt_a_number_is_left_as_written(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_years_required: 2\n")
+    reason = "The job asks for 4+ years of experience; your limit is 1.2.3."
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://startup.jobs/hooli-1", found="2026-12-10", reason=reason),
+                                                 encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["reason"] == reason
+
+
+@pytest.mark.parametrize("start", ["", "---\n"])
+@pytest.mark.parametrize("first, second", [
+    ("  note: &d 2026-11-01\n", "  closed: *d\n"),  # an anchor on the user's own field, an alias on the scan's
+    ("  closed: &d 2026-11-01\n  note: *d\n", ""),  # an anchor on the scan's field, an alias on the user's
+])
+def test_an_anchor_a_users_field_shares_is_kept_and_the_file_stays_valid(tmp_path, start, first, second):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(start + "# mine\n" + closed_entry(2).replace("  closed: 2026-11-01\n", first)
+                    + closed_entry(3).replace("  closed: 2026-11-01\n", second or "  closed: 2026-11-02\n"), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    entries = pipeline(root)  # still valid YAML
+    values = [v for e in entries[:2] for k, v in e.items() if k in ("note", "closed")]
+    assert date(2026, 11, 1) in values and all(isinstance(v, date) for v in values)
 

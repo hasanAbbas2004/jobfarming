@@ -223,23 +223,24 @@ SCAN_KEYS = frozenset({"url", "company", "role", "location", "found", "filter", 
 
 
 def unalias(text: str, anchors: dict | None = None) -> tuple[str, bool]:
-    """The text with each `key: &id001 value` written `key: value`, and each `key: *id001` with the value the anchor gave,
-    as plain lines hold it (earlier scans wrote one closing day so, and ruamel can't read an alias apart from its anchor);
-    and whether any was. Only the fields a scan writes (SCAN_KEYS) are. `anchors` carries them from one entry's text to
-    the next. Others are left as they are."""
+    """The text with each `key: *id001` of a field a scan writes (SCAN_KEYS) written with the value its anchor gave, as
+    plain lines hold it (earlier scans wrote one closing day so, and ruamel can't read an alias apart from its anchor),
+    and each such field's `key: &id001 value` written `key: value` unless an alias anywhere else still names it; and
+    whether any was. Every anchor's value is noted in `anchors`, which carries them from one entry's text to the next."""
     anchors = {} if anchors is None else anchors
+    ours = {m.start(4) for m in _ALIASED_LINE.finditer(text) if m[2] in SCAN_KEYS and m[3] == "*"}
+    still_named = {m[1] for m in re.finditer(r"\*([A-Za-z0-9_-]+)", text) if m.start(1) not in ours}
     changed = False
 
     def one(m: re.Match) -> str:
         nonlocal changed
         prefix, key, mark, name, value, end = m.groups()
-        if key not in SCAN_KEYS:
-            return m[0]
         if mark == "&" and value:
             anchors[name] = value
-            changed = True
-            return f"{prefix}{value}{end}"
-        if mark == "*" and not value and name in anchors:
+            if key in SCAN_KEYS and name not in still_named:
+                changed = True
+                return f"{prefix}{value}{end}"
+        elif mark == "*" and not value and key in SCAN_KEYS and name in anchors:
             changed = True
             return f"{prefix}{anchors[name]}{end}"
         return m[0]

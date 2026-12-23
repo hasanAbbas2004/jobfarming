@@ -403,7 +403,9 @@ def _as_pattern(template: str) -> str:
 # Reasons earlier scans gave: still the scan's own.
 _EARLIER_REASONS = [("remote_regions", "The posting's location, {said}, names none of your remote regions ({regions})."),
                     ("title_keywords", "The title has none of your title keywords: {keywords}."),
-                    ("unlisted_age", "Found {days} days ago, and no board or feed a scan reads lists it now; your limit is {limit}.")]
+                    ("unlisted_age", "Found {days} days ago, and no board or feed a scan reads lists it now; your limit is {limit}."),
+                    # Not earlier, but a scan's own too: an age skip restated with a new limit, as old as when found.
+                    ("max_posting_age_days", "The posting was {days} days old when found; your limit is {limit}.")]
 SAVED_ROLE = "You've already saved this role as a job."  # a scan's reason for a posting of a role saved as a job
 # A scan's own reasons that are no preference's: a "title" that is a whole sentence of a posting, and a posting found long
 # ago that no board or feed a scan reads lists now, so its age can't be read again.

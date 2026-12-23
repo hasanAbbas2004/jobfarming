@@ -447,27 +447,32 @@ def _source(entry) -> str | None:
 
 
 # The figure a kept reason states and the limit it was checked against, for the preferences that have both.
-_STATED = {"max_years_required": re.compile(r"(The job asks for )(\d+(?:\.\d+)?)(\D.*? years of experience; your limit is )([\d.]+)(\.)"),
-           "max_posting_age_days": re.compile(r"(The posting is )(\d+)( days old; your limit is )(\d+)(\.)")}
+_STATED = {"max_years_required": re.compile(r"(The job asks for )(\d+(?:\.\d+)?)(\D.*? years of experience; your limit is )"
+                                            r"(\d+(?:\.\d+)?)(\.)"),
+           "max_posting_age_days": re.compile(r"(The posting (?:is|was) )(\d+)( days old(?: when found)?; your limit is )(\d+)(\.)")}
 
 
 def _restated(key: str, text: str, preferences, since_found: int | None) -> str | None:
     """A reason kept from a posting's text, with today's limit in it; None when the figure it states is within today's
     limit, so the skip is lifted. That figure is the lowest years asked for, or the posting's age today: the age the
-    reason gave when it was found plus the days since (`since_found`); with no day it was found, the reason stays. Only
-    when the limit changed: the age written then counts from that day, and is counted again should the limit change again."""
+    reason gave when it was found plus the days since (`since_found`); with no day it was found, the reason stays. The
+    age stays the one it had when found ("The posting was 10 days old when found"), so it is never counted twice. Only
+    when the limit changed, so the file doesn't change each day."""
     m = _STATED[key].fullmatch(text) if key in _STATED else None
     limit = getattr(preferences, key) if m else None
-    if m is None or float(m[4]) == limit:  # the limit it was checked against: as it was, so no file changes each day
+    if m is None or float(m[4]) == limit:
         return text
-    figure = m[2]
+    figure, now = m[2], float(m[2])
     if key == "max_posting_age_days":
         if since_found is None:
             return text
-        figure = str(int(figure) + max(since_found, 0))
-    if float(figure) <= limit:
+        now += max(since_found, 0)
+    if now <= limit:
         return None
-    return f"{m[1]}{figure}{m[3]}{limit:g}{m[5]}" if isinstance(limit, float) else f"{m[1]}{figure}{m[3]}{limit}{m[5]}"
+    limit_text = f"{limit:g}" if isinstance(limit, float) else str(limit)
+    if key == "max_posting_age_days":
+        return f"The posting was {figure} days old when found; your limit is {limit_text}."
+    return f"{m[1]}{figure}{m[3]}{limit_text}{m[5]}"
 
 
 def _shorten_reasons(entries: list) -> bool:
