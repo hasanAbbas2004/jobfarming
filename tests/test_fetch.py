@@ -341,3 +341,36 @@ def test_a_title_and_company_are_one_plain_line():
 
 def test_a_link_whose_address_cannot_exist_is_unreadable():
     assert isinstance(fetch_job(f"https://{'a' * 70}.recruitee.com/o/dev"), Unreadable)  # a host name part over 63 characters can't be looked up
+
+
+@pytest.mark.parametrize("url, fixture, asked, title, company, says", [
+    ("https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac", "himalayas-posting.json",
+     "https://himalayas.app/jobs/api/companies/hooli-photonics/jobs/program-manager-apac", "Program Manager (APAC)", "Hooli Photonics",
+     "Location (as Himalayas gives it, often too broad): Australia"),
+    ("https://jobicy.com/jobs/4417-product-manager", "jobicy-posting.json", "https://jobicy.com/api/jobs?jobId=4417",
+     "Product Manager", "Stark", "Location (as Jobicy gives it, often too broad): EMEA"),
+])
+def test_a_posting_on_a_job_feed_is_read_through_its_api(url, fixture, asked, title, company, says):
+    opener = saved(fixture)
+
+    job = fetch_job(url, opener)
+
+    assert opener.asked == [asked]
+    assert isinstance(job, Fetched) and (job.title, job.company) == (title, company)
+    assert job.source == ("Himalayas" if "himalayas" in url else "Jobicy")
+    assert job.text.startswith(says + "\n\n")
+
+
+def test_a_feed_answer_that_is_another_posting_is_not_saved():
+    job = fetch_job("https://jobicy.com/jobs/9999-other", saved("jobicy-posting.json"))
+
+    assert isinstance(job, Unreadable) and "paste" in job.reason.lower()
+
+
+def test_a_remotive_posting_is_not_read_since_its_reads_are_kept_for_scans():
+    opener = saved("jobicy-posting.json")
+
+    job = fetch_job("https://remotive.com/remote-jobs/software-dev/backend-engineer-123", opener)
+
+    assert isinstance(job, NotSupported) and "Remotive" in job.reason and opener.asked == []
+

@@ -2511,3 +2511,17 @@ def test_remove_company_names_at_most_five_close_companies(tmp_path, monkeypatch
     listed = out.split("the closest names tracked are ")[1].split(". Nothing")[0].split(", ")
     assert len(listed) == 5 and listed[0] == "Globex" and "Umbrella" not in listed
 
+
+def test_a_himalayas_posting_is_added_from_its_link_through_himalayas_api(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    asked = []
+    body = (FETCH_FIXTURES / "himalayas-posting.json").read_bytes()
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: asked.append(url) or (200, body))
+
+    assert main(["add-job", "--url", "https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac"]) == 0
+
+    folder = root / "data" / "jobs" / "hooli-photonics-program-manager-apac"
+    assert asked == ["https://himalayas.app/jobs/api/companies/hooli-photonics/jobs/program-manager-apac"]
+    assert load_job(folder)["url"] == "https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac"
+    assert "This position is based in Perth, Australia" in (folder / "description.txt").read_text(encoding="utf-8")
+

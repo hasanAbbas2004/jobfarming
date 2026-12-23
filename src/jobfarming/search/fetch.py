@@ -121,7 +121,13 @@ CHECK_BY_HAND = "Open the link to check by hand."
 
 
 def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = None) -> Fetched | Closed | NotSupported | Unreadable:
-    """Read one posting: one request to its job system's public API, through `opener` (tests pass saved responses)."""
+    """Read one posting: one request to its job system's public API, through `opener` (tests pass saved responses), or to
+    the API of the job feed it is on (see feeds.fetch_posting)."""
+    if find_posting(url) is None:
+        from jobfarming.search.feeds import fetch_posting  # feeds builds on this module
+        on_feed = fetch_posting(url, opener or _open_posting)
+        if on_feed is not None:
+            return on_feed
     found = _fetch(url, opener, now)
     if isinstance(found, NotOnBoard):  # unlisted postings can still be open by their link: only the page can tell
         return Unreadable(f"{found.reason} An unlisted posting can still be open by its link. {READ_PAGE}")

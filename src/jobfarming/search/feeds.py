@@ -16,7 +16,7 @@ from ruamel.yaml.comments import CommentedSeq
 
 from jobfarming.basics import one_line
 from jobfarming.jobs import posting_key, tells_jobs_apart, write_yaml
-from jobfarming.search.fetch import CHECK_BY_HAND, Board, BoardFailure, Open, Opener, TooLarge, open_board
+from jobfarming.search.fetch import CHECK_BY_HAND, Board, BoardFailure, Fetched, NotSupported, Open, Opener, TooLarge, open_board
 from jobfarming.search.job_systems import Closed, Posting, Unreadable, html_to_text
 
 
@@ -218,6 +218,44 @@ def _posting(feed: Feed, item: Item) -> Posting | None:
     text = html_to_text(item.text) if isinstance(item.text, str) else ""
     where = f"Location (as {feed.name} gives it, often too broad): {location}\n\n" if location else ""
     return Posting(link, role, company, location, where + text)
+
+
+PASTE = "Paste the posting's text instead."
+
+
+def fetch_posting(url: str, opener: Opener) -> Fetched | Closed | NotSupported | Unreadable | None:
+    """Read one posting on a job feed whose API gives one posting (Himalayas, whose pages a browser check guards, and
+    Jobicy), for add-job; None for a link on no feed jobfarming reads, or on a feed whose API can't (its page is read).
+    Remotive isn't asked: scans use its few reads a day."""
+    feed = next((feed for feed in FEEDS.values() if _link(feed, url)), None)
+    if feed is None:
+        return None
+    link, name = _link(feed, url), feed.name
+    if feed.not_checked:
+        return NotSupported(f"{feed.not_checked}. {PASTE}")
+    address = feed.lookup(urlsplit(link).path) if feed.lookup else None
+    if address is None:
+        return None if not feed.lookup else Unreadable(f"This isn't a link to one {name} posting. {PASTE}")
+    try:
+        status, body = opener(address)
+    except (OSError, http.client.HTTPException) as e:
+        return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run "
+                          f"this again; otherwise: {PASTE}")
+    if status == 410:
+        return Closed(f"{name} no longer lists this posting: it expired or was taken down. Check the link; if the posting is "
+                      f"still open, paste its text instead.")
+    if status != 200:
+        return Unreadable(f"{name} answered HTTP {status} instead of the posting. {PASTE}")
+    try:
+        data = json.loads(body.decode("utf-8"))
+        jobs = data["jobs"] if isinstance(data, dict) and isinstance(data.get("jobs"), list) else [data]
+        posting = next((p for job in jobs if isinstance(job, dict) and feed.holds({"jobs": [job]}, link)
+                        for item in feed.items({"jobs": [job]}) if (p := _posting(feed, item))), None)
+    except (ValueError, UnicodeDecodeError, RecursionError, KeyError, TypeError, AttributeError):
+        posting = None
+    if posting is None or not posting.description.strip():
+        return Unreadable(f"{name}'s answer doesn't hold this posting: it may have expired, or the link is wrong. {PASTE}")
+    return Fetched(posting.role, posting.company, posting.description, name)
 
 
 def check_posting(url: str, opener: Opener) -> Open | Closed | Unreadable | None:
