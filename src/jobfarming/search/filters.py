@@ -582,7 +582,7 @@ def _blocked_location(lines: list[str], title: list[str], preferences, job: dict
     if not preferences.blocked_locations:
         return None
     if not lines and job:
-        lines = list(dict.fromkeys(place for _, place in _based_statements(job.get("description") or "") if _names_a_place(place)))
+        lines = list(dict.fromkeys(place for _, place in _based_statements(job.get("description") or "") if _names_a_place(place, _known_areas(preferences))))
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
     if any(_named(preferences.remote_regions, p) for p in places):
         return None
@@ -675,19 +675,16 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
 
 
 _LINKING = {"de", "da", "do", "dos", "das", "del", "la", "le", "of", "the", "y", "e"}  # "Rio de Janeiro"
-# Words left once _NOT_A_PLACE is taken out that name no place, for a piece written in lowercase ("flexible working hours").
-_NOT_A_PLACE_WORD = {"hours", "hour", "zone", "none", "same", "team", "teams", "async", "asynchronous", "we", "have", "you",
-                     "your", "our", "schedule", "schedules", "area", "region", "regions", "city", "state", "shift", "shifts",
-                     "day", "days", "week", "weeks", "person", "people", "company", "role", "position", "overlap", "core",
-                     "business", "local", "similar", "nearby", "near", "close", "other", "following", "list", "below", "above",
-                     "this", "that", "these", "those", "it", "is", "are", "be", "can", "may", "not", "no", "most", "some",
-                     "many", "office", "offices", "hq", "headquarters", "us"}
+def _known_areas(preferences) -> frozenset[str]:
+    """The areas a lowercase place may name: those of _SAME_AREA, and the user's remote regions and blocked locations."""
+    names = [n for group in _SAME_AREA for n in group] + list(preferences.remote_regions) + list(preferences.blocked_locations)
+    return frozenset(" ".join(n.casefold().split()) for n in names if isinstance(n, str) and n.strip())
 
 
-def _names_a_place(text: str) -> bool:
+def _names_a_place(text: str, known: frozenset[str] = frozenset()) -> bool:
     """Whether the words name a place, once words like "remote" are left out: a piece of one to five capitalized words,
-    with linking words between ("Rio de Janeiro"); or, when none is capitalized, one or two lowercase words that aren't
-    common words ("germany", not "hours")."""
+    with linking words between ("Rio de Janeiro"); or, written in lowercase, an area jobfarming or the user's lists
+    know (`known`, see _known_areas): "germany" when Germany is in them, never "compatible timezones"."""
     pieces = []
     for piece in _PLACE_PIECES.split(re.sub(r"#\w[\w-]*", " ", text)):
         words = [w.strip("()[]\"'.:-–—") for w in _NOT_A_PLACE.sub(" ", piece).split()]
@@ -696,8 +693,7 @@ def _names_a_place(text: str) -> bool:
         if (1 <= len(words) <= 5 and words[0][0].isupper() and words[-1][0].isupper()
                 and all(w[0].isupper() or w in _LINKING for w in words)):
             return True
-    return any(1 <= len(words) <= 2 and all(w.isalpha() and w.islower() and w not in _NOT_A_PLACE_WORD for w in words)
-               for words in pieces)
+    return any(words and " ".join(words).casefold() in known for words in pieces)
 
 
 def _from_a_feed(job: dict) -> bool:
@@ -723,12 +719,13 @@ def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHi
         return None
     # A region in the posting's location vouches for it only when it names a place ("Remote - EMEA"): "Anywhere in the World"
     # is a feed's label as often as the employer's, so the description is read then, and for a job found on a feed.
-    if any(_named(regions, line) and _names_a_place(line) for line in lines) and not _from_a_feed(job):
+    known = _known_areas(preferences)
+    if any(_named(regions, line) and _names_a_place(line, known) for line in lines) and not _from_a_feed(job):
         return None
     statements = _based_statements(description)
-    if any(_named(regions, words) and _names_a_place(place) for words, place in statements):
+    if any(_named(regions, words) and _names_a_place(place, known) for words, place in statements):
         return None
-    placed = [words for words, place in statements if _names_a_place(place)]
+    placed = [words for words, place in statements if _names_a_place(place, known)]
     if not placed:
         return None
     said = "; ".join(dict.fromkeys(placed))

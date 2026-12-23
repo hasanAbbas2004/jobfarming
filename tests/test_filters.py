@@ -756,7 +756,7 @@ def test_a_region_code_counts_only_at_the_end_of_a_title_or_in_brackets_and_stay
     assert [(h.preference, h.job_says) for h in hits] == ([says] if says else [])
 
 
-@pytest.mark.parametrize("place", ["Rio de Janeiro", "San Francisco Bay Area", "germany"])
+@pytest.mark.parametrize("place", ["Rio de Janeiro", "San Francisco Bay Area"])
 def test_a_statement_names_a_place_written_in_many_words_or_in_lowercase(place):
     from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
@@ -884,4 +884,21 @@ def test_a_title_is_blocked_only_when_every_place_it_names_is_and_none_is_yours(
     _, hits = passes_filters(job, preferences(remote_regions=["EMEA"], blocked_locations=["US"]))
 
     assert [h.preference for h in hits] == (["blocked_locations"] if blocked else [])
+
+
+@pytest.mark.parametrize("sentence, says", [
+    ("Candidates must be located in compatible timezones.", None),
+    ("You must be based in commuting distance of an office.", None),
+    ("You must be based in reasonable proximity to the team.", None),
+    ("You must be based in germany.", "must be based in germany"),  # your lists name Germany
+    ("You must be based in latin america.", "must be based in latin america"),  # an area jobfarming knows
+])
+def test_a_lowercase_place_counts_only_when_it_is_an_area_jobfarming_or_your_lists_know(sentence, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "description": f"Location (as Remotive gives it, often too broad): Anywhere\n\n{sentence}"}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Portugal"], only_remote_regions=True, blocked_locations=["Germany"]))
+
+    assert [h.job_says for h in hits] == ([says] if says else [])
 
