@@ -45,6 +45,7 @@ class Feed:
     rss: bool = False
     complete: bool = False  # one answer lists every posting it has: one missing from it was taken down
     lookup: Callable[[str], str | None] | None = None  # the API address of one posting, from its link's path
+    holds: Callable[[object, str], bool] = lambda data, link: False  # whether a lookup's answer is that posting (link): open
     not_checked: str | None = None  # why check-open doesn't ask it about a posting
 
 
@@ -56,6 +57,18 @@ def _jobicy_lookup(path: str) -> str | None:
 def _himalayas_lookup(path: str) -> str | None:
     found = re.fullmatch(r"/companies/([\w-]+)/jobs/([\w-]+)/?", path)
     return f"https://himalayas.app/jobs/api/companies/{found[1]}/jobs/{found[2]}" if found else None
+
+
+def _jobicy_holds(data, link: str) -> bool:
+    found = re.fullmatch(r"/jobs/(\d+)(?:-[\w-]*)?/?", urlsplit(link).path)
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    return bool(found) and isinstance(jobs, list) and any(isinstance(j, dict) and str(j.get("id")) == found[1] for j in jobs)
+
+
+def _himalayas_holds(data, link: str) -> bool:
+    jobs = data.get("jobs") if isinstance(data, dict) and isinstance(data.get("jobs"), list) else [data]
+    return any(isinstance(j, dict) and posting_key(link) in (posting_key(j.get("guid")), posting_key(j.get("applicationLink")))
+               for j in jobs)
 
 
 def _remotive(data) -> list[Item]:
@@ -101,10 +114,10 @@ FEEDS: dict[str, Feed] = {
                      complete=True,  # "all active remote job listings", its API says; the others list a window or their newest
                      not_checked="Remotive asks that its listing be read only a few times a day, which scans use"),
     "himalayas": Feed("Himalayas", "https://himalayas.app", "himalayas.app", "https://himalayas.app/jobs/api?limit=20", _himalayas,
-                      _himalayas_next, lookup=_himalayas_lookup),
+                      _himalayas_next, lookup=_himalayas_lookup, holds=_himalayas_holds),
     "remoteok": Feed("RemoteOK", "https://remoteok.com", "remoteok.com", "https://remoteok.com/api", _remoteok),
     "jobicy": Feed("Jobicy", "https://jobicy.com", "jobicy.com", "https://jobicy.com/api/jobs?count=100", _jobicy,
-                   lookup=_jobicy_lookup),
+                   lookup=_jobicy_lookup, holds=_jobicy_holds),
     "weworkremotely": Feed("We Work Remotely", "https://weworkremotely.com", "weworkremotely.com",
                            "https://weworkremotely.com/remote-jobs.rss", _weworkremotely, rss=True),
     "workingnomads": Feed("Working Nomads", "https://www.workingnomads.com", "workingnomads.com",
@@ -209,7 +222,7 @@ def _posting(feed: Feed, item: Item) -> Posting | None:
 
 def check_posting(url: str, opener: Opener) -> Open | Closed | Unreadable | None:
     """Whether a posting on a job feed is still open, for check-open; None for a link on no feed jobfarming reads. Jobicy
-    and Himalayas are asked about the posting itself. RemoteOK, We Work Remotely and Working Nomads list only their newest
+    and Himalayas are asked about the posting itself: open only when their answer holds it. RemoteOK, We Work Remotely and Working Nomads list only their newest
     postings, so one listed is open and one missing has no verdict. Remotive isn't asked: scans use its few reads a day."""
     feed = next((feed for feed in FEEDS.values() if _link(feed, url)), None)
     if feed is None:
@@ -222,12 +235,17 @@ def check_posting(url: str, opener: Opener) -> Open | Closed | Unreadable | None
         if address is None:
             return Unreadable(f"This isn't a link to one {name} posting. {CHECK_BY_HAND}")
         try:
-            status, _ = opener(address)
+            status, body = opener(address)
         except (OSError, http.client.HTTPException) as e:
             return Unreadable(f"Couldn't reach {name} ({e or type(e).__name__}). If the internet connection is down, connect and run this "
                               f"again; otherwise: {CHECK_BY_HAND}")
         if status == 200:
-            return Open()
+            try:
+                if feed.holds(json.loads(body.decode("utf-8")), link):
+                    return Open()
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                pass
+            return Unreadable(f"{name}'s answer doesn't hold this posting: it may have expired, or the link is wrong. {CHECK_BY_HAND}")
         if status == 410:
             return Closed(f"{name} no longer lists this posting: it expired or was taken down.")
         return Unreadable(f"{name} answered HTTP {status} instead of the posting. {CHECK_BY_HAND}")

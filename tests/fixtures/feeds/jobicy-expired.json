@@ -1,0 +1,7 @@
+{
+  "apiVersion": "2",
+  "friendlyNotice": "Made-up answer for tests, in the shape of Jobicy's API.",
+  "jobCount": 0,
+  "success": true,
+  "jobs": []
+}

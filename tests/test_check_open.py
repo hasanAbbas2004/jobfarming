@@ -138,14 +138,19 @@ def test_a_posting_on_a_feed_that_lists_only_its_newest_is_open_while_listed_and
     assert "newest" in gone.reason and "by hand" in gone.reason
 
 
-@pytest.mark.parametrize("url, asked", [
-    ("https://jobicy.com/jobs/301-backend-engineer", "https://jobicy.com/api/jobs?jobId=301"),
-    ("https://himalayas.app/companies/hooli/jobs/backend-engineer", "https://himalayas.app/jobs/api/companies/hooli/jobs/backend-engineer"),
+@pytest.mark.parametrize("url, asked, feed", [
+    ("https://jobicy.com/jobs/301-backend-engineer", "https://jobicy.com/api/jobs?jobId=301", "jobicy"),
+    ("https://himalayas.app/companies/hooli/jobs/backend-engineer", "https://himalayas.app/jobs/api/companies/hooli/jobs/backend-engineer",
+     "himalayas"),
 ])
-def test_a_posting_on_jobicy_or_himalayas_is_looked_up_by_itself(url, asked):
-    opener = answering(200, b"{}")
+def test_a_posting_on_jobicy_or_himalayas_is_looked_up_by_itself(url, asked, feed):
+    opener = answering(200, (FEEDS / f"{feed}-posting.json").read_bytes())
     assert isinstance(check_open(url, opener=opener), Open)
     assert opener.asked == [asked]
+
+    for answer in ((FEEDS / f"{feed}-expired.json").read_bytes(), b"{}", b"<html>Not found</html>"):  # an answer without the posting
+        unknown = check_open(url, opener=answering(200, answer))
+        assert isinstance(unknown, Unreadable) and "by hand" in unknown.reason
 
     closed = check_open(url, opener=answering(410, b""))
     assert isinstance(closed, Closed) and "no longer" in closed.reason
