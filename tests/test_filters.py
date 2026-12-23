@@ -289,7 +289,7 @@ def test_a_title_without_your_keywords_is_only_a_warning_and_no_filters_set_pass
     ok, hits = passes_filters(job, preferences(title_keywords=["product", "program"], max_years_required=5))
     assert ok
     assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == [("title_keywords", "Senior Data Engineer", False)]
-    assert hits[0].reason == "The title has none of your title keywords: product, program."
+    assert hits[0].reason == "The title has none of your title keywords."
 
     assert passes_filters({**job, "role": "Program Manager"}, preferences(title_keywords=["PROGRAM"])) == (True, [])
     assert passes_filters(job, preferences()) == (True, [])
@@ -363,7 +363,7 @@ def test_blank_title_keywords_are_ignored():
     from jobfarming.search.filters import passes_filters
     job = {"company": "Globex", "role": "Data Engineer", "description": ""}
     _, hits = passes_filters(job, preferences(title_keywords=["", "  ", "product"]))
-    assert [h.reason for h in hits] == ["The title has none of your title keywords: product."]
+    assert [h.reason for h in hits] == ["The title has none of your title keywords."]
 
 
 def test_a_years_limit_of_zero_counts_and_the_quote_is_the_lowest_figures_sentence():

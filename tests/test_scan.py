@@ -231,9 +231,9 @@ def test_a_posting_the_search_filters_reject_is_kept_as_skipped_with_the_reason(
     assert [(e["role"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
         ("Junior Project Manager", "passed", None),
         ("Senior Data Engineer", "skipped",
-         "The job asks for 8+ years of experience; your limit is 5. The title has none of your title keywords: manager."),
+         "The job asks for 8+ years of experience; your limit is 5. The title has none of your title keywords."),
         ("Administrative Business Partner", "skipped", "You blocked Palantir Technologies: Not for me. "
-         "The title has none of your title keywords: manager."),
+         "The title has none of your title keywords."),
         ("Program Manager, Partnerships", "skipped", "You blocked Palantir Technologies: Not for me."),
     ]
     assert [e.filter for e in report.added] == ["passed", "skipped", "skipped", "skipped"]
@@ -272,7 +272,7 @@ def test_a_posting_found_earlier_is_checked_again_when_the_filters_change(tmp_pa
     assert [(e.role, e.filter) for e in stricter.rechecked] == [("Senior Data Engineer", "skipped")]
     assert [(e["role"], e["found"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
         ("Junior Project Manager", "2026-12-17", "passed", None),
-        ("Senior Data Engineer", "2026-12-17", "skipped", "The title has none of your title keywords: project manager."),
+        ("Senior Data Engineer", "2026-12-17", "skipped", "The title has none of your title keywords."),
     ]
 
     looser = rescan(root, "title_keywords: [project manager, engineer]\n")
@@ -286,7 +286,7 @@ def test_a_reason_that_changed_is_updated_without_reporting_the_posting(tmp_path
     scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
 
     assert rescan(root, "title_keywords: [product manager, project manager]\n").rechecked == []
-    assert pipeline(root)[1]["reason"] == "The title has none of your title keywords: product manager, project manager."
+    assert pipeline(root)[1]["reason"] == "The title has none of your title keywords."
 
 
 def test_a_posting_the_user_skipped_by_hand_is_not_checked_again_and_one_saved_as_a_job_is_without_being_reported(tmp_path):
@@ -301,7 +301,7 @@ def test_a_posting_the_user_skipped_by_hand_is_not_checked_again_and_one_saved_a
     assert path.read_text(encoding="utf-8").startswith(
         "- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: skipped  # not for me\n")
     assert [(e["filter"], e.get("reason")) for e in pipeline(root)][1] == (
-        "skipped", "The title has none of your title keywords: project manager.")  # checked again under today's filters
+        "skipped", "The title has none of your title keywords.")  # checked again under today's filters
 
 
 def test_checking_a_posting_again_keeps_the_comments_around_it(tmp_path):
@@ -315,7 +315,7 @@ def test_checking_a_posting_again_keeps_the_comments_around_it(tmp_path):
 
     rescan(root, "title_keywords: [project manager]\n")
     assert path.read_text(encoding="utf-8") == before.replace(
-        "passed\n#", "skipped\n  reason: 'The title has none of your title keywords: project manager.'\n#")
+        "passed\n#", "skipped\n  reason: The title has none of your title keywords.\n#")
 
     rescan(root, "title_keywords: [manager, engineer]\n")
     assert path.read_text(encoding="utf-8") == before
@@ -1139,8 +1139,8 @@ def test_a_posting_no_board_lists_by_its_link_is_checked_again_from_what_the_pip
 
     assert [(f.role, f.filter) for f in report.rechecked] == [("Data Engineer", "skipped"), ("Backend Engineer", "skipped")]
     assert [(e["filter"], e.get("reason"), "closed" in e) for e in pipeline(root)] == [
-        ("skipped", "The title has none of your title keywords: manager.", False),
-        ("skipped", "The title has none of your title keywords: manager.", False),  # listed again under another link: still open
+        ("skipped", "The title has none of your title keywords.", False),
+        ("skipped", "The title has none of your title keywords.", False),  # listed again under another link: still open
     ]
 
 
@@ -1331,7 +1331,7 @@ def test_a_kept_skip_and_a_new_one_are_given_in_the_filters_order(tmp_path):
 
     scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
-    assert pipeline(root)[0]["reason"] == "The title has none of your title keywords: engineer. " + reason
+    assert pipeline(root)[0]["reason"] == "The title has none of your title keywords. " + reason
 
 
 def test_a_scan_saves_a_boards_link_without_its_tracking_parameters(tmp_path):
@@ -1396,3 +1396,30 @@ def test_a_read_only_pipeline_is_refused_at_once_and_left_as_it_was(tmp_path):
         assert path.read_bytes() == before
     finally:
         path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+@pytest.mark.parametrize("reason, now", [
+    ("The title has none of your title keywords: product manager, program manager, AI Engineer.",
+     "The title has none of your title keywords."),
+    ("The posting's location, " + ", ".join(["Albania"] * 30) + ", names none of your remote regions.",
+     "The posting's location, " + (", ".join(["Albania"] * 30))[:79].rstrip() + "…, names none of your remote regions."),
+])
+def test_a_long_reason_an_earlier_scan_wrote_is_written_short(tmp_path, reason, now):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(closed_entry(2).replace("filter: passed", f"filter: skipped\n  reason: \"{reason}\""),
+                                                 encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=date(2026, 11, 2))
+
+    assert pipeline(root)[0]["reason"] == now
+
+
+def test_a_long_location_is_quoted_short_in_a_reason():
+    from jobfarming.profile import Preferences
+    from jobfarming.search.filters import passes_filters
+    where = ", ".join(["Albania", "Bulgaria", "Croatia"] * 20)
+    job = {"company": "Globex", "role": "PM", "description": "", "location": where}
+
+    _, hits = passes_filters(job, Preferences(remote_regions=["Pakistan"], only_remote_regions=True))
+
+    assert hits[0].job_says == where and len(hits[0].reason) < 150 and "…" in hits[0].reason

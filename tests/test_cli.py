@@ -978,7 +978,7 @@ def test_filters_lists_what_the_job_fails_and_fit_insists_on_it_then_shows_the_r
         '{"preference": "blocked_companies", "job_says": "globex corp"}\n'
         "[SKIP] The job asks for 5+ years of experience; your limit is 3. Deal-breaker: "
         '{"preference": "max_years_required", "job_says": "5+ years of experience in payments."}\n'
-        "[WARN] The title has none of your title keywords: product.\n"
+        "[WARN] The title has none of your title keywords.\n"
     )
 
     (folder / "fit.json").write_text(json.dumps(GOOD_REPORT), encoding="utf-8")
@@ -990,7 +990,7 @@ def test_filters_lists_what_the_job_fails_and_fit_insists_on_it_then_shows_the_r
             {"preference": "max_years_required", "job_says": "5+ years of experience in payments."}]
     (folder / "fit.json").write_text(json.dumps({**GOOD_REPORT, "deal_breakers": hits, "verdict": "Skip"}), encoding="utf-8")
     assert main(["fit", "globex-corp-backend-engineer"]) == 0
-    assert capsys.readouterr().out.startswith("[WARN] The title has none of your title keywords: product.\nVerdict: Skip.")
+    assert capsys.readouterr().out.startswith("[WARN] The title has none of your title keywords.\nVerdict: Skip.")
     html = (folder / "fit.html").read_text(encoding="utf-8")
     assert "Blocked company</strong>: the job says “globex corp” — You blocked globex corp: Rejected me twice." in html
     assert "Years of experience</strong>: the job says “5+ years of experience in payments.” — The job asks for 5+ years" in html

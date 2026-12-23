@@ -368,7 +368,7 @@ class FilterHit:
 REASONS = {
     "blocked_companies": "You blocked {company}: {why}.",
     "max_years_required": "The job asks for {years} years of experience; your limit is {limit}.",
-    "title_keywords": "The title has none of your title keywords: {keywords}.",
+    "title_keywords": "The title has none of your title keywords.",  # not the list: it is in preferences
     "blocked_locations": "The posting's location, {said}, names {place}, one of your blocked locations.",
     "remote_regions": "The posting's location, {said}, names none of your remote regions.",  # not the list: it is in preferences
     "location_text": "The description says “{said}”, naming none of your remote regions.",  # also only_remote_regions
@@ -393,13 +393,14 @@ def _as_pattern(template: str) -> str:
 
 
 # Reasons earlier scans gave: still the scan's own.
-_EARLIER_REASONS = {"remote_regions": "The posting's location, {said}, names none of your remote regions ({regions})."}
+_EARLIER_REASONS = [("remote_regions", "The posting's location, {said}, names none of your remote regions ({regions})."),
+                    ("title_keywords", "The title has none of your title keywords: {keywords}.")]
 SAVED_ROLE = "You've already saved this role as a job."  # a scan's reason for a posting of a role saved as a job
 # A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
-OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *_EARLIER_REASONS.values()])
+OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *(t for _, t in _EARLIER_REASONS)])
                         + f"|{re.escape(SAVED_ROLE)}", re.DOTALL)
 _EACH_REASON = [(key, re.compile(_as_pattern(template) + r"(?= |$)", re.DOTALL))
-                for key, template in [*REASONS.items(), *_EARLIER_REASONS.items(), ("saved_role", SAVED_ROLE)]]
+                for key, template in [*REASONS.items(), *_EARLIER_REASONS, ("saved_role", SAVED_ROLE)]]
 
 
 def reasons_in(reason: str) -> list[tuple[str, str]] | None:
@@ -416,9 +417,33 @@ def reasons_in(reason: str) -> list[tuple[str, str]] | None:
 _EVERY_REGION = re.compile(r"(names none of your remote regions) \((?:[^()]|\([^()]*\))*\)\.(?= The |$)")
 
 
+QUOTE_CHARACTERS = 80  # of a posting's location quoted in a reason: some list a hundred countries
+_QUOTED = {"remote_regions": re.compile(r"(The posting's location, )(.*)(, names none of your remote regions)(?: \(.*\))?\.", re.DOTALL),
+           "blocked_locations": re.compile(r"(The posting's location, )(.*)(, names .*?, one of your blocked locations\.)", re.DOTALL),
+           "location_text": re.compile(r"(The description says “)(.*)(”, naming none of your remote regions\.)", re.DOTALL)}
+
+
+def quoted(text: str) -> str:
+    """Words of a posting as a reason quotes them: cut to QUOTE_CHARACTERS."""
+    return text if len(text) <= QUOTE_CHARACTERS else text[:QUOTE_CHARACTERS - 1].rstrip() + "…"
+
+
 def short_reason(reason: str) -> str:
-    """A reason of the scan's own as it is written now: earlier scans listed every remote region in it, on thousands of entries."""
-    return _EVERY_REGION.sub(r"\1.", reason) if OWN_REASON.match(reason) else reason
+    """A reason of the scan's own as it is written now: earlier scans listed every remote region and title keyword in it,
+    and quoted a posting's whole location, on thousands of entries."""
+    if not OWN_REASON.match(reason):
+        return reason
+    pieces = reasons_in(reason)
+    if pieces is None:
+        return _EVERY_REGION.sub(r"\1.", reason)
+    short = []
+    for key, text in pieces:
+        if key == "title_keywords":
+            text = REASONS["title_keywords"]
+        elif key in _QUOTED and (m := _QUOTED[key].fullmatch(text)):
+            text = m[1] + quoted(m[2]) + (m[3] if m[3].endswith(".") else m[3] + ".")
+        short.append(text)
+    return " ".join(short)
 
 
 def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[bool, list[FilterHit]]:
@@ -497,7 +522,7 @@ def _blocked_location(lines: list[str], preferences) -> FilterHit | None:
     if not all(named):
         return None
     said = "; ".join(lines)
-    return _hit("blocked_locations", said, False, said=said, place=named[0].strip())
+    return _hit("blocked_locations", said, False, said=quoted(said), place=named[0].strip())
 
 
 # Words that say how or where in general a job is done, not a place: "Remote", "Hybrid", "Home Based", "Multiple locations",
@@ -518,7 +543,7 @@ def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
     if any(_named(regions, p) for p in places) or not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):
         return None
     said = "; ".join(lines)
-    return _hit("remote_regions", said, False, said=said)
+    return _hit("remote_regions", said, False, said=quoted(said))
 
 
 # Where a description says the job is based: a line `Locations: London, Paris` or `Remote, Germany`, the `Remote, X` places
@@ -604,7 +629,7 @@ def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHi
     if not placed:
         return None
     said = "; ".join(dict.fromkeys(placed))
-    return FilterHit("remote_regions", said, REASONS["location_text"].format(said=said), False)
+    return FilterHit("remote_regions", said, REASONS["location_text"].format(said=quoted(said)), False)
 
 
 # A sentence ends at a semicolon, and at a stop before a space or the end: not inside "U.K." or "U.S.", nor after an abbreviation.
