@@ -902,3 +902,60 @@ def test_a_lowercase_place_counts_only_when_it_is_an_area_jobfarming_or_your_lis
 
     assert [h.job_says for h in hits] == ([says] if says else [])
 
+
+@pytest.mark.parametrize("description, says", [
+    ("Location: Remote - United States, Canada, Mexico or Brazil only", ["Location: Remote - United States, Canada, Mexico or Brazil only"]),
+    ("Location: This position can be based anywhere in the US. We are remote-first.", ["can be based anywhere in the US"]),
+])
+def test_a_location_label_is_a_list_of_places_however_long_unless_it_reads_as_a_sentence(description, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "description": "Location (as Remotive gives it, often too broad): Anywhere\n\n" + description}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan", "EMEA"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == says
+
+
+@pytest.mark.parametrize("role, says", [
+    ("Engineer - US/EMEA", "US; EMEA"),
+    ("Engineer (EMEA only)", "EMEA"),
+    ("Engineer (Remote - EMEA)", "EMEA"),
+    ("Engineer, UK Payments", None),
+])
+def test_the_region_codes_a_title_ends_with_or_holds_in_brackets_are_quoted(role, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": role, "description": "", "location": None}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == ([says] if says else [])
+
+
+def test_a_feed_jobs_location_line_in_its_first_lines_is_its_location():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Bridger Photonics", "role": "Program Manager (APAC)",
+           "url": "https://himalayas.app/companies/bridger-photonics-inc/jobs/program-manager-apac",
+           "description": "Program Manager (APAC)\nBridger Photonics, Inc.\nLocation: Australia\n\nAbout\nBridger creates LiDAR sensors.\n"}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan"], only_remote_regions=True))
+
+    assert [(h.preference, h.job_says) for h in hits] == [("remote_regions", "Australia")]
+
+
+def test_a_board_postings_own_location_wins_over_a_location_line_in_its_description():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Lahore, Pakistan",
+           "url": "https://job-boards.greenhouse.io/globex/jobs/1", "description": "We are hiring.\nLocation: Germany\n\nAbout us."}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan"], only_remote_regions=True, blocked_locations=["Germany"]))
+
+    assert hits == []
+
+
+def test_a_location_naming_another_name_of_your_region_passes():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "description": "", "location": "Remote, UK"}
+
+    assert passes_filters(job, preferences(remote_regions=["Great Britain"], only_remote_regions=True))[1] == []
+

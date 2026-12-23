@@ -506,7 +506,8 @@ def _location_lines(job: dict) -> list[str]:
     description starts with, or else the board's location."""
     block = job["description"].lstrip().split("\n\n", 1)[0].splitlines()
     meta = dict(line.split(": ", 1) for line in block) if block and all(_META_LINE.fullmatch(line) for line in block) else {}
-    if not meta and len(block) <= 5:  # "Program Manager (APAC)", "Bridger Photonics, Inc.", "Location: Australia", as from a feed
+    if not meta and len(block) <= 5 and (_from_a_feed(job) or not (job.get("location") or "").strip()):
+        # "Program Manager (APAC)", "Bridger Photonics, Inc.", "Location: Australia", as a feed's posting is saved
         meta = dict(line.split(": ", 1) for line in block if re.fullmatch(r"(?:Location|Additional locations): \S.*", line))
     lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [job.get("location") or ""]
     return [" ".join(line.split()) for line in lines if line.strip()]
@@ -644,6 +645,11 @@ _CLAUSE_AFTER = re.compile(r"\s*,\s*(?:and|but|which|while)\b.*$|\s+(?:to|who|an
 _PLACE_PIECES = re.compile(r"\s*(?:[;|/,\u2022]|\bor\b|\band\b)\s*", re.I)
 
 
+# Words after a `Location:` label that read as a sentence, not a list of places: a verb, or one sentence ending before another.
+_READS_AS_A_SENTENCE = re.compile(r"\b(?:can|may|will|must|should|could)\s+be\b|\b(?:is|are)\s+(?:based|located|open|remote)\b"
+                                  r"|[a-z]{2}[.!?]\s+[A-Z]", re.I)
+
+
 def _based_statements(description: str) -> list[tuple[str, str]]:
     """Each statement of where the job is based in a description: (its words, the places part)."""
     found = []
@@ -653,8 +659,8 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
         if not line or line.startswith("Location (as "):  # a feed's own location, read as the posting's location
             continue
         m = _LABEL_LINE.fullmatch(line) or _REMOTE_LINE.fullmatch(line)
-        if m and len(m[1].split()) <= 6:  # a sentence after the label ("Location: This position can be based anywhere in
-            found.append((line, m[1]))    # the US. ...") is read for what it says below
+        if m and not _READS_AS_A_SENTENCE.search(m[1]):  # a sentence after the label ("Location: This position can be based
+            found.append((line, m[1]))                    # anywhere in the US. ...") is read for what it says below
             continue
         if m := _COMPANY_LINE.fullmatch(line):
             found += [(piece[0].strip(), piece[1].strip()) for piece in _REMOTE_PIECE.finditer(m[1])]
