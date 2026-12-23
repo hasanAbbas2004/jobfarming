@@ -392,7 +392,7 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
     for entry in entries:
         if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry):
             continue
-        own = _key(entry.get("url")) in saved  # the entry of a saved job: checked again, but not news, and not "saved" again
+        own = _key(entry.get("url")) in saved  # the entry of a saved job: checked again and marked saved, but not news
         role, company = entry.get("role"), entry.get("company")
         old = reasons_in(entry.get("reason") or "")
         if not isinstance(role, str) or not role.strip() or old is None:
@@ -415,7 +415,7 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
                 now.append(("unlisted_age", SCAN_REASONS["unlisted_age"].format(limit=limit)))
         if len(role) > TITLE_CHARACTERS and not any(k == "long_title" for k, _ in now):
             now.append(("long_title", SCAN_REASONS["long_title"]))
-        if same_job(company, role) in saved_names and not own:
+        if own or same_job(company, role) in saved_names:  # the saved job's own entry, or its role under another link
             now.append(("saved_role", SAVED_ROLE))
         reason = " ".join(text for _, text in sorted(now, key=lambda pair: _ORDER.index(pair[0]) if pair[0] in _ORDER else 0)) or None
         found = Found(str(entry.get("url")), company, role, entry.get("location"), str(entry.get("found")),

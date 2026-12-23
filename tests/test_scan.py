@@ -304,7 +304,7 @@ def test_a_posting_the_user_skipped_by_hand_is_not_checked_again_and_one_saved_a
     assert path.read_text(encoding="utf-8").startswith(
         "- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: skipped  # not for me\n")
     assert [(e["filter"], e.get("reason")) for e in pipeline(root)][1] == (
-        "skipped", "The title has none of your title keywords.")  # checked again under today's filters
+        "skipped", "The title has none of your title keywords. You've already saved this role as a job.")  # checked again
 
 
 def test_checking_a_posting_again_keeps_the_comments_around_it(tmp_path):
@@ -1642,14 +1642,15 @@ def test_a_posting_already_skipped_for_its_age_keeps_that_reason_alone(tmp_path)
     assert pipeline(root)[0]["reason"] == reason
 
 
-def test_the_entry_of_a_saved_job_that_passes_stays_passed(tmp_path):
+def test_the_entry_of_a_saved_job_is_marked_as_saved_without_being_news(tmp_path):
     root = tracked(tmp_path, GLOBEX)
     scan(root, answering(globex_board((9, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
     add_job(root, "Globex", "Backend Engineer", "Saved.\n", url="https://job-boards.greenhouse.io/globex/jobs/9")
 
     report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
-    assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("passed", None)] and report.rechecked == []
+    assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("skipped", "You've already saved this role as a job.")]
+    assert report.added == [] and report.rechecked == []
 
 
 @pytest.mark.parametrize("length, skipped", [(120, False), (121, True)])
@@ -1708,7 +1709,10 @@ def test_an_entry_from_a_feed_no_scan_reads_is_checked_again_with_its_title(tmp_
     assert len(report.rechecked) == 2
 
 
-@pytest.mark.parametrize("prefs, now", [("title_keywords: [product manager]\n", "skipped"), ("", "passed")])
+@pytest.mark.parametrize("prefs, now", [
+    ("title_keywords: [product manager]\n", "The title has none of your title keywords. You've already saved this role as a job."),
+    ("", "You've already saved this role as a job."),
+])
 def test_the_entry_of_a_saved_job_whose_link_has_tracking_parameters_is_checked_again_and_never_offered(tmp_path, prefs, now):
     root = tracked(tmp_path, GLOBEX, prefs)
     (root / "data" / "pipeline.yaml").write_text(
@@ -1719,7 +1723,7 @@ def test_the_entry_of_a_saved_job_whose_link_has_tracking_parameters_is_checked_
 
     report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
-    assert pipeline(root)[0]["filter"] == now
+    assert (pipeline(root)[0]["filter"], pipeline(root)[0]["reason"]) == ("skipped", now)
     assert report.added == [] and report.rechecked == []
 
 
