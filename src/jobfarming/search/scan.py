@@ -404,7 +404,8 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
             location = entry.get("location") if isinstance(entry.get("location"), str) else None
             hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
             now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
-            now += [(key, text) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)]
+            now += [(key, kept) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)
+                    and (kept := _restated(key, text, preferences))]
             days = _days_since(entry.get("found"), today or date.today())
             limit = preferences.max_posting_age_days
             source = _source(entry)
@@ -443,6 +444,23 @@ def _source(entry) -> str | None:
         return str(entry["via"])
     found = find_board(entry["url"]) if isinstance(entry.get("url"), str) else None
     return found[1].link.lower() if found else None
+
+
+# The figure a kept reason states and the limit it was checked against, for the preferences that have both.
+_STATED = {"max_years_required": re.compile(r"(The job asks for )(\d+(?:\.\d+)?)(\D.*? years of experience; your limit is )([\d.]+)(\.)"),
+           "max_posting_age_days": re.compile(r"(The posting is )(\d+)( days old; your limit is )(\d+)(\.)")}
+
+
+def _restated(key: str, text: str, preferences) -> str | None:
+    """A reason kept from a posting's text, with today's limit in it; None when the figure it states (the lowest years
+    asked for, the posting's age) is within today's limit, so the skip is lifted."""
+    m = _STATED[key].fullmatch(text) if key in _STATED else None
+    if m is None:
+        return text
+    limit = getattr(preferences, key)
+    if float(m[2]) <= limit:
+        return None
+    return f"{m[1]}{m[2]}{m[3]}{limit:g}{m[5]}" if isinstance(limit, float) else f"{m[1]}{m[2]}{m[3]}{limit}{m[5]}"
 
 
 def _shorten_reasons(entries: list) -> bool:
