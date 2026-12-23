@@ -704,3 +704,30 @@ def test_a_job_saved_from_a_feed_in_the_older_format_has_its_location_statements
     _, hits = passes_filters(job, preferences(remote_regions=["Anywhere", "Pakistan"], only_remote_regions=True))
 
     assert [h.job_says for h in hits] == ["Remote, Germany"]
+
+
+@pytest.mark.parametrize("role, ruled_out", [
+    ("Senior AI Engineer - EU", True),
+    ("Product Manager - USA", True),
+    ("Product Manager (Remote Eligible in Bulgaria)", True),
+    ("Product Manager, LATAM", True),
+    ("Product Manager - EMEA", False),  # a region of yours
+    ("AI Engineer - Platform", False),  # not a place
+    ("Senior AI Engineer", False),
+])
+def test_a_region_named_in_the_title_counts_as_the_postings_location(role, ruled_out):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Typeform", "role": role, "description": "", "location": None}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["EMEA", "Pakistan"], only_remote_regions=True))
+
+    assert [h.preference for h in hits] == (["remote_regions"] if ruled_out else [])
+
+
+def test_a_region_named_in_the_title_is_checked_against_blocked_locations():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Typeform", "role": "Product Manager - USA", "description": "", "location": None}
+
+    _, hits = passes_filters(job, preferences(blocked_locations=["USA"]))
+
+    assert [(h.preference, h.job_says) for h in hits] == [("blocked_locations", "USA")]

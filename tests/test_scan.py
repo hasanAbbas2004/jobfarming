@@ -1457,3 +1457,33 @@ def test_remove_company_refuses_a_name_two_companies_have(tmp_path):
 
     with pytest.raises(ScanError, match="Two tracked companies are called Palantir Technologies: give the board link instead"):
         remove_company(root, "Palantir Technologies")
+
+
+@pytest.mark.parametrize("url, via, skipped", [
+    ("https://startup.jobs/product-manager-hooli-1", None, True),  # a site no scan reads
+    ("https://remoteok.com/remote-jobs/remote-product-manager-hooli-1", "RemoteOK", True),  # a feed that no longer lists it
+    ("https://job-boards.greenhouse.io/globex/jobs/9", None, False),  # its board is tracked: it closes when it goes
+])
+def test_a_posting_no_scan_can_read_again_found_longer_ago_than_your_limit_is_skipped_as_too_old(tmp_path, url, via, skipped):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\n")
+    (root / "data" / "pipeline.yaml").write_text(
+        f"- url: {url}\n  company: Hooli\n  role: Product Manager\n  found: '2026-10-01'\n  filter: passed\n"
+        + (f"  via: {via}\n" if via else ""), encoding="utf-8")
+
+    scan(root, by_system(greenhouse=(503, b"")), wait=lambda s: None, today=TODAY)
+
+    entry = pipeline(root)[0]
+    if skipped:
+        assert (entry["filter"], entry["reason"]) == ("skipped", "Found 77 days ago, and no board or feed a scan reads lists it now; "
+                                                                 "your limit is 30.")
+    else:
+        assert entry["filter"] == "passed"
+
+
+def test_a_role_too_long_to_be_a_job_title_is_skipped(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    role = "Mastra | Remote | We are hiring engineers who love TypeScript and agents, " * 3
+
+    scan(root, answering(globex_board((1, role.strip(), "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e["reason"]) for e in pipeline(root)] == [("skipped", "The title is over 120 characters: not a job title.")]

@@ -26,7 +26,17 @@ from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, te
 from jobfarming.search import fetch
 from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
 from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
-from jobfarming.search.filters import OWN_REASON, SAVED_ROLE, company_key, filter_result, passes_filters, reasons_in, short_reason
+from jobfarming.search.filters import (
+    OWN_REASON,
+    SAVED_ROLE,
+    SCAN_REASONS,
+    TITLE_CHARACTERS,
+    company_key,
+    filter_result,
+    passes_filters,
+    reasons_in,
+    short_reason,
+)
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.search.pipeline import NotPlain, Pipeline, split_entries
 
@@ -296,15 +306,16 @@ _TEXT_ONLY = {"max_years_required": lambda p: p.max_years_required is not None,
               "blocked_location_phrases": lambda p: bool(p.blocked_location_phrases),
               "max_posting_age_days": lambda p: p.max_posting_age_days is not None,  # its age only grows
               "location_text": lambda p: p.only_remote_regions and any(r.strip() for r in p.remote_regions)}
-_ORDER = ["blocked_companies", "max_years_required", "title_keywords", "remote_regions", "blocked_locations", "location_text",
-          "blocked_location_phrases", "max_posting_age_days", "blocked_title_words", "saved_role"]  # as passes_filters gives them
+_ORDER = ["long_title", "blocked_companies", "max_years_required", "title_keywords", "remote_regions", "blocked_locations", "location_text",
+          "blocked_location_phrases", "max_posting_age_days", "unlisted_age", "blocked_title_words", "saved_role"]  # as passes_filters gives them
 
 
 def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[str], saved_names: set, today: date | None,
-                      report: ScanReport) -> bool:
+                      report: ScanReport, unread: set[str] = frozenset()) -> bool:
     """Check again, with the search filters as they are now, each open entry whose result is the scan's own: one no board or
     feed listed this scan from what the pipeline saved of it (company, role, location), keeping the skips only its text could
-    tell; and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
+    tell, and skipping one found longer ago than max_posting_age_days unless its board or feed is in `unread` (failed or read
+    only in part this scan); and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
     changed, now_listed = False, {f.url: f for f in report.rechecked}
     for entry in entries:
         if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry):
@@ -322,6 +333,13 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
             hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
             now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
             now += [(key, text) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)]
+            days = _days_since(entry.get("found"), today or date.today())
+            limit = preferences.max_posting_age_days
+            if (limit is not None and days is not None and days > limit and not any(k == "max_posting_age_days" for k, _ in now)
+                    and _source(entry) not in unread):
+                now.append(("unlisted_age", SCAN_REASONS["unlisted_age"].format(days=days, limit=limit)))
+        if len(role) > TITLE_CHARACTERS and not any(k == "long_title" for k, _ in now):
+            now.append(("long_title", SCAN_REASONS["long_title"]))
         if same_job(company, role) in saved_names and not own:
             now.append(("saved_role", SAVED_ROLE))
         reason = " ".join(text for _, text in sorted(now, key=lambda pair: _ORDER.index(pair[0]) if pair[0] in _ORDER else 0)) or None
@@ -333,6 +351,23 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
         changed |= _recheck(entry, found)
     report.rechecked = list(now_listed.values())
     return changed
+
+
+def _days_since(found, today: date) -> int | None:
+    """Days from the day an entry was found, saved as a date or as text, to today; None when it isn't a date."""
+    try:
+        day = found if isinstance(found, date) else date.fromisoformat(str(found))
+    except ValueError:
+        return None
+    return (today - day).days
+
+
+def _source(entry) -> str | None:
+    """Where a scan reads an entry: its feed's name, else its board's link (lowercase); None for neither."""
+    if entry.get("via"):
+        return str(entry["via"])
+    found = find_board(entry["url"]) if isinstance(entry.get("url"), str) else None
+    return found[1].link.lower() if found else None
 
 
 def _shorten_reasons(entries: list) -> bool:
@@ -427,7 +462,10 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         job = {"company": company_name, "role": posting.role, "description": posting.description, "location": posting.location,
                "posted": posting.posted}
         hits = passes_filters(job, preferences, today)[1]  # in a scan, every hit is skipped: a title without the keywords too
-        return Found(posting.url, company_name, posting.role, posting.location, found, *filter_result(hits), via)
+        result, reason = filter_result(hits)
+        if len(posting.role) > TITLE_CHARACTERS:
+            result, reason = "skipped", " ".join(filter(None, [SCAN_REASONS["long_title"], reason]))
+        return Found(posting.url, company_name, posting.role, posting.location, found, result, reason, via)
 
     def take(posting, company_name: str, via: str | None) -> bool:
         """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""
@@ -499,6 +537,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     # time; the postings are taken in the order of the files, so the pipeline reads the same whatever answers first.
     # Each step is (name, the company its postings are from: None for a feed's, the feed's name, its read or a problem).
     steps: list[tuple[str, str | None, str | None, int | str]] = []
+    sources: dict[int, str] = {}  # each read's board link (lowercase) or feed name, as _source gives an entry's
     reads: list[tuple[object, Callable[[], object]]] = []
     for name, link, problem in (_company(company) for company in companies):
         if problem:
@@ -507,6 +546,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         found = find_board(link)
         reads.append((found[0].name if found else None, lambda link=link: read_board(link, opener)))
         steps.append((name, name, None, len(reads) - 1))
+        sources[len(reads) - 1] = found[1].link.lower() if found else link.lower()
     read_feeds = set()
     for entry in feeds:
         fid = feed_id(entry) if isinstance(entry, str) else None
@@ -519,10 +559,12 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             continue
         reads.append((fid, lambda fid=fid: read_feed(fid, opener)))
         steps.append((FEEDS[fid].name, None, FEEDS[fid].name, len(reads) - 1))
+        sources[len(reads) - 1] = FEEDS[fid].name
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
     unsaved, whole, written, took = shortened or pipe.aliased, True, time.monotonic(), 0.0
     listings: list[Listing] = []  # what each board and complete feed read in full lists
+    unread: set[str] = set()  # the boards and feeds that failed or were read only in part: their postings may be listed still
     try:
         for name, company, via, step in steps:
             if isinstance(step, str):
@@ -534,10 +576,12 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             boards[step] = None  # its postings are taken next: then they can go
             if isinstance(board, BoardFailure):
                 report.failed.append((name, board.message))
+                unread.add(sources[step])
                 continue
             report.read += 1
             if board.partial:
                 report.partial.append((name, board.partial))
+                unread.add(sources[step])
             elif board.postings and (via is None or any(feed.complete for feed in FEEDS.values() if feed.name == via)):
                 listings.append(_listing(board, via))  # an empty answer closes nothing: some systems give one for a board they lost
             whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
@@ -549,7 +593,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 _write_pipeline(path, pipe)
                 unsaved, written = False, time.monotonic()
                 took = written - started
-        unsaved |= _recheck_the_rest(entries, touched, preferences, saved, saved_names, today, report)
+        unsaved |= _recheck_the_rest(entries, touched, preferences, saved, saved_names, today, report, unread)
         report.closed, report.dropped, changed = _close_taken_down(pipe, listings, today or date.today())
         unsaved |= changed
     finally:

@@ -396,11 +396,17 @@ def _as_pattern(template: str) -> str:
 _EARLIER_REASONS = [("remote_regions", "The posting's location, {said}, names none of your remote regions ({regions})."),
                     ("title_keywords", "The title has none of your title keywords: {keywords}.")]
 SAVED_ROLE = "You've already saved this role as a job."  # a scan's reason for a posting of a role saved as a job
+# A scan's own reasons that are no preference's: a "title" that is a whole sentence of a posting, and a posting found long
+# ago that no board or feed a scan reads lists now, so its age can't be read again.
+TITLE_CHARACTERS = 120
+SCAN_REASONS = {"long_title": f"The title is over {TITLE_CHARACTERS} characters: not a job title.",
+                "unlisted_age": "Found {days} days ago, and no board or feed a scan reads lists it now; your limit is {limit}."}
 # A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
-OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *(t for _, t in _EARLIER_REASONS)])
+OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *(t for _, t in _EARLIER_REASONS),
+                                                                                    *SCAN_REASONS.values()])
                         + f"|{re.escape(SAVED_ROLE)}", re.DOTALL)
 _EACH_REASON = [(key, re.compile(_as_pattern(template) + r"(?= |$)", re.DOTALL))
-                for key, template in [*REASONS.items(), *_EARLIER_REASONS, ("saved_role", SAVED_ROLE)]]
+                for key, template in [*REASONS.items(), *_EARLIER_REASONS, *SCAN_REASONS.items(), ("saved_role", SAVED_ROLE)]]
 
 
 def reasons_in(reason: str) -> list[tuple[str, str]] | None:
@@ -491,7 +497,20 @@ def _location_lines(job: dict) -> list[str]:
     block = job["description"].lstrip().split("\n\n", 1)[0].splitlines()
     meta = dict(line.split(": ", 1) for line in block) if block and all(_META_LINE.fullmatch(line) for line in block) else {}
     lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [job.get("location") or ""]
-    return [" ".join(line.split()) for line in lines if line.strip()]
+    return [" ".join(line.split()) for line in [*lines, _title_places(job.get("role"))] if line.strip()]
+
+
+# A region in a title ("Senior AI Engineer - EU", "Product Manager, LATAM", "(Remote Eligible in Bulgaria)") is where it
+# can be done from too. Only region codes count, written in capitals, and a place after "in" in brackets: "AI Engineer -
+# Platform" names none.
+_TITLE_REGION = re.compile(r"(?<![\w-])(EU|EMEA|LATAM|APAC|APJ|AMER|AMERICAS|NAM|US|USA|UK|ANZ|MENA|DACH|CEE|CET)(?![\w-])")
+_TITLE_PLACE = re.compile(r"\([^()]*?\b(?:in|from)\s+([A-Z][\w.]*(?: [A-Z][\w.]*){0,2})(?:\s+only)?\s*\)")
+
+
+def _title_places(role) -> str:
+    if not isinstance(role, str):
+        return ""
+    return "; ".join(dict.fromkeys([*_TITLE_REGION.findall(role), *_TITLE_PLACE.findall(role)]))
 
 
 # A region that means "anywhere" names no place when a place follows it: "anywhere in the US" is the US.
