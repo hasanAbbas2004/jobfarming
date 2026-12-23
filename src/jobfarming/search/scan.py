@@ -14,13 +14,13 @@ from concurrent.futures import wait as wait_for
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from jobfarming.basics import at_line, not_utf8, one_line, write_atomic
-from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, write_yaml
+from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, tells_jobs_apart, write_yaml
 from jobfarming.search import fetch
 from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
 from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
@@ -378,6 +378,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             if entry.filter != was:
                 report.rechecked.append(entry)
             return _recheck(known, entry)
+        entry = replace(entry, url=untracked(entry.url))
         report.added.append(entry)
         new = CommentedMap((k, v) for k, v in vars(entry).items() if v is not None)
         entries.append(new)
@@ -638,6 +639,19 @@ def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str
     return tracked, left, already
 
 
+def untracked(link: str) -> str:
+    """A link without its tracking parameters (`utm_source`, `gh_src`, `ref=linkedin`), the rest as written: posting_key
+    leaves them out already, so the link names the same posting."""
+    try:
+        parts = urlsplit(link)
+    except ValueError:
+        return link
+    if not parts.query:
+        return link
+    kept = [piece for piece in parts.query.split("&") if piece and tells_jobs_apart(*unquote_plus(piece).partition("=")[::2])]
+    return parts._replace(query="&".join(kept)).geturl()
+
+
 def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
     """Add postings found elsewhere to the pipeline, leaving out those already in it or saved as jobs. Returns those added."""
     path = pipeline_file(root)
@@ -650,6 +664,7 @@ def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
         if not key or key in seen:
             continue
         seen.add(key)
+        posting = replace(posting, url=untracked(posting.url))
         entries.append(CommentedMap((k, v) for k, v in vars(posting).items() if v is not None))
         added.append(posting)
     if added:

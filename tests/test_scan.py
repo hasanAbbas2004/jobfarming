@@ -1083,3 +1083,13 @@ def test_a_board_that_comes_back_empty_closes_nothing(tmp_path):
     report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
     assert report.closed == 0 and "closed" not in pipeline(root)[0]
+
+
+def test_a_posting_added_from_elsewhere_is_saved_without_its_tracking_parameters(tmp_path):
+    from jobfarming.search import Found, add_to_pipeline
+    (tmp_path / "data").mkdir()
+    link = "https://jobs.example.com/careers/42?utm_source=linkedin&id=42&utm_medium=social&gh_src=x&ref=linkedin"
+
+    add_to_pipeline(tmp_path, [Found(link, "Globex", "Backend Engineer", None, "2026-12-17", "passed")])
+
+    assert [e["url"] for e in pipeline(tmp_path)] == ["https://jobs.example.com/careers/42?id=42"]
