@@ -330,6 +330,7 @@ def test_a_posting_listed_by_two_tracked_boards_is_checked_again_for_the_first_o
 
 @pytest.mark.parametrize("result", [
     "filter: skipped\n  reason: pays too little",  # the user's own reason
+    "filter: skipped\n  reason: The posting is many days old; your limit is 30.",  # the user's, in the words of one of the scan's
     "filter: passed\n  reason: 'The title has none of your title keywords: director.'",  # the user let a skipped one through
 ])
 def test_a_result_the_user_changed_by_hand_is_kept(tmp_path, result):
