@@ -27,6 +27,7 @@ from jobfarming.output import (
     load_object,
     not_json,
     open_job,
+    parse_json,
     read_description,
     user_path,
 )
@@ -93,6 +94,9 @@ def has_documents(folder: Path) -> bool:
     return any((Path(folder) / f"{kind}.json").is_file() for kind in DOCUMENTS)
 
 
+_LIST = {"cv": "sections", "cover": "paragraphs", "answers": "answers"}  # each kind's list of what it says
+
+
 def document_notes(folder: Path, job: dict, profile) -> list[str]:
     """One line for each document in a job's folder that no longer passes its trace check, as after a word was added to
     never_use, or that can't be checked: so an old CV isn't sent. A document that is broken never stops the others."""
@@ -103,13 +107,15 @@ def document_notes(folder: Path, job: dict, profile) -> list[str]:
             continue
         run = f"`uv run jobfarming trace data/jobs/{folder.name}/{path.name}`"
         try:
-            document = load_object(path.read_bytes())
-        except ValueError:
+            document = parse_json(path.read_bytes().decode("utf-8-sig"))
+        except ValueError:  # text that isn't UTF-8 too
             why = f"{path.name} isn't valid JSON"
         except OSError as e:
             why = f"{path.name} can't be read ({e.strerror or e})"
         else:
-            why = f"{path.name} isn't the shape of one" if _shape_problem(document, kind, job) else None
+            # JSON, but not a document of its kind: not an object, or its list (`sections`, ...) isn't one
+            shaped = isinstance(document, dict) and not _shape_problem(document, kind, job) and isinstance(document.get(_LIST[kind]), list)
+            why = None if shaped else f"{path.name} isn't the shape of one"
         if why is None:
             try:
                 results = _check(document, profile, job, kind, path)

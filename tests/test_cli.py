@@ -2616,3 +2616,85 @@ def test_remove_company_is_not_put_off_by_words_like_an_alias_in_a_comment(tmp_p
     assert main(["remove-company", "Nobody"]) == 0
     assert path.read_text(encoding="utf-8") == "# *all* remote, & more\n" + REMOVE_PALANTIR
 
+
+FOUNDER_CV = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+
+
+def notes_of(capsys) -> list[str]:
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("[NOTE]")]
+
+
+def test_jobs_with_an_invalid_profile_notes_only_that_the_documents_werent_checked(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8")
+    (root / "data" / "profile" / "skills.yaml").write_text("- {id: python}\n", encoding="utf-8")  # no name
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    notes = notes_of(capsys)
+    assert len(notes) == 1 and "profile has problems" in notes[0] and "validate" in notes[0]
+
+
+def test_jobs_with_a_broken_state_file_beside_a_cv_lists_the_job_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8")
+    (folder / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
+    capsys.readouterr()
+
+    main(["jobs"])
+    out = capsys.readouterr().out
+    assert "globex-backend-engineer" in out and "state.yaml" in out and "Traceback" not in out
+
+
+@pytest.mark.parametrize("cv", ["[]", '{"sections": 5}'])
+def test_jobs_notes_a_cv_of_the_wrong_shape(tmp_path, monkeypatch, capsys, cv):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(cv, encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert any("its CV can't be checked: cv.json isn't the shape of one" in note for note in notes_of(capsys))
+
+
+def test_jobs_notes_application_answers_that_no_longer_pass(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "answers.json").write_text(answers({"text": "I built Hooli's payments at Initech.", "cites": ["saynt"]}), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    notes = notes_of(capsys)
+    assert len(notes) == 1 and "its application answers no longer pass" in notes[0] and "Rewrite them before you send them" in notes[0]
+
+
+def test_jobs_notes_a_check_that_fails_and_still_notes_the_other_documents(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON, preferences="never_use: [Co-Founder]\n")
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8")
+    (folder / "answers.json").write_text(answers({"text": "Globex builds tools.", "cites": ["job"]}), encoding="utf-8")
+    (folder / "description.txt").unlink()
+    (folder / "description.txt").mkdir()  # can't be read as a file
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    notes = notes_of(capsys)
+    assert any("its application answers can't be checked: checking it failed (" in n for n in notes)
+    assert any("its CV no longer passes the trace check" in n for n in notes)
+
+
+@pytest.mark.parametrize("command", ["trace", "render"])
+def test_answers_whose_description_cant_be_read_are_refused_naming_it(tmp_path, monkeypatch, capsys, command):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "answers.json").write_text(answers({"text": "Globex builds tools.", "cites": ["job"]}), encoding="utf-8")
+    (folder / "description.txt").unlink()
+    (folder / "description.txt").mkdir()
+    capsys.readouterr()
+
+    assert main([command, "data/jobs/globex-backend-engineer/answers.json"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL]") and "description.txt" in out
+
