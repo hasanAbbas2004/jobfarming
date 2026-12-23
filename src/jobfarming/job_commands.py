@@ -4,7 +4,18 @@ from datetime import date
 from pathlib import Path
 
 from jobfarming.basics import NAMES_EXAMPLE, NO_JOBS
-from jobfarming.jobs import JobError, add_job, find_by_link, find_job, fit_status, list_jobs, load_job, record_check, set_status
+from jobfarming.jobs import (
+    JobError,
+    add_job,
+    find_by_link,
+    find_job,
+    fit_status,
+    list_jobs,
+    load_job,
+    posting_key,
+    record_check,
+    set_status,
+)
 from jobfarming.output import cant, fail, parse_json, user_path
 from jobfarming.search import Closed, Fetched, Open, check_open, fetch_job, posting_link, web_address
 
@@ -134,23 +145,44 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
     return 0
 
 
+JOBS_WIDTH = 100  # the widest line `jobs` prints, so its table fits a usual terminal
+
+
 def _jobs(root: Path) -> int:
     rows = list_jobs(root)
     if not rows:
         print(NO_JOBS)
         return 0
     readable = [r for r in rows if r.problem is None]
-    # The job's name is its company and role, and what `status`, `fit` and the rest take, so it is shown whole and once.
-    table = [("Job", "Verdict", "Status", "Changed")]
-    table += [(r.slug, r.verdict or (f"{r.score:.1f}/5 career-ops" if r.score is not None else "-"), r.status or "-", r.changed or "-")
+    # The job's name is its company and role, and what `status`, `fit` and the rest take, so it is shown whole and once:
+    # last, so the other columns line up whatever its length, and on a line of its own when the row would pass 100 columns.
+    table = [("Verdict", "Status", "Changed", "Job")]
+    table += [(r.verdict or (f"{r.score:.1f}/5 career-ops" if r.score is not None else "-"), r.status or "-", r.changed or "-", r.slug)
               for r in readable]
-    widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
-    for row in table:
-        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    widths = [max(len(row[i]) for row in table) for i in range(3)]
+    for *cells, name in table:
+        start = "  ".join(cell.ljust(w) for cell, w in zip(cells, widths, strict=True))
+        print(f"{start}  {name}" if len(start) + 2 + len(name) <= JOBS_WIDTH else f"{start.rstrip()}\n  {name}")
+    _note_same_links(readable)
     for r in rows:
         if r.problem is not None:
             print(f"[FAIL] {r.slug}: {r.problem}")
     return 0 if len(readable) == len(rows) else 1
+
+
+def _note_same_links(rows: list) -> None:
+    """Note each job whose link names the posting another saved job's does (two saves of one job, as before the job store
+    told them apart), with how to set it aside. The one to keep is the first with a status still going; nothing is changed."""
+    by_posting = {}
+    for r in rows:
+        if key := posting_key(r.url):
+            by_posting.setdefault(key, []).append(r)
+    for same in by_posting.values():
+        keep = next((r for r in same if r.status not in (None, "Discarded")), same[0])
+        for r in same:
+            if r is not keep and r.status != "Discarded":
+                print(f"[NOTE] {r.slug} has the same link as {keep.slug}. If they are one job, set this one aside with "
+                      f"`uv run jobfarming status {r.slug} Discarded`: its files are kept.")
 
 
 COMMANDS = {

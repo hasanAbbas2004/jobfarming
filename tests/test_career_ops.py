@@ -4,6 +4,7 @@ The career-ops folder is a made-up sample (tests/fixtures/career-ops/), copied i
 
 import os
 import shutil
+import stat
 from datetime import date
 from pathlib import Path
 
@@ -21,6 +22,28 @@ def career_ops(tmp_path) -> Path:
     folder = tmp_path / "career-ops"
     shutil.copytree(SAMPLE, folder)
     return folder
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+BOARDS = {"ashbyhq": "scan/ashby-board.json", "greenhouse": "scan/greenhouse-board.json", "lever": "scan/lever-board.json",
+          "gem.com": "systems/gem-board.json", "breezy": "systems/breezy-board.json"}
+
+
+def answer_boards(url, *data, **limits):
+    """A saved answer for each job system's board: the import reads a board before it tracks it."""
+    name = next(name for host, name in BOARDS.items() if host in url)
+    return 200, (FIXTURES / name).read_bytes()
+
+
+def fake_boards(monkeypatch) -> None:
+    """The network boundary: every board read by the import gets a saved answer, and nothing waits."""
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", answer_boards)
+    monkeypatch.setattr("jobfarming.career_ops.time.sleep", lambda seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def boards(monkeypatch):
+    fake_boards(monkeypatch)
 
 
 @pytest.fixture
@@ -132,8 +155,8 @@ def test_a_reimport_fills_an_empty_description_from_the_jds_file_and_never_repla
 
 @pytest.mark.parametrize("notes", ["JD in jds/a.txt and jds/b.txt", "JD in jds/umbrella.pdf", "JD in jds/../../secret.txt"])
 def test_notes_naming_two_jds_files_a_pdf_or_a_file_outside_career_ops_give_no_posting_text(root, career_ops, tmp_path, notes):
-    for name in ("a.txt", "b.txt"):
-        (career_ops / "jds" / name).write_text("A posting.\n", encoding="utf-8")
+    for name in ("a.txt", "b.txt", "umbrella.pdf"):  # the PDF is text, so only its suffix rules it out
+        (career_ops / "jds" / name).write_text("%PDF-1.4 A posting.\n" if name.endswith(".pdf") else "A posting.\n", encoding="utf-8")
     (tmp_path / "secret.txt").write_text("secret\n", encoding="utf-8")
     set_cell(career_ops, "| Backfilled rejection |", f"| {notes} |")
 
@@ -658,6 +681,31 @@ def test_companies_career_ops_tracks_on_a_job_system_jobfarming_reads_are_tracke
     assert report.companies_disabled == 1
 
 
+def test_a_board_that_cant_be_read_is_left_with_why_and_the_others_are_read_once_before_they_are_tracked(root, career_ops):
+    asked, read = [], []
+
+    def opener(url, *data):
+        asked.append(url)
+        return (404, b"") if "greenhouse" in url else answer_boards(url)
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY, opener=opener, reading=read.append)
+
+    assert yaml_file(root, "companies.yaml") == [{"name": "Acme", "board": "https://jobs.ashbyhq.com/acme"}]
+    assert read == ["Acme's board", "Globex's board"]  # Acme again is Acme's board: read once
+    assert len(asked) == 2
+    [(name, why)] = [left for left in report.companies_left if left[0] == "Globex"]
+    assert why == ("its board couldn't be read, so it isn't tracked: Greenhouse has no board called `globex` (HTTP 404). Open the "
+                   "company's careers page, follow it to its list of jobs, and track it with `uv run jobfarming add-company <that link>`.")
+
+
+def test_a_reimport_reads_no_board_already_tracked(root, career_ops):
+    import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY, opener=lambda url, *data: pytest.fail(f"{url} was read again"))
+
+    assert report.companies_already_tracked == 2
+
+
 def test_a_company_already_tracked_is_left_as_it_is_and_the_file_keeps_its_comments(root, career_ops):
     (root / "data").mkdir()
     (root / "data" / "companies.yaml").write_text("# my list\n- {name: ACME Inc, board: https://jobs.ashbyhq.com/ACME}\n", encoding="utf-8")
@@ -1123,7 +1171,7 @@ def test_the_postings_career_ops_scans_had_found_are_kept_as_seen_unless_only_it
     report = import_career_ops(root, career_ops, today=TODAY)
 
     lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if not line.startswith("#")] == [  # added, and expired; not skipped_title
+    assert [line for line in lines if not line.startswith("#")] == [  # added, and expired; not skipped_title or skipped_experience
         "https://job-boards.greenhouse.io/vandelay/jobs/501", "https://jobs.lever.co/vandelay/cccc-0002"]
     assert report.seen == 2
     assert import_career_ops(root, career_ops, today=TODAY).seen == 0
@@ -1175,6 +1223,63 @@ def test_a_reimport_takes_out_of_seen_only_the_postings_career_ops_own_filters_d
         "https://jobs.lever.co/vandelay/cccc-0002"]
     assert (report.seen, report.seen_dropped) == (1, 1)
     assert import_career_ops(root, career_ops, today=TODAY).seen_dropped == 0
+
+
+@pytest.mark.parametrize("history", [
+    "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\n{added}\t2026-11-16\tlever-api\tA\tB\tadded\n"
+    "{dropped}\t2026-11-16\tlever-api\tC\tB\tskipped_title\n",
+    "url\tstatus\tfirst_seen\tportal\ttitle\tcompany\n{added}\tadded\t2026-11-16\tlever-api\tA\tB\n"
+    "{dropped}\tskipped_title\t2026-11-16\tlever-api\tC\tB\n",
+])
+def test_the_status_is_read_from_the_column_its_header_names(root, career_ops, history):
+    added, dropped = "https://jobs.lever.co/b/aaaa-0001", "https://jobs.lever.co/b/aaaa-0002"
+    (career_ops / "data" / "scan-history.tsv").write_text(history.format(added=added, dropped=dropped), encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert added in lines and dropped not in lines
+
+
+def test_a_posting_career_ops_filters_dropped_and_later_added_under_another_link_stays_seen(root, career_ops):
+    (root / "data").mkdir()
+    (root / "data" / "seen.txt").write_text(SEEN_BY_AN_OLD_IMPORT, encoding="utf-8")
+    history = career_ops / "data" / "scan-history.tsv"
+    history.write_bytes(history.read_bytes() + b"https://jobs.lever.co/vandelay/cccc-0001?gh_src=feed\t2026-11-18\tlever-api\t"
+                                               b"Sales Lead\tVandelay Industries\tadded\tNew York\t0a1b2c3d\r\n")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert "https://jobs.lever.co/vandelay/cccc-0001" in (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert report.seen_dropped == 0
+
+
+def test_a_reimport_keeps_the_users_own_line_naming_a_posting_only_career_ops_filters_dropped(root, career_ops):
+    (root / "data").mkdir()
+    old = SEEN_BY_AN_OLD_IMPORT + "https://jobs.lever.co/vandelay/cccc-0001/apply\n"  # the user's, written another way
+    (root / "data" / "seen.txt").write_text(old, encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert "https://jobs.lever.co/vandelay/cccc-0001" not in lines  # the import's own line
+    assert "https://jobs.lever.co/vandelay/cccc-0001/apply" in lines
+    assert report.seen_dropped == 1
+
+
+def test_a_read_only_seen_file_is_never_replaced_and_the_rest_imports(root, career_ops):
+    (root / "data").mkdir()
+    seen = root / "data" / "seen.txt"
+    seen.write_text(SEEN_BY_AN_OLD_IMPORT, encoding="utf-8")
+    seen.chmod(stat.S_IREAD)
+    try:
+        report = import_career_ops(root, career_ops, today=TODAY)
+
+        assert seen.read_text(encoding="utf-8") == SEEN_BY_AN_OLD_IMPORT
+        assert len(report.imported) == 5 and report.seen_dropped == 0
+        assert len(report.notes) == 1 and "(the file is read-only)" in report.notes[0]
+    finally:
+        seen.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_a_seen_file_without_the_imports_header_keeps_every_line(root, career_ops):

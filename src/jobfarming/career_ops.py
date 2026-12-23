@@ -4,7 +4,9 @@ to the pipeline. Profile facts and search settings are never taken from career-o
 
 import re
 import shutil
+import time
 from collections import Counter
+from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import date
@@ -46,7 +48,8 @@ from jobfarming.search import (
     same_job,
     track_companies,
 )
-from jobfarming.search.scan import SEEN_HEADER, seen_file
+from jobfarming.search.fetch import BoardFailure, Opener, open_board, patient, read_board
+from jobfarming.search.scan import SEEN_HEADER, load_companies, seen_file
 
 
 class CareerOpsError(Exception):
@@ -361,9 +364,11 @@ class ImportReport:
     seen_dropped: int = 0  # postings an earlier import put in data/seen.txt that only career-ops' own filters had dropped
 
 
-def import_career_ops(root: Path, path: Path, today: date | None = None) -> ImportReport:
+def import_career_ops(root: Path, path: Path, today: date | None = None, opener: Opener | None = None,
+                      wait: Callable[[float], None] | None = None, reading: Callable[[str], None] | None = None) -> ImportReport:
     """Make a job of each row in the career-ops tracker at `path` (its folder), with the posting text from the row's
-    report, and a history from its status changes."""
+    report, and a history from its status changes. Each board career-ops scans that isn't tracked yet is read first,
+    through `opener`, and `reading` is told whose ("Acme's board"), since reading many takes a while."""
     today = today or date.today()
     folder = Path(path)
     if folder.name.lower() == "data" and (folder.parent / "data" / "applications.md").is_file():
@@ -444,7 +449,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None) -> Impo
                                         not text, unknown))
     _keep_files(root, folder, reports, report)
     _seen(root, history, report)
-    _import_search(root, folder, inbox, report, today)  # after the jobs, so a posting already imported as one isn't in the pipeline too
+    _import_search(root, folder, inbox, report, today, _BoardReader(opener, wait, reading))  # after the jobs, so a posting already imported as one isn't in the pipeline too
     return report
 
 
@@ -459,10 +464,10 @@ def _noted(report: ImportReport, failed: str, file: str, error: type[Exception])
         report.notes.append(f"{failed}: {_unwritable(e, file)}")
 
 
-def _import_search(root: Path, folder: Path, inbox: str | None, report: ImportReport, today: date) -> None:
+def _import_search(root: Path, folder: Path, inbox: str | None, report: ImportReport, today: date, boards: "_BoardReader") -> None:
     """The companies career-ops scans, its search filters (reported only) and the postings waiting in its inbox."""
     portals = _portals(folder, report)
-    wanted = _companies(portals.get("tracked_companies"), report)
+    wanted = _readable(root, _companies(portals.get("tracked_companies"), report), boards, report)
     with _noted(report, "No company was brought over", "data/companies.yaml", ScanError):
         report.companies_tracked, left, already = track_companies(root, wanted)
         report.companies_already_tracked = len(already)  # from an earlier import: only counted
@@ -566,6 +571,56 @@ def _feeds(root: Path, entries, report: ImportReport) -> None:
 
 def _unwritable(error: OSError, file: str) -> str:
     return f"{file_trouble('write', file, error)} What is already saved is skipped."
+
+
+@dataclass
+class _BoardReader:
+    """Reads boards before the import tracks them, as add-company does: one request a board, pausing between two to the same
+    job system."""
+    opener: Opener | None
+    wait: Callable[[float], None] | None
+    reading: Callable[[str], None] | None
+    asked: set = field(default_factory=set)
+
+    def problem(self, name: str, link: str) -> str | None:
+        """Why the board can't be tracked, with the fix, or None when its jobs can be read."""
+        system, _ = find_board(link)
+        wait = self.wait or time.sleep
+        if system.name in self.asked:
+            wait(system.seconds_between)
+        self.asked.add(system.name)
+        if self.reading:
+            self.reading(f"{name}'s board")
+        board = read_board(link, patient(self.opener or open_board, wait), whole=False)
+        if isinstance(board, BoardFailure):  # its fix for a board already tracked doesn't apply: this one isn't
+            message, cut, _ = board.message.partition(" If it's a board you track")
+            return message.replace("use that link.", "track it with `uv run jobfarming add-company <that link>`.") if cut else message
+        if not board.count and system.empty_is_unknown:
+            return (f"{system.name} lists no jobs for `{board.name}`, and answers the same for a company it doesn't have. Check the "
+                    "name in the link; if it is right, track the company once it has a job open.")
+        return None
+
+
+def _readable(root: Path, wanted: list[tuple[str, str]], boards: _BoardReader, report: ImportReport) -> list[tuple[str, str]]:
+    """The wanted companies whose boards are tracked already or can be read now; each of the rest goes in the report with
+    why. A board already tracked isn't read again, so a re-import stays quick; one wanted twice is read once."""
+    try:
+        companies = load_companies(root, feeds=[None])  # none tracked is no problem here
+    except ScanError:
+        return wanted  # tracking them says why data/companies.yaml can't be read
+    tracked = {found[1].link.lower() for c in companies
+               if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))}
+    problems: dict[str, str | None] = {}
+    readable = []
+    for name, link in wanted:
+        board = find_board(link)[1].link.lower()
+        if board not in tracked and board not in problems:
+            problems[board] = boards.problem(name, link)
+        if problems.get(board):
+            report.companies_left.append((name, f"its board couldn't be read, so it isn't tracked: {problems[board]}"))
+        else:
+            readable.append((name, link))
+    return readable
 
 
 # The addresses of job systems' APIs career-ops keeps in `api:`, each as the board jobfarming reads.
@@ -673,9 +728,10 @@ def _scan_history(text: str) -> tuple[list[str], list[str]]:
 
 
 def _unsee(root: Path, filtered: list[str], found: list[str]) -> int:
-    """Take out of data/seen.txt the postings only career-ops' filters dropped, which an earlier import put there. Only in
-    a seen.txt the import wrote (it starts with the import's header), and only lines naming such a posting: every other
-    line, the user's own included, stays as written. Returns how many were taken out."""
+    """Take out of data/seen.txt the lines an earlier import added for postings only career-ops' filters dropped: only in
+    a seen.txt the import wrote (it starts with the import's header), and only a line written exactly as the import writes
+    such a posting's link. Every other line stays as written, the user's own included, even one naming the same posting
+    another way. Returns how many were taken out."""
     path = seen_file(root)
     if not path.is_file():
         return 0
@@ -685,9 +741,10 @@ def _unsee(root: Path, filtered: list[str], found: list[str]) -> int:
         raise ScanError(not_utf8("data/seen.txt")) from e
     if not text.startswith(SEEN_HEADER.splitlines()[0]):
         return 0
-    drop = {posting_key(link) for link in filtered} - {posting_key(link) for link in found} - {""}
+    still_found = {posting_key(link) for link in found}
+    drop = {one_line(link) for link in filtered if posting_key(link) not in still_found}  # as add_seen wrote them
     lines = text.splitlines(keepends=True)
-    kept = [line for line in lines if line.lstrip().startswith("#") or posting_key(line.strip()) not in drop]
+    kept = [line for line in lines if line.strip() not in drop]
     if len(kept) < len(lines):
         write_atomic(path, "".join(kept).encode("utf-8"))
     return len(lines) - len(kept)
@@ -823,7 +880,7 @@ def _keep_files(root: Path, folder: Path, reports: list, report: ImportReport) -
 
 def _import_career_ops(root: Path, path: str) -> int:
     try:
-        report = import_career_ops(root, Path(path))
+        report = import_career_ops(root, Path(path), reading=lambda what: print(f"Reading {what}...", flush=True))
     except CareerOpsError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:

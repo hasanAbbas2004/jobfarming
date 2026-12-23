@@ -1,4 +1,5 @@
 import re
+import stat
 from datetime import date
 
 import pytest
@@ -9,6 +10,7 @@ from jobfarming.jobs import (
     add_job,
     fill_description,
     find_job,
+    link_index,
     list_jobs,
     load_job,
     record_check,
@@ -176,6 +178,33 @@ def test_a_job_saved_with_no_posting_text_gains_it_and_text_already_there_is_nev
     assert not fill_description(pasted.folder, "The posting.\n")
     assert (empty.folder / "description.txt").read_text(encoding="utf-8") == "The posting.\n"
     assert (pasted.folder / "description.txt").read_text(encoding="utf-8") == "Pasted.\n"
+
+
+def test_a_read_only_empty_description_is_never_replaced(tmp_path):
+    empty = add_job(tmp_path, "Acme", "Engineer", "")
+    path = empty.folder / "description.txt"
+    path.chmod(stat.S_IREAD)
+    try:
+        with pytest.raises(PermissionError, match="read-only"):
+            fill_description(empty.folder, "The posting.\n")
+        assert path.read_bytes() == b""
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_add_job_with_a_link_index_reuses_the_same_job_as_without_one(tmp_path):
+    link = "https://job-boards.greenhouse.io/acme/jobs/111"
+    first = add_job(tmp_path, "Acme", "Engineer", "one\n", url=link)
+    second = add_job(tmp_path, "Acme", "Engineer, again", "two\n")
+    set_status(second.folder, "Applied")
+    (second.folder / "state.yaml").write_text((second.folder / "state.yaml").read_text(encoding="utf-8") + f"url: {link}\n",
+                                              encoding="utf-8")  # two jobs saved with one link, as before the fixes
+    assert {first.slug, second.slug} == {"acme-engineer", "acme-engineer-again"}
+
+    without = add_job(tmp_path, "Acme", "Engineer", "three\n", url=link)
+    with_index = add_job(tmp_path, "Acme", "Engineer", "three\n", url=link, links=link_index(tmp_path))
+
+    assert (with_index.folder, with_index.created) == (without.folder, False)
 
 
 def test_lever_and_ashby_postings_are_told_apart_by_their_ids(tmp_path):

@@ -1,5 +1,6 @@
 """Small helpers several modules share. It imports nothing from jobfarming, so any module may use it."""
 
+import errno
 import os
 import re
 import unicodedata
@@ -69,7 +70,10 @@ def file_trouble(doing: str, path, error: OSError | UnicodeDecodeError) -> str:
 
 
 def write_atomic(path: Path, content: bytes) -> None:
-    """Write a file whole or not at all, through a temporary file: a crash or a full disk mid-write leaves the old file as it was."""
+    """Write a file whole or not at all, through a temporary file: a crash or a full disk mid-write leaves the old file as it was.
+    A read-only file is refused (PermissionError), since replacing it would get round its being read-only."""
+    if path.exists() and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
     temp = path.with_name(f".{path.name}.tmp")
     try:
         temp.write_bytes(content)

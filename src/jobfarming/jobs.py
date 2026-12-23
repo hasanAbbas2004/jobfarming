@@ -1,5 +1,4 @@
 import difflib
-import errno
 import io
 import json
 import os
@@ -352,8 +351,6 @@ def write_yaml(path: Path, data) -> None:
     out, yaml = io.StringIO(), YAML()
     yaml.width = 1 << 30  # never fold a long value, such as a link, onto the next line
     yaml.dump(data, out)
-    if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
-        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
     write_atomic(path, out.getvalue().replace("\n", os.linesep).encode("utf-8"))
 
 
@@ -462,6 +459,7 @@ class JobSummary:
     changed: str | None  # the day the status last changed, or the job was added
     problem: str | None = None  # why the job's state file can't be read, with the fix
     score: float | None = None  # the score out of 5 career-ops gave it, for a job imported from there
+    url: str | None = None  # the link to its posting, as saved
 
 
 def _move_trailing_comment(old, new: CommentedMap) -> None:
@@ -505,7 +503,8 @@ def list_jobs(root: Path) -> list[JobSummary]:
         changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
         score = state.get(CAREER_OPS_SCORE)
         score = float(score) if is_number(score) else None
-        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed, score=score))
+        url = state["url"] if isinstance(state.get("url"), str) and state["url"].strip() else None
+        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed, score=score, url=url))
     return rows
 
 

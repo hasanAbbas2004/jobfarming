@@ -720,9 +720,9 @@ def test_status_by_job_name_takes_the_note_from_a_file_and_jobs_lists_it(tmp_pat
 
     assert main(["jobs"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["Job", "Verdict", "Status", "Changed"]
-    assert lines[1].split()[0] == "canonical-junior-project-manager"
-    assert lines[1].split()[-3:-1] == ["-", "Interview"]
+    assert lines[0].split() == ["Verdict", "Status", "Changed", "Job"]
+    assert lines[1].split()[-1] == "canonical-junior-project-manager"
+    assert lines[1].split()[:2] == ["-", "Interview"]
 
 
 def test_status_takes_the_start_of_a_jobs_name(tmp_path, monkeypatch, capsys):
@@ -762,7 +762,7 @@ def test_jobs_says_how_to_start_with_none_and_flags_a_job_it_cant_read(tmp_path,
     (broken / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
     assert main(["jobs"]) == 1
     out = capsys.readouterr().out
-    assert out.splitlines()[1].startswith("canonical-junior-project-manager")
+    assert out.splitlines()[1].endswith("  canonical-junior-project-manager")
     assert "\n[FAIL] umbrella-chemist: " in out
     assert "isn't valid YAML at line" in out and "Your documents in the folder are fine." in out
     assert "delete" not in out.lower()  # the folder holds the CV, the letter and the history
@@ -776,11 +776,11 @@ def test_jobs_shows_the_verdict_as_it_was_checked_by_fit_not_as_fit_json_was_edi
     capsys.readouterr()
 
     assert main(["jobs"]) == 0
-    assert capsys.readouterr().out.splitlines()[1].split()[-3:-1] == ["Maybe", "Evaluated"]
+    assert capsys.readouterr().out.splitlines()[1].split()[:2] == ["Maybe", "Evaluated"]
     assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
     capsys.readouterr()
     assert main(["jobs"]) == 0
-    assert capsys.readouterr().out.splitlines()[1].split()[-3:-1] == ["Go", "Evaluated"]
+    assert capsys.readouterr().out.splitlines()[1].split()[:2] == ["Go", "Evaluated"]
 
 
 @pytest.mark.parametrize("given", [".", "", "data", "data/jobs/", "..", "elsewhere"])
@@ -861,10 +861,55 @@ def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_each_job_on
 
     assert main(["jobs"]) == 0
     assert capsys.readouterr().out == (
-        "Job                                                            Verdict           Status  Changed\n"
-        "globex-senior-staff-software-engineer-payments-infrastructure  -                 -       2026-12-01\n"
-        "initech-developer                                              4.0/5 career-ops  -       2026-12-09\n"
+        "Verdict           Status  Changed     Job\n"
+        "-                 -       2026-12-01  globex-senior-staff-software-engineer-payments-infrastructure\n"
+        "4.0/5 career-ops  -       2026-12-09  initech-developer\n"
     )
+
+
+def test_jobs_stays_within_100_columns_and_puts_a_name_too_long_for_its_row_on_a_line_of_its_own(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    job = add_job(root, "Initech", "Developer", "text\n", today=date(2026, 12, 9))
+    (job.folder / "state.yaml").write_text((job.folder / "state.yaml").read_text(encoding="utf-8") + "career_ops_score: 4\n",
+                                           encoding="utf-8")
+    long = add_job(root, "Globex Corporation International", "Senior Staff Software Engineer, Payments Platform",
+                   "text\n", today=date(2026, 12, 1))
+    main(["status", long.slug, "Assessment"])
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    today = date.today().isoformat()
+    out = capsys.readouterr().out
+    assert out == (
+        "Verdict           Status      Changed     Job\n"
+        f"-                 Assessment  {today}\n"
+        f"  {long.slug}\n"
+        "4.0/5 career-ops  -           2026-12-09  initech-developer\n"
+    )
+    assert len(long.slug) > 70 and max(len(line) for line in out.splitlines()) <= 100
+
+
+def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    link = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+    kept = saved_job(root, url=link)
+    main(["status", "canonical-junior-project-manager", "Applied"])
+    extra = add_job(root, "Canonical", "Junior PM", "text\n").folder  # saved before the fixes, with the same link
+    (extra / "state.yaml").write_text((extra / "state.yaml").read_text(encoding="utf-8") + f"url: {link}?gh_src=x\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()}
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    out = capsys.readouterr().out.splitlines()
+
+    assert out[-1] == (f"[NOTE] {extra.name} has the same link as {kept.name}. If they are one job, set this one aside with "
+                       f"`uv run jobfarming status {extra.name} Discarded`: its files are kept.")
+    assert len(out) == 4
+    assert {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()} == before
 
 
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
@@ -880,9 +925,9 @@ def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_
     assert main(["jobs"]) == 0
     today = date.today().isoformat()
     assert capsys.readouterr().out == (
-        "Job                    Verdict  Status   Changed\n"
-        "globex-corporation-qa  -        -        2026-12-01\n"
-        f"initech-developer      -        Applied  {today}\n"
+        "Verdict  Status   Changed     Job\n"
+        "-        -        2026-12-01  globex-corporation-qa\n"
+        f"-        Applied  {today}  initech-developer\n"
     )
 
 
@@ -1277,7 +1322,7 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
     assert out[-1] == "Imported 5 applications from career-ops."
 
     assert main(["jobs"]) == 0
-    listed = {line.split()[0]: line.split()[-2] for line in capsys.readouterr().out.splitlines()[1:]}
+    listed = {line.split()[-1]: line.split()[-3] for line in capsys.readouterr().out.splitlines()[1:]}
     assert listed == {"acme-backend-engineer": "Applied", "globex-data-engineer": "Discarded",
                       "hooli-product-manager": "Evaluated", "initech-platform-engineer": "Interview",
                       "umbrella-ml-engineer": "Rejected"}
@@ -2066,13 +2111,14 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
 
 
 def test_importing_again_counts_the_companies_already_tracked_instead_of_listing_each(tmp_path, monkeypatch, capsys):
-    from test_career_ops import with_search
+    from test_career_ops import fake_boards, with_search
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
     with_search(source)
     (tmp_path / "repo").mkdir()
     repo(tmp_path / "repo", monkeypatch)
+    fake_boards(monkeypatch)
     assert main(["import-career-ops", str(source)]) == 0
     capsys.readouterr()
 
@@ -2084,17 +2130,19 @@ def test_importing_again_counts_the_companies_already_tracked_instead_of_listing
 
 
 def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
-    from test_career_ops import with_search
+    from test_career_ops import fake_boards, with_search
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
     with_search(source)
     (tmp_path / "repo").mkdir()
     repo(tmp_path / "repo", monkeypatch)
+    fake_boards(monkeypatch)
     capsys.readouterr()
 
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ["Reading Acme's board...", "Reading Globex's board..."]  # before tracking them, as add-company does
     assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
     assert "[LEFT] Acme again: the same board as Acme" in out
     assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
@@ -2206,7 +2254,9 @@ def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(t
 
 
 def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkeypatch, capsys):
-    from test_career_ops import PORTALS, with_search
+    from test_career_ops import PORTALS, fake_boards, with_search
+
+    fake_boards(monkeypatch)
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
