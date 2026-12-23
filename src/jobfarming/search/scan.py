@@ -94,23 +94,28 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     opener = patient(opener, wait)
 
     def throttled(url: str, *data: bytes) -> tuple[int, bytes]:
+        _not_given_up()
         host = urlsplit(url).hostname or ""
         domain = ".".join(host.split(".")[-2:])  # the job system: some give each company a host of its own
         with guard:
             turn = turns.setdefault(domain, threading.Lock())
-        # A request still under way after BOARD_DEADLINE_SECONDS was given up on (see _read_by_deadline): the next goes ahead.
-        while not (mine := turn.acquire(timeout=0.2)):
-            if time.monotonic() - since.get(domain, time.monotonic()) >= BOARD_DEADLINE_SECONDS:
-                break
+        # A request still under way after BOARD_DEADLINE_SECONDS was given up on (see _read_by_deadline): it keeps the old
+        # lock, and the requests after it take turns on a new one.
+        while not turn.acquire(timeout=0.2):
+            _not_given_up()
+            with guard:
+                if turns[domain] is turn and time.monotonic() - since.get(domain, time.monotonic()) >= BOARD_DEADLINE_SECONDS:
+                    turns[domain] = threading.Lock()
+                turn = turns[domain]
         since[domain] = time.monotonic()
         try:
             if domain in asked:
                 wait(next((system.seconds_between for system in SYSTEMS if system.owns(host)), JobSystem.seconds_between))
             asked.add(domain)
+            _not_given_up()
             return opener(url, *data)
         finally:
-            if mine:
-                turn.release()
+            turn.release()
 
     return throttled
 
@@ -170,19 +175,33 @@ def _read_in_turn(group: list, slot: threading.Semaphore, stop: threading.Event)
         _read_by_deadline(read, future, stop)
 
 
+_reading = threading.local()  # on a read's own thread: when it is given up on, and the scan's stop
+
+
+class GivenUp(OSError):
+    """A read past its deadline, or of a scan that stopped, asks for nothing more."""
+
+
+def _not_given_up() -> None:
+    stop, deadline = getattr(_reading, "stop", None), getattr(_reading, "deadline", None)
+    if (stop is not None and stop.is_set()) or (deadline is not None and time.monotonic() >= deadline):
+        raise GivenUp("the scan gave up on this board")
+
+
 def _read_by_deadline(read: Callable[[], object], future: Future, stop: threading.Event) -> None:
     """Give the future the read's answer, or what it raised; a BoardFailure if it takes longer than BOARD_DEADLINE_SECONDS.
     The read runs on its own daemon thread, left behind when it is too slow, so the boards after it are read all the same."""
     inner: Future = Future()
+    deadline = time.monotonic() + BOARD_DEADLINE_SECONDS
 
     def run() -> None:
+        _reading.stop, _reading.deadline = stop, deadline  # a request it makes after either raises GivenUp
         try:
             inner.set_result(read())
         except BaseException as e:  # noqa: BLE001 - given to the scan, which raises it
             inner.set_exception(e)
 
     threading.Thread(target=run, daemon=True).start()
-    deadline = time.monotonic() + BOARD_DEADLINE_SECONDS
     while not wait_for([inner], timeout=0.2).done:
         if stop.is_set() or time.monotonic() >= deadline:
             minutes = BOARD_DEADLINE_SECONDS / 60

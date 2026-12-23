@@ -1714,3 +1714,29 @@ def test_the_entry_of_a_saved_job_whose_link_has_tracking_parameters_is_checked_
     assert pipeline(root)[0]["filter"] == now
     assert report.added == [] and report.rechecked == []
 
+
+def test_after_a_board_is_given_up_on_the_next_board_of_its_job_system_is_read_in_full(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.BOARD_DEADLINE_SECONDS", 0.5)
+    root = tracked(tmp_path, "- {name: Stuck, board: https://jobs.smartrecruiters.com/Stuck1}\n"
+                             "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")
+    never, asked_stuck = threading.Event(), []
+
+    def opener(url):
+        if "Stuck1" in url:
+            asked_stuck.append(url)
+            never.wait(5)
+            return 200, json.dumps({"totalFound": 200, "content": [{"id": str(n), "name": f"Stuck {n}"} for n in range(100)]}).encode()
+        offset = int(url.rpartition("=")[2])
+        jobs = [{"id": str(n), "name": f"Dev {n}"} for n in range(offset, min(offset + 100, 150))]
+        return 200, json.dumps({"totalFound": 150, "content": jobs}).encode()
+
+    try:
+        report = scan(root, opener, wait=lambda s: None, today=TODAY)
+        never.set()  # the stuck read now answers: it is given up on, so it asks for no second page
+        threading.Event().wait(0.3)
+    finally:
+        never.set()
+
+    assert [name for name, _ in report.failed] == ["Stuck"] and report.read == 1 and len(report.added) == 150
+    assert len(asked_stuck) == 1
+
