@@ -1808,6 +1808,9 @@ def test_after_a_board_stalls_the_other_boards_on_its_job_system_are_still_read(
     ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 40\n",  # found 7 days before TODAY
      ("skipped", "The posting was 50 days old when found; your limit is 40.")),
     ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 60\n", ("passed", None)),
+    ("The job asks for 4+ years of experience; your limit is 3.", "max_years_required: 4\n", ("passed", None)),  # at the limit
+    ("The job asks for 4+ years of experience; your limit is 2.", "max_years_required: 3.0\n",
+     ("skipped", "The job asks for 4+ years of experience; your limit is 3.")),
 ])
 def test_a_skip_only_a_postings_text_could_tell_is_restated_with_todays_limit(tmp_path, reason, prefs, now):
     root = tracked(tmp_path, GLOBEX, prefs)
@@ -1823,6 +1826,7 @@ def test_a_skip_only_a_postings_text_could_tell_is_restated_with_todays_limit(tm
     ("2026-11-27", "max_posting_age_days: 40\n", ("skipped", "The posting was 25 days old when found; your limit is 40.")),  # 25 + 20 days
     ("2026-11-27", "max_posting_age_days: 50\n", ("passed", None)),
     (None, "max_posting_age_days: 50\n", ("skipped", "The posting is 25 days old; your limit is 30.")),  # no day it was found: kept
+    ("2027-01-05", "max_posting_age_days: 20\n", ("skipped", "The posting was 25 days old when found; your limit is 20.")),  # found "after" today
 ])
 def test_a_postings_age_is_judged_as_it_is_today(tmp_path, found, prefs, now):
     root = tracked(tmp_path, GLOBEX, prefs)
@@ -1891,4 +1895,17 @@ def test_a_board_given_up_on_while_its_job_system_is_busy_asks_no_more(tmp_path,
     threading.Event().wait(0.6)  # time for the read given up on to ask again, if it would
 
     assert [name for name, _ in report.failed] == ["Globex"] and len(asked) <= 2
+
+
+@pytest.mark.parametrize("comment", ["", "  # mine\n"])  # read as plain lines, and by ruamel for an entry with a comment
+def test_an_anchor_on_a_users_own_field_or_in_a_block_of_notes_is_kept(tmp_path, comment):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(closed_entry(2, comment + "  mine: &keep this\n  notes: |\n    url: &x y\n") + closed_entry(3), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    text = path.read_text(encoding="utf-8")
+    assert "  mine: &keep this\n" in text and "    url: &x y\n" in text
+    assert pipeline(root)[0]["notes"] == "url: &x y\n"
 
