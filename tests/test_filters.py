@@ -672,6 +672,8 @@ def test_a_description_counts_as_saying_where_the_job_is_based_only_when_it_name
     ("Remote - Anywhere", False),
     ("Anywhere in Pakistan", False),  # the place is yours
     ("Global", False),
+    ("Remote (across the US)", True),
+    ("Global (in the US)", True),
 ])
 def test_a_region_word_like_anywhere_counts_only_when_no_place_follows_it(location, ruled_out):
     from jobfarming.search.filters import passes_filters
@@ -714,6 +716,11 @@ def test_a_job_saved_from_a_feed_in_the_older_format_has_its_location_statements
     ("Product Manager - EMEA", False),  # a region of yours
     ("AI Engineer - Platform", False),  # not a place
     ("Senior AI Engineer", False),
+    ("Product Manager - US", True),
+    ("PM (Remote from Brazil only)", True),
+    ("Join us as Product Manager", False),
+    ("Product Manager - MENUS", False),
+    ("Engineer-EU", True),  # a hyphen without spaces
 ])
 def test_a_region_named_in_the_title_counts_as_the_postings_location(role, ruled_out):
     from jobfarming.search.filters import passes_filters
@@ -737,7 +744,7 @@ def test_a_region_named_in_the_title_is_checked_against_blocked_locations():
     ("US Payroll Specialist", "Remote", {"remote_regions": ["Pakistan"], "only_remote_regions": True}, None),  # a code, not where
     ("Head of UK Sales", None, {"remote_regions": ["Pakistan"], "only_remote_regions": True}, None),
     ("Engineer - EU", "Berlin", {"blocked_locations": ["Berlin"]}, ("blocked_locations", "Berlin")),
-    ("Engineer | APAC", "Remote", {"remote_regions": ["Pakistan"], "only_remote_regions": True}, ("remote_regions", "Remote")),
+    ("Engineer | APAC", "Remote", {"remote_regions": ["Pakistan"], "only_remote_regions": True}, ("remote_regions", "APAC")),
     ("Engineer (EMEA)", None, {"remote_regions": ["Pakistan"], "only_remote_regions": True}, ("remote_regions", "EMEA")),
 ])
 def test_a_region_code_counts_only_at_the_end_of_a_title_or_in_brackets_and_stays_out_of_the_quoted_location(role, location, prefs, says):
@@ -768,3 +775,59 @@ def test_a_saved_job_with_a_link_that_isnt_one_is_checked_without_failing():
     _, hits = passes_filters(job, preferences(remote_regions=["EMEA"], only_remote_regions=True))
 
     assert hits == []
+
+
+def test_a_reason_for_a_region_in_the_title_says_it_is_the_titles():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Typeform", "role": "Engineer (EMEA)", "description": "", "location": "Remote"}
+
+    _, remote = passes_filters(job, preferences(remote_regions=["Pakistan"], only_remote_regions=True))
+    _, blocked = passes_filters({**job, "location": None}, preferences(blocked_locations=["EMEA"]))
+
+    assert [h.reason for h in remote + blocked] == ["The title names EMEA, none of your remote regions.",
+                                                    "The title names EMEA, one of your blocked locations."]
+
+
+@pytest.mark.parametrize("role, location, regions, ruled_out", [
+    ("Product Manager - US", None, ["United States"], False),
+    ("PM - EU", None, ["Europe"], False),
+    ("PM (Remote, US)", None, ["USA"], False),
+    ("Product Manager", "Remote - US", ["United States"], False),
+    ("Product Manager", "Remote - United Kingdom", ["UK"], False),
+    ("PM - US", None, ["Europe"], True),  # another area
+    ("PM - EMEA", None, ["Europe"], True),  # a wider one: no containment
+])
+def test_a_region_code_in_the_title_matches_the_region_it_stands_for(role, location, regions, ruled_out):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Typeform", "role": role, "description": "", "location": location}
+
+    _, hits = passes_filters(job, preferences(remote_regions=regions, only_remote_regions=True))
+
+    assert [h.preference for h in hits] == (["remote_regions"] if ruled_out else [])
+
+
+def test_a_region_code_of_yours_is_not_read_in_ordinary_lowercase_words():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Remote",
+           "description": "Come and work with us, Canada only."}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["United States"], blocked_location_phrases=["Canada only"]))
+
+    assert [h.job_says for h in hits] == ["Canada only"]  # "us" there isn't the US
+
+
+@pytest.mark.parametrize("url, location, description, says", [
+    ("https://weworkremotely.com/remote-jobs/globex-pm", "Remote - EMEA", "About us.\n\nRemote, Germany\n", ["Remote, Germany"]),
+    ("https://job-boards.greenhouse.io/globex/jobs/1", "Remote - EMEA", "About us.\n\nRemote, Germany\n", []),
+    ("https://job-boards.greenhouse.io/globex/jobs/1", "Anywhere in the World", "About us.\n\nRemote, Germany\n", ["Remote, Germany"]),
+    (None, "Remote - EMEA", "Location (as Remotive gives it, often too broad): Remote - EMEA\n\nAbout us.\n\nRemote, Germany\n",
+     ["Remote, Germany"]),
+])
+def test_a_feeds_location_naming_your_region_does_not_vouch_for_a_description_that_says_otherwise(url, location, description, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": location, "description": description,
+           **({"url": url} if url else {})}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["EMEA", "Anywhere"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == says

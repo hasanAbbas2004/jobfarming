@@ -12,6 +12,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from jobfarming.basics import iso_day, whole_words
@@ -380,6 +381,11 @@ REASONS = {
 }
 
 
+# The reasons for a place only the title names ("Engineer (EMEA)"): it isn't the posting's location.
+TITLE_REASONS = {"remote_regions": "The title names {said}, none of your remote regions.",
+                 "blocked_locations": "The title names {place}, one of your blocked locations."}
+
+
 def filter_result(hits: list[FilterHit]) -> tuple[str, str | None]:
     """A posting as the pipeline lists it, `passed` or `skipped` (a scan skips every hit), and why it was skipped."""
     return "skipped" if hits else "passed", " ".join(h.reason for h in hits) or None
@@ -405,10 +411,10 @@ SCAN_REASONS = {"long_title": f"The title is over {TITLE_CHARACTERS} characters:
                 "unlisted_age": "Found more than {limit} days ago, and no board or feed a scan reads lists it now."}
 # A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
 OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *(t for _, t in _EARLIER_REASONS),
-                                                                                    *SCAN_REASONS.values()])
+                                                                                    *SCAN_REASONS.values(), *TITLE_REASONS.values()])
                         + f"|{re.escape(SAVED_ROLE)}", re.DOTALL)
 _EACH_REASON = [(key, re.compile(_as_pattern(template) + r"(?= |$)", re.DOTALL))
-                for key, template in [*REASONS.items(), *_EARLIER_REASONS, *SCAN_REASONS.items(), ("saved_role", SAVED_ROLE)]]
+                for key, template in [*REASONS.items(), *TITLE_REASONS.items(), *_EARLIER_REASONS, *SCAN_REASONS.items(), ("saved_role", SAVED_ROLE)]]
 
 
 def reasons_in(reason: str) -> list[tuple[str, str]] | None:
@@ -509,7 +515,7 @@ def _location_lines(job: dict) -> list[str]:
 # Platform" name none.
 _CODE = r"\b(?:EU|EMEA|LATAM|APAC|APJ|AMER|AMERICAS|NAM|US|USA|UK|ANZ|MENA|DACH|CEE|CET)\b"
 _CODES = rf"(?:Remote\s*[-–,:]?\s*)?({_CODE}(?:\s*[/&,]\s*{_CODE})*)"
-_TITLE_REGION = re.compile(rf"(?:\s[-–—|]\s*|\s*,\s*|\s*\|\s*){_CODES}\s*$|\(\s*{_CODES}(?:\s+only)?\s*\)")
+_TITLE_REGION = re.compile(rf"(?:\s*[-–—|,]\s*){_CODES}\s*$|\(\s*{_CODES}(?:\s+only)?\s*\)")
 _TITLE_PLACE = re.compile(r"\([^()]*?\b(?:in|from)\s+([A-Z][\w.]*(?: [A-Z][\w.]*){0,2})(?:\s+only)?\s*\)")
 
 
@@ -526,9 +532,37 @@ _ANYWHERE = {"anywhere", "worldwide", "global", "globally", "everywhere", "inter
 _PLACE_AFTER = re.compile(r"\s*\(?\s*(?:in|within|from|across)\s+(?:the\s+)?([A-Z][\w.]*)")
 
 
+# Names of one area: a region in the filter is named by any of its group ("US" for United States). The same area only: a
+# wider one doesn't hold a narrower one (EMEA isn't Europe). A short code counts only in capitals: "us" is a word.
+_SAME_AREA = [("US", "USA", "U.S.", "U.S.A.", "United States", "United States of America"),
+              ("UK", "U.K.", "GB", "United Kingdom", "Great Britain"),
+              ("EU", "Europe", "European Union"),
+              ("APAC", "Asia Pacific", "Asia-Pacific"),
+              ("LATAM", "Latin America"),
+              ("EMEA", "Europe, Middle East and Africa"),
+              ("AMER", "AMERICAS", "Americas"),
+              ("ANZ", "Australia and New Zealand"),
+              ("MENA", "Middle East and North Africa"),
+              ("DACH", "DACH region")]
+
+
+@lru_cache(maxsize=1024)  # called for each term on each place of each posting
+def _patterns(term: str) -> tuple[re.Pattern, ...]:
+    """The patterns that name the term: its own words in any case, and the other names of its area (see _SAME_AREA)."""
+    key = " ".join(term.casefold().split())
+    group = next((g for g in _SAME_AREA if key in {" ".join(n.casefold().split()) for n in g}), ())
+    others = [n for n in group if " ".join(n.casefold().split()) != key]
+    return (re.compile(_term(term), re.I), *(re.compile(_term(n), 0 if n.replace(".", "").isupper() else re.I) for n in others))
+
+
 def _named(terms: list[str], text: str) -> str | None:
-    """The first of the terms the text names, as written in the filter."""
-    return next((t for t in terms if t.strip() and any(_counts(t, text, m) for m in re.finditer(_term(t), text, re.I))), None)
+    """The first of the terms the text names, as written in the filter: in its own words first, then by another name of its area."""
+    for own in (True, False):
+        for t in terms:
+            patterns = _patterns(t) if t.strip() else []
+            if any(_counts(t, text, m) for p in (patterns[:1] if own else patterns[1:]) for m in p.finditer(text)):
+                return t
+    return None
 
 
 def _counts(term: str, text: str, match: re.Match) -> bool:
@@ -545,10 +579,14 @@ def _blocked_location(lines: list[str], title: list[str], preferences) -> Filter
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
     if not preferences.blocked_locations or any(_named(preferences.remote_regions, p) for p in [*places, *title]):
         return None
-    for pieces, said in ((places, "; ".join(lines)), (title, "; ".join(title))):  # the title's on its own: it adds a place
-        named = [_named(preferences.blocked_locations, p) for p in pieces]
-        if pieces and (all(named) if pieces is places else any(named)):
-            return _hit("blocked_locations", said, False, said=quoted(said), place=next(n for n in named if n).strip())
+    named = [_named(preferences.blocked_locations, p) for p in places]
+    if places and all(named):
+        said = "; ".join(lines)
+        return _hit("blocked_locations", said, False, said=quoted(said), place=named[0].strip())
+    named = [n for n in (_named(preferences.blocked_locations, p) for p in title) if n]  # the title's on its own: it adds a place
+    if named:
+        said = "; ".join(title)
+        return FilterHit("blocked_locations", said, TITLE_REASONS["blocked_locations"].format(place=named[0].strip()), False)
     return None
 
 
@@ -567,10 +605,15 @@ def _outside_regions(lines: list[str], title: list[str], preferences) -> FilterH
     regions = [r for r in preferences.remote_regions if r.strip()]
     if not preferences.only_remote_regions or not regions:
         return None
-    places = [place for line in lines for place in _PLACES.split(line) if place.strip()] + title
-    if any(_named(regions, p) for p in places) or not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):
+    places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
+    if any(_named(regions, p) for p in places + title):
         return None
-    said = "; ".join(lines) or "; ".join(title)
+    if not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):  # the location names no place
+        if not title:
+            return None
+        said = "; ".join(title)
+        return FilterHit("remote_regions", said, TITLE_REASONS["remote_regions"].format(said=quoted(said)), False)
+    said = "; ".join(lines)
     return _hit("remote_regions", said, False, said=quoted(said))
 
 

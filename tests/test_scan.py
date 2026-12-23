@@ -1501,17 +1501,17 @@ def test_a_large_board_tells_how_many_postings_it_has_checked_every_thousand(tmp
 
 
 def test_a_board_slow_to_answer_tells_it_is_still_being_read(tmp_path, monkeypatch):
-    monkeypatch.setattr("jobfarming.search.scan.PROGRESS_SECONDS", 0.05)
+    monkeypatch.setattr("jobfarming.search.scan.PROGRESS_SECONDS", 0.1)
     root = tracked(tmp_path, GLOBEX)
     told = []
 
     def slow(url: str) -> tuple[int, bytes]:
-        threading.Event().wait(0.3)
+        threading.Event().wait(0.35)
         return globex_board((1, "Engineer", "Lisbon"))
 
     scan(root, slow, wait=lambda s: None, today=TODAY, progress=told.append)
 
-    assert told and all(re.fullmatch(r"still reading, \d+ s so far", line) for line in told)
+    assert 2 <= len(told) <= 3 and all(re.fullmatch(r"still reading, \d+ s so far", line) for line in told)
 
 
 def test_an_alias_used_as_a_whole_entry_whose_anchor_is_gone_is_reported(tmp_path):
@@ -1595,3 +1595,108 @@ def test_a_board_that_takes_longer_than_the_deadline_fails_and_the_scan_goes_on(
     assert len(report.failed) == 1, report.failed
     assert [name for name, _ in report.failed] == ["Globex"] and "run the scan again later" in report.failed[0][1]
     assert report.read == 1
+
+
+def old_entry(url: str, found: str = "2026-10-01", via: str | None = None, reason: str | None = None) -> str:
+    return (f"- url: {url}\n  company: Hooli\n  role: Product Manager\n  found: '{found}'\n"
+            + (f"  filter: skipped\n  reason: '{reason}'\n" if reason else "  filter: passed\n") + (f"  via: {via}\n" if via else ""))
+
+
+def test_a_posting_on_a_board_read_only_in_part_is_not_skipped_as_too_old(tmp_path):
+    root = tracked(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n", "max_posting_age_days: 30\n")
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://jobs.smartrecruiters.com/Globex1/999"), encoding="utf-8")
+
+    def opener(url):
+        if int(url.rpartition("=")[2]) >= 100:
+            return 503, b""
+        return 200, json.dumps({"totalFound": 300, "content": [{"id": str(n), "name": f"Dev {n}"} for n in range(100)]}).encode()
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+
+    assert report.partial and pipeline(root)[0]["filter"] == "passed"
+
+
+def test_a_posting_from_a_feed_that_failed_is_not_skipped_as_too_old(tmp_path):
+    root = tracked(tmp_path, "[]\n", "max_posting_age_days: 30\n")
+    (root / "data" / "feeds.yaml").write_text("- remoteok\n", encoding="utf-8")
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://remoteok.com/remote-jobs/hooli-1", via="RemoteOK"), encoding="utf-8")
+
+    scan(root, answering((503, b"")), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["filter"] == "passed"
+
+
+def test_a_posting_of_a_board_tracked_in_other_spelling_that_failed_is_not_skipped_as_too_old(tmp_path):
+    root = tracked(tmp_path, "- {name: Globex, board: https://job-boards.greenhouse.io/Globex/}\n", "max_posting_age_days: 30\n")
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://job-boards.greenhouse.io/globex/jobs/9"), encoding="utf-8")
+
+    scan(root, answering((503, b"")), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["filter"] == "passed"
+
+
+@pytest.mark.parametrize("found, skipped", [("2026-11-17", False), ("2026-11-16", True)])  # 30 and 31 days before TODAY
+def test_a_posting_found_exactly_your_limit_ago_is_not_too_old(tmp_path, found, skipped):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\n")
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://startup.jobs/hooli-1", found=found), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["filter"] == ("skipped" if skipped else "passed")
+
+
+def test_a_posting_already_skipped_for_its_age_keeps_that_reason_alone(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\n")
+    reason = "The posting is 50 days old; your limit is 30."
+    (root / "data" / "pipeline.yaml").write_text(old_entry("https://startup.jobs/hooli-1", reason=reason), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["reason"] == reason
+
+
+def test_the_entry_of_a_saved_job_that_passes_stays_passed(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((9, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+    add_job(root, "Globex", "Backend Engineer", "Saved.\n", url="https://job-boards.greenhouse.io/globex/jobs/9")
+
+    report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e.get("reason")) for e in pipeline(root)] == [("passed", None)] and report.rechecked == []
+
+
+@pytest.mark.parametrize("length, skipped", [(120, False), (121, True)])
+def test_a_title_of_up_to_120_characters_is_a_title(tmp_path, length, skipped):
+    root = tracked(tmp_path, GLOBEX)
+
+    scan(root, answering(globex_board((1, "E" * length, "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["filter"] == ("skipped" if skipped else "passed")
+
+
+def test_a_passed_entry_with_a_title_too_long_is_skipped_on_the_next_scan(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(open_entry(5).replace("Role 5", "R" * 130), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert (pipeline(root)[0]["filter"], pipeline(root)[0]["reason"]) == ("skipped", "The title is over 120 characters: not a job title.")
+
+
+def test_a_pipeline_another_program_holds_for_a_moment_is_still_written(tmp_path, monkeypatch):
+    import os
+    root = tracked(tmp_path, GLOBEX)
+    real, refused = os.replace, []
+
+    def replace(src, dst):
+        if len(refused) < 5:
+            refused.append(dst)
+            raise PermissionError(13, "the file is open in another program", str(dst))
+        return real(src, dst)
+
+    monkeypatch.setattr("jobfarming.basics.os.replace", replace)
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert len(refused) == 5 and [e["url"][-1] for e in pipeline(root)] == ["1"]
+
