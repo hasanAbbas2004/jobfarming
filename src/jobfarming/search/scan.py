@@ -38,7 +38,7 @@ from jobfarming.search.filters import (
     short_reason,
 )
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
-from jobfarming.search.pipeline import NotPlain, Pipeline, split_entries
+from jobfarming.search.pipeline import NotPlain, Pipeline, split_entries, unalias
 
 
 def _key(url) -> str:
@@ -312,8 +312,11 @@ def _load_pipeline(path: Path) -> Pipeline:
     except NotPlain:
         pass
     _no_lost_anchor(text)
+    text, aliased = unalias(text)  # written out in full: ruamel would write them back as they were
     entries = _read_list(text.replace("\r\n", "\n"), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
-    return Pipeline.whole(CommentedSeq() if entries is None else entries)
+    pipe = Pipeline.whole(CommentedSeq() if entries is None else entries)
+    pipe.aliased = aliased
+    return pipe
 
 
 _ALIAS_MEANS = {"closed": "the day it was closed", "found": "the day it was found"}

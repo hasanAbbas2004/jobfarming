@@ -1346,6 +1346,21 @@ def test_a_scan_saves_a_boards_link_without_its_tracking_parameters(tmp_path):
     assert [e["url"] for e in pipeline(root)] == ["https://job-boards.greenhouse.io/globex/jobs/1"]
 
 
+@pytest.mark.parametrize("start", ["", "---\n"])  # read entry by entry, and read whole through ruamel
+def test_an_alias_under_a_comment_line_is_written_out_in_full_even_when_nothing_else_changed(tmp_path, start):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    text = start + (closed_entry(2).replace("closed: 2026-11-01", "closed: &id001 2026-12-10") + "# my note\n"
+            + closed_entry(3).replace("closed: 2026-11-01", "closed: *id001") + closed_entry(4).replace("closed: 2026-11-01", "closed: *id001"))
+    path.write_bytes(text.replace("\n", "\r\n").encode())
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    written = path.read_bytes().decode()
+    assert "*id001" not in written and "&id001" not in written and "# my note" in written and "\r\n" in written
+    assert [e["closed"] for e in pipeline(root)[:3]] == [date(2026, 12, 10)] * 3
+
+
 def test_an_alias_the_pipeline_never_defined_is_reported_with_its_file(tmp_path):
     root = tracked(tmp_path, GLOBEX)
     (root / "data" / "pipeline.yaml").write_text(open_entry(2) + "  closed: *nope\n", encoding="utf-8")

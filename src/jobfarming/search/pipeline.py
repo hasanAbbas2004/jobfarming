@@ -107,6 +107,7 @@ class _Chunk:
     snapshot: object  # the entry as read, to tell whether it changed
     commented: bool  # a comment is in it, or right above it
     seq: CommentedSeq | None = None  # read through ruamel: the one-entry list that holds its comments
+    unaliased: bool = False  # its text had an anchor or alias, written out (see unalias): the file is written again
 
 
 class NotPlain(Exception):
@@ -121,7 +122,7 @@ class Pipeline:
         self._chunks = {id(c.entry): c for c in chunks}
         self._tail, self._newline, self._whole = tail, newline, whole
         # An entry read with an anchor or alias (`&id001`, `*id001`) is written out in full on the next write, which is due now.
-        self.aliased = any(c.snapshot is None and c.seq is None and isinstance(c.entry, dict) for c in chunks)
+        self.aliased = any((c.snapshot is None and c.seq is None and isinstance(c.entry, dict)) or c.unaliased for c in chunks)
 
     @classmethod
     def read(cls, text: str) -> "Pipeline":
@@ -216,6 +217,30 @@ def _give_back(groups: list, waiting: list[str]) -> list[str]:
     return waiting[under:]
 
 
+_ALIASED_LINE = re.compile(r"^([ \t]*(?:-[ \t]+)?[\w-]+:[ \t]+)([&*])([A-Za-z0-9_-]+)(?:[ \t]+([^\r\n]*?))?([ \t]*\r?)$", re.M)
+
+
+def unalias(text: str, anchors: dict | None = None) -> tuple[str, bool]:
+    """The text with each `key: &id001 value` written `key: value`, and each `key: *id001` with the value the anchor gave,
+    as plain lines hold it (earlier scans wrote one closing day so, and ruamel can't read an alias apart from its anchor);
+    and whether any was. `anchors` carries them from one entry's text to the next. Others are left as they are."""
+    anchors = {} if anchors is None else anchors
+    changed = False
+
+    def one(m: re.Match) -> str:
+        nonlocal changed
+        if m[2] == "&" and m[4]:
+            anchors[m[3]] = m[4]
+            changed = True
+            return f"{m[1]}{m[4]}{m[5]}"
+        if m[2] == "*" and not m[4] and m[3] in anchors:
+            changed = True
+            return f"{m[1]}{anchors[m[3]]}{m[5]}"
+        return m[0]
+
+    return _ALIASED_LINE.sub(one, text), changed
+
+
 def _chunk(above: list[str], own: list[str], anchors: dict) -> _Chunk:
     text = "".join(above + own)
     if not any(line.lstrip().startswith("#") for line in above):
@@ -225,13 +250,14 @@ def _chunk(above: list[str], own: list[str], anchors: dict) -> _Chunk:
             return _Chunk(text, entry, None if aliased else _snapshot(entry), False)
         except ValueError:
             pass
+    text, aliased = unalias(text, {k: _write_value(v) for k, v in anchors.items() if _write_value(v) is not None})
     try:
         seq = YAML().load(text.replace("\r\n", "\n"))  # ruamel keeps a comment's line ending: it is written with the file's
     except (YAMLError, ValueError) as e:
         raise NotPlain(str(e)) from e
     if not isinstance(seq, list) or len(seq) != 1:
         raise NotPlain(text)
-    return _Chunk(text, seq[0], _snapshot(seq[0]), has_comment(seq), seq)
+    return _Chunk(text, seq[0], _snapshot(seq[0]), has_comment(seq), seq, aliased)
 
 
 def _write(entry, newline: str) -> str:
