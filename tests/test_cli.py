@@ -2394,8 +2394,8 @@ def test_remove_company_stops_tracking_a_board_and_keeps_the_rest_of_the_file(tm
     assert "Palantir" not in path.read_text(encoding="utf-8")
 
     assert main(["remove-company", "Initech"]) == 1
-    assert capsys.readouterr().out.endswith("[FAIL] No tracked company is called Initech or has that board: the companies tracked are "
-                                            "Canonical. Nothing was changed.\n")
+    assert capsys.readouterr().out.endswith("[FAIL] No tracked company is called Initech or has that board: the closest names tracked "
+                                            "are Canonical. Nothing was changed.\n")
 
 
 REMOVE_PALANTIR = "- name: Palantir Technologies\n  board: https://jobs.lever.co/palantir\n"
@@ -2486,4 +2486,28 @@ def test_scan_prints_progress_for_a_large_board(tmp_path, monkeypatch, capsys, c
 
     assert main(["scan"]) == 0
     assert [line for line in capsys.readouterr().out.splitlines() if "postings checked" in line] == lines
+
+
+@pytest.mark.parametrize("which", ["", "   "])
+def test_remove_company_with_no_name_says_how_to_name_one(tmp_path, monkeypatch, capsys, which):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text(REMOVE_PALANTIR, encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["remove-company", which]) == 1
+    assert capsys.readouterr().out == ("[FAIL] Name the company or paste its board link, like `uv run jobfarming remove-company Acme`. "
+                                       "The tracked companies are in data/companies.yaml.\n")
+
+
+def test_remove_company_names_at_most_five_close_companies(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    names = ["Globex", "Globe Inc", "Globo", "Glob", "Global Ltd", "Glow", "Acme", "Initech", "Hooli", "Umbrella"]
+    (root / "data" / "companies.yaml").write_text(
+        "".join(f"- {{name: {n}, board: https://jobs.lever.co/{n.lower().replace(' ', '')}}}\n" for n in names), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["remove-company", "Globx"]) == 1
+    out = capsys.readouterr().out
+    listed = out.split("the closest names tracked are ")[1].split(". Nothing")[0].split(", ")
+    assert len(listed) == 5 and listed[0] == "Globex" and "Umbrella" not in listed
 

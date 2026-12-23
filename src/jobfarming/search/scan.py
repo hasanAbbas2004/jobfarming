@@ -4,6 +4,7 @@ Each board is read through its job system's public API, the way career-ops'
 scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
+import difflib
 import errno
 import os
 import re
@@ -818,6 +819,9 @@ def remove_company(root: Path, which: str) -> Tracked:
     """Stop tracking a company, named by its name (any case or spelling) or its board link: its entry's lines leave
     data/companies.yaml, and every other line, comments too, stays as written. Raises ScanError, with what to do, when no
     company or several match, or the file can't be changed safely."""
+    if not one_line(which).strip():
+        raise ScanError("Name the company or paste its board link, like `uv run jobfarming remove-company Acme`. The tracked "
+                        "companies are in data/companies.yaml.")
     path = companies_file(root)
     companies, _ = _read_companies(path)
     raw = _read_text(path, newline="")
@@ -832,8 +836,10 @@ def remove_company(root: Path, which: str) -> Tracked:
                and company_key(c["name"]) == key]
     matches = by_link or by_name
     if not matches:
-        names = ", ".join(str(c.get("name")) for c in entries if isinstance(c, dict)) or "none"
-        raise ScanError(f"No tracked company is called {which} or has that board: the companies tracked are {names}. Nothing was changed.")
+        names = [str(c.get("name")) for c in entries if isinstance(c, dict)]
+        closest = sorted(names, key=lambda n: -difflib.SequenceMatcher(None, which.casefold(), n.casefold()).ratio())[:5]
+        raise ScanError(f"No tracked company is called {which} or has that board: the closest names tracked are "
+                        f"{', '.join(closest) or 'none'}. Nothing was changed.")
     if len(matches) > 1:
         count = {2: "Two", 3: "Three"}.get(len(matches), str(len(matches)))
         raise ScanError(f"{count} tracked companies are called {which}: give the board link instead, like "
