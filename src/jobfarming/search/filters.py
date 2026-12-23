@@ -402,7 +402,7 @@ SAVED_ROLE = "You've already saved this role as a job."  # a scan's reason for a
 # ago that no board or feed a scan reads lists now, so its age can't be read again.
 TITLE_CHARACTERS = 120
 SCAN_REASONS = {"long_title": f"The title is over {TITLE_CHARACTERS} characters: not a job title.",
-                "unlisted_age": "Found {days} days ago, and no board or feed a scan reads lists it now; your limit is {limit}."}
+                "unlisted_age": "Found more than {limit} days ago, and no board or feed a scan reads lists it now."}
 # A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
 OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *(t for _, t in _EARLIER_REASONS),
                                                                                     *SCAN_REASONS.values()])
@@ -474,8 +474,9 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     keywords = [k.strip() for k in preferences.title_keywords if k.strip()]
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
-    lines = _location_lines(job)
-    where = _outside_regions(lines, preferences) or _based_outside_regions(job, lines, preferences) or _blocked_location(lines, preferences)
+    lines, title = _location_lines(job), _title_places(job.get("role"))
+    where = (_outside_regions(lines, title, preferences) or _based_outside_regions(job, lines, preferences)
+             or _blocked_location(lines, title, preferences))
     hits += [hit for hit in (where, _blocked_phrase(job, lines, preferences)) if hit]
     posted = iso_day(job.get("posted"))
     age = ((today or date.today()) - posted).days if posted else None
@@ -499,20 +500,25 @@ def _location_lines(job: dict) -> list[str]:
     block = job["description"].lstrip().split("\n\n", 1)[0].splitlines()
     meta = dict(line.split(": ", 1) for line in block) if block and all(_META_LINE.fullmatch(line) for line in block) else {}
     lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [job.get("location") or ""]
-    return [" ".join(line.split()) for line in [*lines, _title_places(job.get("role"))] if line.strip()]
+    return [" ".join(line.split()) for line in lines if line.strip()]
 
 
-# A region in a title ("Senior AI Engineer - EU", "Product Manager, LATAM", "(Remote Eligible in Bulgaria)") is where it
-# can be done from too. Only region codes count, written in capitals, and a place after "in" in brackets: "AI Engineer -
-# Platform" names none.
-_TITLE_REGION = re.compile(r"(?<![\w-])(EU|EMEA|LATAM|APAC|APJ|AMER|AMERICAS|NAM|US|USA|UK|ANZ|MENA|DACH|CEE|CET)(?![\w-])")
+# A region in a title ("Senior AI Engineer - EU", "Product Manager, LATAM", "Engineer (EMEA)", "(Remote Eligible in
+# Bulgaria)") is where it can be done from too. Only a region code, written in capitals, at the end after a separator or
+# in brackets, and a place after "in" in brackets: "US Payroll Specialist", "Head of UK Sales" and "AI Engineer -
+# Platform" name none.
+_CODE = r"\b(?:EU|EMEA|LATAM|APAC|APJ|AMER|AMERICAS|NAM|US|USA|UK|ANZ|MENA|DACH|CEE|CET)\b"
+_CODES = rf"(?:Remote\s*[-–,:]?\s*)?({_CODE}(?:\s*[/&,]\s*{_CODE})*)"
+_TITLE_REGION = re.compile(rf"(?:\s[-–—|]\s*|\s*,\s*|\s*\|\s*){_CODES}\s*$|\(\s*{_CODES}(?:\s+only)?\s*\)")
 _TITLE_PLACE = re.compile(r"\([^()]*?\b(?:in|from)\s+([A-Z][\w.]*(?: [A-Z][\w.]*){0,2})(?:\s+only)?\s*\)")
 
 
-def _title_places(role) -> str:
+def _title_places(role) -> list[str]:
+    """The places a title names (see _TITLE_REGION), each once."""
     if not isinstance(role, str):
-        return ""
-    return "; ".join(dict.fromkeys([*_TITLE_REGION.findall(role), *_TITLE_PLACE.findall(role)]))
+        return []
+    codes = [code for m in _TITLE_REGION.finditer(role) for group in m.groups() if group for code in re.findall(_CODE, group)]
+    return list(dict.fromkeys([*codes, *_TITLE_PLACE.findall(role)]))
 
 
 # A region that means "anywhere" names no place when a place follows it: "anywhere in the US" is the US.
@@ -532,18 +538,18 @@ def _counts(term: str, text: str, match: re.Match) -> bool:
     return not after or not re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", after[1]))  # "in the World" is still anywhere
 
 
-def _blocked_location(lines: list[str], preferences) -> FilterHit | None:
+def _blocked_location(lines: list[str], title: list[str], preferences) -> FilterHit | None:
     """A posting ruled out by where it can be done from (`lines`, see _location_lines): each of its places names a blocked
-    location, and none of them one of the user's remote regions. A posting with no location, or "Remote" alone, is never
-    ruled out."""
+    location, or its title (`title`, see _title_places) names one; and none of them names one of the user's remote regions.
+    A posting with no location, or "Remote" alone, is never ruled out."""
     places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
-    if not places or not preferences.blocked_locations or any(_named(preferences.remote_regions, p) for p in places):
+    if not preferences.blocked_locations or any(_named(preferences.remote_regions, p) for p in [*places, *title]):
         return None
-    named = [_named(preferences.blocked_locations, p) for p in places]
-    if not all(named):
-        return None
-    said = "; ".join(lines)
-    return _hit("blocked_locations", said, False, said=quoted(said), place=named[0].strip())
+    for pieces, said in ((places, "; ".join(lines)), (title, "; ".join(title))):  # the title's on its own: it adds a place
+        named = [_named(preferences.blocked_locations, p) for p in pieces]
+        if pieces and (all(named) if pieces is places else any(named)):
+            return _hit("blocked_locations", said, False, said=quoted(said), place=next(n for n in named if n).strip())
+    return None
 
 
 # Words that say how or where in general a job is done, not a place: "Remote", "Hybrid", "Home Based", "Multiple locations",
@@ -554,16 +560,17 @@ _NOT_A_PLACE = re.compile(r"\b(?:remote(?:ly)?|hybrid|home|based|homebased|work(
                           r"|international(?:ly)?|everywhere|in|the|of|a|an|and|all|on|to|for|with|within)\b", re.I)
 
 
-def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
-    """With `only_remote_regions`, a posting ruled out by where it can be done from: it names a place, and none of its
-    places names one of the user's remote regions. "Remote" alone, or no location, names no place."""
+def _outside_regions(lines: list[str], title: list[str], preferences) -> FilterHit | None:
+    """With `only_remote_regions`, a posting ruled out by where it can be done from: it, or its title, names a place, and
+    none of its places names one of the user's remote regions. "Remote" alone, or no location, names no place. The reason
+    quotes the posting's location, or the title's places when it has none."""
     regions = [r for r in preferences.remote_regions if r.strip()]
     if not preferences.only_remote_regions or not regions:
         return None
-    places = [place for line in lines for place in _PLACES.split(line) if place.strip()]
+    places = [place for line in lines for place in _PLACES.split(line) if place.strip()] + title
     if any(_named(regions, p) for p in places) or not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):
         return None
-    said = "; ".join(lines)
+    said = "; ".join(lines) or "; ".join(title)
     return _hit("remote_regions", said, False, said=quoted(said))
 
 
@@ -611,14 +618,30 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
     return found
 
 
+_LINKING = {"de", "da", "do", "dos", "das", "del", "la", "le", "of", "the", "y", "e"}  # "Rio de Janeiro"
+# Words left once _NOT_A_PLACE is taken out that name no place, for a piece written in lowercase ("flexible working hours").
+_NOT_A_PLACE_WORD = {"hours", "hour", "zone", "none", "same", "team", "teams", "async", "asynchronous", "we", "have", "you",
+                     "your", "our", "schedule", "schedules", "area", "region", "regions", "city", "state", "shift", "shifts",
+                     "day", "days", "week", "weeks", "person", "people", "company", "role", "position", "overlap", "core",
+                     "business", "local", "similar", "nearby", "near", "close", "other", "following", "list", "below", "above",
+                     "this", "that", "these", "those", "it", "is", "are", "be", "can", "may", "not", "no", "most", "some",
+                     "many", "office", "offices", "hq", "headquarters", "us"}
+
+
 def _names_a_place(text: str) -> bool:
-    """Whether the words name a place: a piece of one to three capitalized words, once words like "remote" are left out."""
+    """Whether the words name a place, once words like "remote" are left out: a piece of one to five capitalized words,
+    with linking words between ("Rio de Janeiro"); or, when none is capitalized, one or two lowercase words that aren't
+    common words ("germany", not "hours")."""
+    pieces = []
     for piece in _PLACE_PIECES.split(re.sub(r"#\w[\w-]*", " ", text)):
         words = [w.strip("()[]\"'.:-–—") for w in _NOT_A_PLACE.sub(" ", piece).split()]
-        words = [w for w in words if w]
-        if 1 <= len(words) <= 3 and all(w[0].isupper() for w in words):
+        pieces.append([w for w in words if w])
+    for words in pieces:
+        if (1 <= len(words) <= 5 and words[0][0].isupper() and words[-1][0].isupper()
+                and all(w[0].isupper() or w in _LINKING for w in words)):
             return True
-    return False
+    return any(1 <= len(words) <= 2 and all(w.isalpha() and w.islower() and w not in _NOT_A_PLACE_WORD for w in words)
+               for words in pieces)
 
 
 def _from_a_feed(job: dict) -> bool:
@@ -627,7 +650,10 @@ def _from_a_feed(job: dict) -> bool:
 
     if (job.get("description") or "").lstrip().startswith("Location (as "):
         return True
-    host = urlsplit(job["url"]).hostname or "" if isinstance(job.get("url"), str) else ""
+    try:
+        host = urlsplit(job["url"]).hostname or "" if isinstance(job.get("url"), str) else ""
+    except ValueError:  # "http://[bad", as a hand-edited state.yaml may hold: not a feed's link
+        return False
     return any(host.lower().removeprefix("www.") == feed.host for feed in FEEDS.values())
 
 

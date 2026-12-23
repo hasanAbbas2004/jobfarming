@@ -731,3 +731,40 @@ def test_a_region_named_in_the_title_is_checked_against_blocked_locations():
     _, hits = passes_filters(job, preferences(blocked_locations=["USA"]))
 
     assert [(h.preference, h.job_says) for h in hits] == [("blocked_locations", "USA")]
+
+
+@pytest.mark.parametrize("role, location, prefs, says", [
+    ("US Payroll Specialist", "Remote", {"remote_regions": ["Pakistan"], "only_remote_regions": True}, None),  # a code, not where
+    ("Head of UK Sales", None, {"remote_regions": ["Pakistan"], "only_remote_regions": True}, None),
+    ("Engineer - EU", "Berlin", {"blocked_locations": ["Berlin"]}, ("blocked_locations", "Berlin")),
+    ("Engineer | APAC", "Remote", {"remote_regions": ["Pakistan"], "only_remote_regions": True}, ("remote_regions", "Remote")),
+    ("Engineer (EMEA)", None, {"remote_regions": ["Pakistan"], "only_remote_regions": True}, ("remote_regions", "EMEA")),
+])
+def test_a_region_code_counts_only_at_the_end_of_a_title_or_in_brackets_and_stays_out_of_the_quoted_location(role, location, prefs, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Typeform", "role": role, "description": "", "location": location}
+
+    _, hits = passes_filters(job, preferences(**prefs))
+
+    assert [(h.preference, h.job_says) for h in hits] == ([says] if says else [])
+
+
+@pytest.mark.parametrize("place", ["Rio de Janeiro", "San Francisco Bay Area", "germany"])
+def test_a_statement_names_a_place_written_in_many_words_or_in_lowercase(place):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "description": f"Location (as Remotive gives it, often too broad): Anywhere\n\nYou must be based in {place}."}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Portugal"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == [f"must be based in {place}"]
+
+
+def test_a_saved_job_with_a_link_that_isnt_one_is_checked_without_failing():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Remote - EMEA", "url": "http://[bad",
+           "description": "You must be based in Brazil."}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["EMEA"], only_remote_regions=True))
+
+    assert hits == []
