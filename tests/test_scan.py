@@ -4,6 +4,7 @@ Board answers are saved responses (tests/fixtures/scan/) passed in through `open
 
 import http.client
 import json
+import re
 import threading
 from datetime import date
 from pathlib import Path
@@ -1487,3 +1488,28 @@ def test_a_role_too_long_to_be_a_job_title_is_skipped(tmp_path):
     scan(root, answering(globex_board((1, role.strip(), "Lisbon"))), wait=lambda s: None, today=TODAY)
 
     assert [(e["filter"], e["reason"]) for e in pipeline(root)] == [("skipped", "The title is over 120 characters: not a job title.")]
+
+
+def test_a_large_board_tells_how_many_postings_it_has_checked_every_thousand(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    told = []
+
+    scan(root, answering(globex_board(*((n, f"Engineer {n}", "Lisbon") for n in range(1, 2501)))), wait=lambda s: None,
+         today=TODAY, progress=told.append)
+
+    assert told == ["1,000 of 2,500 postings checked", "2,000 of 2,500 postings checked"]
+
+
+def test_a_board_slow_to_answer_tells_it_is_still_being_read(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.PROGRESS_SECONDS", 0.05)
+    root = tracked(tmp_path, GLOBEX)
+    told = []
+
+    def slow(url: str) -> tuple[int, bytes]:
+        threading.Event().wait(0.3)
+        return globex_board((1, "Engineer", "Lisbon"))
+
+    scan(root, slow, wait=lambda s: None, today=TODAY, progress=told.append)
+
+    assert told and all(re.fullmatch(r"still reading, \d+ s so far", line) for line in told)
+

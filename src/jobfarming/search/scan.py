@@ -128,12 +128,19 @@ def _read_at_once(reads: list[tuple[object, Callable[[], object]]], stop: thread
     return [(future, slots[key]) for (key, _), future in zip(reads, futures, strict=True)]
 
 
-def _answer(read: tuple[Future, threading.Semaphore]):
+PROGRESS_SECONDS = 30  # how often a scan says it is still reading a board slow to answer
+PROGRESS_POSTINGS = 1000  # and how often it says how many of a large board's postings it has checked
+
+
+def _answer(read: tuple[Future, threading.Semaphore], progress: Callable[[str], None] | None = None):
     """A read's answer, once it is in, which lets its worker read one more. Waits in short steps: on Windows Ctrl+C can't
-    stop a wait without a time limit."""
+    stop a wait without a time limit. Every PROGRESS_SECONDS it tells `progress` it is still reading."""
     future, slot = read
-    while not wait_for([future], timeout=0.2).done:
-        pass
+    started = told = time.monotonic()
+    while not wait_for([future], timeout=min(0.2, PROGRESS_SECONDS)).done:
+        if progress and time.monotonic() - told >= PROGRESS_SECONDS:
+            told = time.monotonic()
+            progress(f"still reading, {round(told - started)} s so far")
     slot.release()
     return future.result()
 
@@ -425,10 +432,12 @@ def _skipped_by_scan(entry) -> bool:
 
 
 def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None] | None = None,
-         today: date | None = None, reading: Callable[[str], None] | None = None) -> ScanReport:
+         today: date | None = None, reading: Callable[[str], None] | None = None,
+         progress: Callable[[str], None] | None = None) -> ScanReport:
     """Read every tracked company's board and add the postings not seen before to the pipeline. A posting found
     earlier and still listed is checked again with the search filters as they are now. Then the tracked job feeds are read
-    the same way. `reading` is told what is read next ("the Acme board", "Remotive"), since a scan of large boards can take minutes."""
+    the same way. `reading` is told what is read next ("the Acme board", "Remotive"), since a scan of large boards can take minutes,
+    and `progress` how a long read goes ("still reading, 30 s so far", "1,000 of 3,600 postings checked")."""
     from jobfarming.profile import load_profile
 
     report = ScanReport()
@@ -572,7 +581,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 continue
             if reading:
                 reading(via or f"the {name} board")
-            board = _answer(boards[step])
+            board = _answer(boards[step], progress)
             boards[step] = None  # its postings are taken next: then they can go
             if isinstance(board, BoardFailure):
                 report.failed.append((name, board.message))
@@ -585,8 +594,10 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             elif board.postings and (via is None or any(feed.complete for feed in FEEDS.values() if feed.name == via)):
                 listings.append(_listing(board, via))  # an empty answer closes nothing: some systems give one for a board they lost
             whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
-            for posting in board.postings:
+            for n, posting in enumerate(board.postings, 1):
                 unsaved |= take(posting, company or posting.company, via)
+                if progress and n % PROGRESS_POSTINGS == 0 and n < len(board.postings):
+                    progress(f"{n:,} of {len(board.postings):,} postings checked")
             whole = True
             if unsaved and time.monotonic() - written >= max(SECONDS_BETWEEN_WRITES, 4 * took):  # so a scan stopped partway keeps what it found
                 started = time.monotonic()

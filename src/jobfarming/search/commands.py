@@ -72,7 +72,8 @@ def _add_feed(root: Path, name: str) -> int:
 
 def _scan(root: Path) -> int:
     try:
-        report = scan(root, reading=lambda what: print(f"Reading {what}...", flush=True))
+        report = scan(root, reading=lambda what: print(f"Reading {what}...", flush=True),
+                      progress=lambda how: print(f"  {how}", flush=True))
     except (ScanError, ProfileInvalid) as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:

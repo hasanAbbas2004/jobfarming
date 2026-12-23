@@ -221,6 +221,8 @@ def _lines(text: str) -> list[tuple[str, bool]]:
 def _heading_kind(line: str, item: bool) -> str | None:
     """preferred, required or other for a line that is a section heading; None for a line of text."""
     bare = re.sub(r"\s*\([^)]*\)\s*", " ", line).strip()  # "Preferred Qualifications (any 2 of the following)"
+    if len(bare) > 120:  # too long for either kind below: most lines of a description, so checked first
+        return None
     digit = re.search(r"\d", bare) or _MENTION.search(bare) or _SINGLE_YEAR.search(bare)  # "Five years of sales experience"
     # A lead-in that introduces a preferred list, however long ("It would be great if you also have the following").
     if len(bare) <= 120 and not digit and _PREFERRED_HEADING.search(bare) and re.search(r"(?::|\bfollowing\b[\w\s]*)$", bare, re.I):
