@@ -1753,3 +1753,18 @@ def test_words_like_an_anchor_in_a_users_own_text_are_kept_as_written(tmp_path, 
 
     assert pipeline(root)[1]["notes"] == "Perks: &more fun\nPay: *none yet\n" and "*id001" not in path.read_text(encoding="utf-8")
 
+
+@pytest.mark.parametrize("found, now", [
+    ("2026-10-01", ("skipped", "Found more than 30 days ago, and no board or feed a scan reads lists it now.")),
+    ("2026-12-10", ("passed", None)),  # within the limit after all
+])
+def test_a_too_old_reason_in_its_earlier_wording_is_the_scans_own_and_checked_again(tmp_path, found, now):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\n")
+    (root / "data" / "pipeline.yaml").write_text(old_entry(
+        "https://startup.jobs/hooli-1", found=found,
+        reason="Found 77 days ago, and no board or feed a scan reads lists it now; your limit is 30."), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert (pipeline(root)[0]["filter"], pipeline(root)[0].get("reason")) == now
+
