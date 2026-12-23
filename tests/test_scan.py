@@ -1027,3 +1027,16 @@ def test_a_scan_stopped_partway_asks_for_no_more_boards(tmp_path):
     time.sleep(0.5)  # time enough for a worker that went on
 
     assert len(asked) <= 2  # the one stopped at, and at most the one read ahead
+
+
+def test_a_closed_day_an_earlier_scan_wrote_as_an_alias_is_written_out_in_full(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    entry = "- url: https://job-boards.greenhouse.io/globex/jobs/{n}\n  company: Globex\n  role: Role {n}\n  found: '2026-12-01'\n  filter: passed\n"
+    path.write_text(entry.format(n=2) + "  closed: &id001 2026-12-10\n" + entry.format(n=3) + "  closed: *id001\n", encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    text = path.read_text(encoding="utf-8")
+    assert "&id" not in text and "*id" not in text
+    assert [(e["url"][-1], e.get("closed")) for e in pipeline(root)] == [("2", date(2026, 12, 10)), ("3", date(2026, 12, 10)), ("1", None)]

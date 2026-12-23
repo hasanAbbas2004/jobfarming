@@ -26,6 +26,7 @@ from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_
 from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
 from jobfarming.search.filters import OWN_REASON, company_key, filter_result, passes_filters
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
+from jobfarming.search.pipeline import NotPlain, Pipeline
 
 
 class ScanError(Exception):
@@ -237,9 +238,22 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
             f"too. {fix}")
 
 
-def _load_pipeline(path: Path) -> CommentedSeq:
-    entries = _read_list(_read_text(path), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
-    return CommentedSeq() if entries is None else entries
+def _load_pipeline(path: Path) -> Pipeline:
+    """The pipeline, read fast when it is written as a scan writes it, else through ruamel's round trip (which says what is wrong)."""
+    text = _read_text(path)
+    try:
+        return Pipeline.read(text)
+    except NotPlain:
+        pass
+    entries = _read_list(text, "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
+    return Pipeline.whole(CommentedSeq() if entries is None else entries)
+
+
+def _write_pipeline(path: Path, pipeline: Pipeline) -> None:
+    """Write the pipeline whole or not at all, as write_yaml does."""
+    if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
+        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
+    write_atomic(path, pipeline.text(os.linesep).encode("utf-8"))
 
 
 def _recheck(entry: CommentedMap, now: Found) -> bool:
@@ -301,7 +315,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         raise ScanError(str(e)) from e
     companies = load_companies(root, feeds)
     path = pipeline_file(root)
-    entries = _load_pipeline(path)
+    pipe = _load_pipeline(path)
+    entries = pipe.entries
     found_on = (today or date.today()).isoformat()
     keyed = [(posting_key(e.get("url")), e) for e in entries if isinstance(e, dict)]
     seen = {key for key, _ in keyed}
@@ -435,22 +450,22 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             whole = True
             if unsaved and time.monotonic() - written >= max(SECONDS_BETWEEN_WRITES, 4 * took):  # so a scan stopped partway keeps what it found
                 started = time.monotonic()
-                write_yaml(path, entries)
+                _write_pipeline(path, pipe)
                 unsaved, written = False, time.monotonic()
                 took = written - started
-        report.closed, report.dropped, changed = _close_taken_down(entries, listings, today or date.today())
+        report.closed, report.dropped, changed = _close_taken_down(pipe, listings, today or date.today())
         unsaved |= changed
     finally:
         stop.set()
         if unsaved and whole:  # nothing new: untouched
-            write_yaml(path, entries)
+            _write_pipeline(path, pipe)
     return report
 
 
 CLOSED_KEPT_DAYS = 30  # a posting closed this long ago leaves the pipeline, unless the user wrote on it
 
 
-def _close_taken_down(entries: CommentedSeq, listings: list[tuple[Board, str | None]], today: date) -> tuple[int, int, bool]:
+def _close_taken_down(pipe: Pipeline, listings: list[tuple[Board, str | None]], today: date) -> tuple[int, int, bool]:
     """Mark `closed: <day>` on each pipeline entry whose board, or complete feed, was read in full (`listings`) and no
     longer lists it, by its link or by its role; take the mark off one listed again. Then drop the entries closed
     CLOSED_KEPT_DAYS ago or more whose filter result is the scan's own and that carry no comment. Entries from boards and
@@ -461,7 +476,7 @@ def _close_taken_down(entries: CommentedSeq, listings: list[tuple[Board, str | N
         id(board): ({posting_key(p.url) for p in board.postings},
                     {same_job(p.company, p.role) if via else _role(p.role) for p in board.postings})
         for board, via in listings}
-    closed, changed = 0, False
+    closed, changed, entries = 0, False, pipe.entries
     for entry in entries:
         if not isinstance(entry, CommentedMap) or not isinstance(entry.get("url"), str):
             continue
@@ -481,10 +496,10 @@ def _close_taken_down(entries: CommentedSeq, listings: list[tuple[Board, str | N
             changed = True
         elif not on and "closed" not in entry:
             last = list(entry)[-1]
-            entry["closed"] = today
+            entry["closed"] = date.fromordinal(today.toordinal())  # a day of its own: one shared is written as an alias (`*id001`)
             _keep_trailing_comments(entry, last)
             closed, changed = closed + 1, True
-    old = [i for i, entry in enumerate(entries) if _closed_long_ago(entries, i, today)]
+    old = [i for i, entry in enumerate(entries) if _closed_long_ago(pipe, entry, today)]
     for i in reversed(old):
         del entries[i]
     return closed, len(old), changed or bool(old)
@@ -494,13 +509,12 @@ def _role(role) -> str | None:
     return " ".join(role.casefold().split()) if isinstance(role, str) and role.strip() else None
 
 
-def _closed_long_ago(entries: CommentedSeq, i: int, today: date) -> bool:
-    """Whether the pipeline's entry `i` was closed CLOSED_KEPT_DAYS ago or more, and the scan alone wrote it."""
-    entry = entries[i]
+def _closed_long_ago(pipe: Pipeline, entry, today: date) -> bool:
+    """Whether a pipeline entry was closed CLOSED_KEPT_DAYS ago or more, and the scan alone wrote it."""
     if not isinstance(entry, CommentedMap) or "closed" not in entry or not _filtered_by_scan(entry):
         return False
-    if entry.ca.items or entry.ca.comment or i in entries.ca.items:
-        return False  # the user wrote on it, or a comment hangs on it
+    if pipe.commented(entry):
+        return False  # the user wrote on it, above it or after it on its line
     day = entry["closed"]
     if not isinstance(day, date):
         try:
@@ -614,7 +628,8 @@ def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str
 def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
     """Add postings found elsewhere to the pipeline, leaving out those already in it or saved as jobs. Returns those added."""
     path = pipeline_file(root)
-    entries = _load_pipeline(path)
+    pipe = _load_pipeline(path)
+    entries = pipe.entries
     seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)} | {posting_key(link) for link in saved_links(root)}
     added = []
     for posting in postings:
@@ -625,7 +640,7 @@ def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
         entries.append(CommentedMap((k, v) for k, v in vars(posting).items() if v is not None))
         added.append(posting)
     if added:
-        write_yaml(path, entries)
+        _write_pipeline(path, pipe)
     return added
 
 
