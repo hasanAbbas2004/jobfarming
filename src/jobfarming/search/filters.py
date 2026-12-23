@@ -369,7 +369,7 @@ REASONS = {
     "max_years_required": "The job asks for {years} years of experience; your limit is {limit}.",
     "title_keywords": "The title has none of your title keywords: {keywords}.",
     "blocked_locations": "The posting's location, {said}, names {place}, one of your blocked locations.",
-    "remote_regions": "The posting's location, {said}, names none of your remote regions ({regions}).",
+    "remote_regions": "The posting's location, {said}, names none of your remote regions.",  # not the list: it is in preferences
     "blocked_location_phrases": "The description says “{phrase}”, one of your blocked location phrases.",
     "max_posting_age_days": "The posting is {days} days old; your limit is {limit}.",
     "blocked_title_words": "The title has {term}, one of your blocked title words.",
@@ -390,8 +390,16 @@ def _as_pattern(template: str) -> str:
     return "".join(re.escape(piece) if i % 2 == 0 else r"\d+" if piece == "days" else ".*?" for i, piece in enumerate(pieces))
 
 
+# Reasons earlier scans gave: still the scan's own.
+_EARLIER_REASONS = ["The posting's location, {said}, names none of your remote regions ({regions})."]
 # A reason as a FilterHit gives it, at the start of a pipeline entry's reason, so a scan can tell its own from one the user wrote.
-OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in REASONS.values()), re.DOTALL)
+OWN_REASON = re.compile("|".join(f"(?:{_as_pattern(template)})" for template in [*REASONS.values(), *_EARLIER_REASONS]), re.DOTALL)
+_EVERY_REGION = re.compile(r"(names none of your remote regions) \((?:[^()]|\([^()]*\))*\)\.(?= The |$)")
+
+
+def short_reason(reason: str) -> str:
+    """A reason of the scan's own as it is written now: earlier scans listed every remote region in it, on thousands of entries."""
+    return _EVERY_REGION.sub(r"\1.", reason) if OWN_REASON.match(reason) else reason
 
 
 def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[bool, list[FilterHit]]:
@@ -479,7 +487,7 @@ def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
     if any(_named(regions, p) for p in places) or not any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in places):
         return None
     said = "; ".join(lines)
-    return _hit("remote_regions", said, False, said=said, regions=", ".join(regions))
+    return _hit("remote_regions", said, False, said=said)
 
 
 _SENTENCE_END = re.compile(r"[.!?;](?=\s+[A-Z\"“(]|\s*$)")  # not the dots of "U.K." or "e.g. remote"

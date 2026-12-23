@@ -535,8 +535,7 @@ def test_with_only_remote_regions_a_posting_must_name_one_of_your_regions_or_no_
     assert ok  # a warning in a fit report, like the other location filters; a scan skips it
     assert [(h.preference, h.job_says, h.forces_skip) for h in hits] == ([("remote_regions", location, False)] if ruled_out else [])
     if ruled_out:
-        assert hits[0].reason == (f"The posting's location, {location}, names none of your remote regions "
-                                  "(Worldwide, Global, Anywhere, Pakistan, EMEA, APAC, Asia).")
+        assert hits[0].reason == f"The posting's location, {location}, names none of your remote regions."  # not the list again
 
 
 @pytest.mark.parametrize("location, ruled_out", [

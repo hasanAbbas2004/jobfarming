@@ -787,7 +787,7 @@ def test_with_only_remote_regions_a_scan_skips_a_posting_that_names_none_of_them
 
     assert [(e["role"], e["filter"], e.get("reason")) for e in pipeline(root)] == [
         ("Junior Project Manager", "skipped", "The posting's location, Home Based - Americas; Home Based - APAC, names none of your "
-         "remote regions (EMEA)."),
+         "remote regions."),
         ("Senior Data Engineer", "passed", None),
     ]
 
@@ -1093,3 +1093,22 @@ def test_a_posting_added_from_elsewhere_is_saved_without_its_tracking_parameters
     add_to_pipeline(tmp_path, [Found(link, "Globex", "Backend Engineer", None, "2026-12-17", "passed")])
 
     assert [e["url"] for e in pipeline(tmp_path)] == ["https://jobs.example.com/careers/42?id=42"]
+
+
+LONG = "The posting's location, Berlin, names none of your remote regions (Worldwide, Global (any), EMEA)."
+
+
+@pytest.mark.parametrize("reason, now", [
+    (LONG, "The posting's location, Berlin, names none of your remote regions."),
+    (LONG + " The posting is 50 days old; your limit is 30.",
+     "The posting's location, Berlin, names none of your remote regions. The posting is 50 days old; your limit is 30."),
+    ("Too far: " + LONG, "Too far: " + LONG),  # the user's own words stay
+])
+def test_a_reason_an_earlier_scan_wrote_with_every_remote_region_is_written_short(tmp_path, reason, now):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(closed_entry(2).replace("filter: passed", f"filter: skipped\n  reason: \"{reason}\""),
+                                                 encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=date(2026, 11, 2))
+
+    assert pipeline(root)[0]["reason"] == now

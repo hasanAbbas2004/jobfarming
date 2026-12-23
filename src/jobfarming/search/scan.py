@@ -24,7 +24,7 @@ from jobfarming.jobs import bad_date, posting_key, saved_links, saved_states, te
 from jobfarming.search import fetch
 from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_feeds, read_feed
 from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
-from jobfarming.search.filters import OWN_REASON, company_key, filter_result, passes_filters
+from jobfarming.search.filters import OWN_REASON, company_key, filter_result, passes_filters, short_reason
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
 from jobfarming.search.pipeline import NotPlain, Pipeline
 
@@ -256,6 +256,17 @@ def _write_pipeline(path: Path, pipeline: Pipeline) -> None:
     write_atomic(path, pipeline.text(os.linesep).encode("utf-8"))
 
 
+def _shorten_reasons(entries: list) -> bool:
+    """Write the scan's own reasons as they are written now (see short_reason); whether any changed."""
+    changed = False
+    for entry in entries:
+        if isinstance(entry, dict) and _filtered_by_scan(entry) and isinstance(entry.get("reason"), str):
+            short = short_reason(entry["reason"])
+            if short != entry["reason"]:
+                entry["reason"], changed = short, True
+    return changed
+
+
 def _recheck(entry: CommentedMap, now: Found) -> bool:
     """Bring a pipeline entry's filter result up to date; whether that changed the entry. Nothing else in it changes."""
     if (entry["filter"], entry.get("reason")) == (now.filter, now.reason):
@@ -327,6 +338,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     # The same job on a feed and on its company's board is one entry: postings are matched by company and role too.
     saved_names = {same_job(state["company"], state["role"]) for state in states}
     by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
+    shortened = _shorten_reasons(entries)
     added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
     left_for_saved: set = set()  # roles left out for a saved job's, by company and role: one on a feed and a board counts once
 
@@ -426,7 +438,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         steps.append((FEEDS[fid].name, None, FEEDS[fid].name, len(reads) - 1))
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
-    unsaved, whole, written, took = False, True, time.monotonic(), 0.0
+    unsaved, whole, written, took = shortened, True, time.monotonic(), 0.0
     listings: list[Listing] = []  # what each board and complete feed read in full lists
     try:
         for name, company, via, step in steps:
