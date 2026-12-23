@@ -1073,3 +1073,12 @@ def test_a_closed_posting_the_user_added_a_field_to_or_whose_day_is_not_a_date_i
 
     assert report.dropped == 0
     assert pipeline(root)[0]["url"].endswith("/2")
+
+
+def test_a_board_that_comes_back_empty_closes_nothing(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    report = scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert report.closed == 0 and "closed" not in pipeline(root)[0]

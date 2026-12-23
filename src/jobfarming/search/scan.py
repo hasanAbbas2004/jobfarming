@@ -426,7 +426,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
     unsaved, whole, written, took = False, True, time.monotonic(), 0.0
-    listings: list[tuple[Board, str | None]] = []  # each board and complete feed read in full, and the feed's name
+    listings: list[Listing] = []  # what each board and complete feed read in full lists
     try:
         for name, company, via, step in steps:
             if isinstance(step, str):
@@ -442,8 +442,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             report.read += 1
             if board.partial:
                 report.partial.append((name, board.partial))
-            elif via is None or any(feed.complete for feed in FEEDS.values() if feed.name == via):
-                listings.append((board, via))
+            elif board.postings and (via is None or any(feed.complete for feed in FEEDS.values() if feed.name == via)):
+                listings.append(_listing(board, via))  # an empty answer closes nothing: some systems give one for a board they lost
             whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
             for posting in board.postings:
                 unsaved |= take(posting, company or posting.company, via)
@@ -466,17 +466,28 @@ SCAN_FIELDS = {f.name for f in fields(Found)} | {"closed"}  # what a scan writes
 CLOSED_KEPT_DAYS = 30  # a posting closed this long ago leaves the pipeline, unless the user wrote on it
 
 
-def _close_taken_down(pipe: Pipeline, listings: list[tuple[Board, str | None]], today: date) -> tuple[int, int, bool]:
+@dataclass(frozen=True)
+class Listing:
+    """What a board or complete feed read in full lists, as closing needs it: the board's link, or the feed's name (`via`),
+    its postings' keys, and their roles (with their companies, on a feed)."""
+    link: str
+    via: str | None
+    keys: frozenset
+    names: frozenset
+
+
+def _listing(board: Board, via: str | None) -> Listing:
+    return Listing(board.link, via, frozenset(posting_key(p.url) for p in board.postings),
+                   frozenset(same_job(p.company, p.role) if via else _role(p.role) for p in board.postings))
+
+
+def _close_taken_down(pipe: Pipeline, listings: list[Listing], today: date) -> tuple[int, int, bool]:
     """Mark `closed: <day>` on each pipeline entry whose board, or complete feed, was read in full (`listings`) and no
     longer lists it, by its link or by its role; take the mark off one listed again. Then drop the entries closed
     CLOSED_KEPT_DAYS ago or more whose filter result is the scan's own and that carry no comment. Entries from boards and
     feeds not read in full are left as they are. Returns how many were closed now, how many dropped, and whether any changed."""
-    boards = {board.link.lower(): board for board, via in listings if via is None}
-    feeds = {via: board for board, via in listings if via}
-    listed: dict[int, tuple[set, set]] = {
-        id(board): ({posting_key(p.url) for p in board.postings},
-                    {same_job(p.company, p.role) if via else _role(p.role) for p in board.postings})
-        for board, via in listings}
+    boards = {listing.link.lower(): listing for listing in listings if listing.via is None}
+    feeds = {listing.via: listing for listing in listings if listing.via}
     closed, changed, entries = 0, False, pipe.entries
     for entry in entries:
         if not isinstance(entry, CommentedMap) or not isinstance(entry.get("url"), str):
@@ -488,8 +499,7 @@ def _close_taken_down(pipe: Pipeline, listings: list[tuple[Board, str | None]], 
             board, name = boards.get(found[1].link.lower()) if found else None, _role(entry.get("role"))
         if board is None:
             continue
-        keys, names = listed[id(board)]
-        on = posting_key(entry["url"]) in keys or (name is not None and name in names)
+        on = posting_key(entry["url"]) in board.keys or (name is not None and name in board.names)
         if on and "closed" in entry:
             last = list(entry)[-1]
             del entry["closed"]
