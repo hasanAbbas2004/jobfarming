@@ -328,7 +328,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     saved_names = {same_job(state["company"], state["role"]) for state in states}
     by_name = {same_job(e.get("company"), e.get("role")): e for e in entries if isinstance(e, dict)}
     added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
-    left_for_saved: set[str] = set()  # postings left out for a saved job's role, by key: one on a feed and a board counts once
+    left_for_saved: set = set()  # roles left out for a saved job's, by company and role: one on a feed and a board counts once
 
     def checked(posting, company_name: str, found: str, via: str | None) -> Found:
         """The posting as the pipeline lists it, checked with the search filters as they are now."""
@@ -346,7 +346,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         named = same if not known else None  # one found earlier is already its entry
         listed = by_name.get(named) if named else None
         if named and named in saved_names:  # a job already saved, posted again under another link or in another place
-            left_for_saved.add(key)
+            left_for_saved.add(named)
             report.saved_roles = len(left_for_saved)
             return False
         if listed is not None and via:

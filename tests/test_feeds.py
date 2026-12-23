@@ -359,3 +359,16 @@ def test_a_board_posting_with_no_location_takes_over_a_feed_entry_without_the_fe
     globex = [e for e in pipeline(tmp_path) if e["company"] == "Globex"]
     assert globex == [{"url": "https://job-boards.greenhouse.io/globex/jobs/7", "company": "Globex", "role": "Backend Engineer",
                        "found": globex[0]["found"], "filter": "passed"}]  # "Worldwide" was the feed's, not the employer's
+
+
+def test_a_saved_role_on_a_board_and_on_a_feed_is_left_out_and_counted_once(tmp_path):
+    remotive = json.loads((FIXTURES / "remotive.json").read_text(encoding="utf-8"))
+    remotive["jobs"] = remotive["jobs"][:1]  # Globex's Backend Engineer, Worldwide
+    setup(tmp_path, ["remotive"], companies="- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n")
+    add_job(tmp_path, "Globex", "Backend Engineer", "Saved earlier.\n", url="https://job-boards.greenhouse.io/globex/jobs/6")
+
+    report = scan(tmp_path, by_host(greenhouse_io=(200, json.dumps(COMPANY_BOARD).encode()), remotive_com=(200, json.dumps(remotive).encode())),
+                  wait=lambda s: None)
+
+    assert report.saved_roles == 1
+    assert report.added == []
