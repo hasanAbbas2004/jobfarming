@@ -981,18 +981,29 @@ def test_a_read_only_seen_list_is_never_replaced(tmp_path):
         seen.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
+def read_while_written(root: Path) -> list:
+    """The pipeline as a program reading it while a scan writes it sees it: on Windows the file can't be opened for the
+    moment it is replaced, so it tries again."""
+    for _ in range(50):
+        try:
+            return pipeline(root)
+        except PermissionError:
+            threading.Event().wait(0.02)
+    return pipeline(root)
+
+
 def test_a_long_scan_saves_what_it_found_so_far_as_it_goes(tmp_path, monkeypatch):
     monkeypatch.setattr("jobfarming.search.scan.SECONDS_BETWEEN_WRITES", 0)
     root = tracked(tmp_path, CANONICAL + CANONICAL.replace("canonical", "acme").replace("Canonical", "Acme"))
     on_disk_when_acme_was_asked = []
 
     def opener(url):
-        if "acme" in url:  # answers once Canonical's postings are on disk, or after 5 seconds
+        if "acme" in url:  # answers once Canonical's postings are on disk, or after 20 seconds
             path, waited = root / "data" / "pipeline.yaml", 0
-            while not path.exists() and waited < 50:
+            while not path.exists() and waited < 200:
                 threading.Event().wait(0.1)
                 waited += 1
-            on_disk_when_acme_was_asked.append([e["company"] for e in pipeline(root)] if path.exists() else None)
+            on_disk_when_acme_was_asked.append([e["company"] for e in read_while_written(root)] if path.exists() else None)
         return saved("greenhouse-board.json")
 
     scan(root, opener, wait=lambda s: None, today=TODAY)
@@ -1191,3 +1202,20 @@ def test_a_comment_indented_under_a_closed_posting_keeps_it_and_stays_under_it(t
     assert "  closed: 2026-11-01\n  # applied via referral, keep\n- url: https://job-boards.greenhouse.io/globex/jobs/1\n" in path.read_text(
         encoding="utf-8")  # 3 is gone, and the note stays under 2
     assert [e["url"][-1] for e in pipeline(root)] == ["2", "1"]
+
+
+def test_a_pipeline_windows_cant_replace_for_a_moment_is_written_once_it_can(tmp_path, monkeypatch):
+    import os
+    root = tracked(tmp_path, CANONICAL)
+    replace, refused = os.replace, []
+
+    def busy(src, dst):  # as when another program reads the file at that moment
+        if not refused:
+            refused.append(dst)
+            raise PermissionError(13, "Access is denied", str(dst))
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy)
+    report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
+
+    assert refused and len(report.added) == 2 and len(pipeline(root)) == 2

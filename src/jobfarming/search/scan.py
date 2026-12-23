@@ -264,7 +264,16 @@ def _write_pipeline(path: Path, pipeline: Pipeline) -> None:
     """Write the pipeline whole or not at all, as write_yaml does."""
     if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
         raise PermissionError(errno.EACCES, "the file is read-only", str(path))
-    write_atomic(path, pipeline.text(os.linesep).encode("utf-8"))
+    content = pipeline.text(os.linesep).encode("utf-8")
+    for _ in range(REPLACE_TRIES - 1):
+        try:
+            return write_atomic(path, content)
+        except PermissionError:  # Windows refuses to replace a file another program has open at that moment: try again
+            threading.Event().wait(0.1)
+    write_atomic(path, content)
+
+
+REPLACE_TRIES = 20  # two seconds
 
 
 # What only a posting's text can tell: a pipeline entry checked again from its saved fields keeps such a skip while the filter is on.
