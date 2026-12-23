@@ -405,7 +405,7 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
             hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
             now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
             now += [(key, kept) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)
-                    and (kept := _restated(key, text, preferences))]
+                    and (kept := _restated(key, text, preferences, _days_since(entry.get("found"), today or date.today())))]
             days = _days_since(entry.get("found"), today or date.today())
             limit = preferences.max_posting_age_days
             source = _source(entry)
@@ -451,16 +451,23 @@ _STATED = {"max_years_required": re.compile(r"(The job asks for )(\d+(?:\.\d+)?)
            "max_posting_age_days": re.compile(r"(The posting is )(\d+)( days old; your limit is )(\d+)(\.)")}
 
 
-def _restated(key: str, text: str, preferences) -> str | None:
-    """A reason kept from a posting's text, with today's limit in it; None when the figure it states (the lowest years
-    asked for, the posting's age) is within today's limit, so the skip is lifted."""
+def _restated(key: str, text: str, preferences, since_found: int | None) -> str | None:
+    """A reason kept from a posting's text, with today's limit in it; None when the figure it states is within today's
+    limit, so the skip is lifted. That figure is the lowest years asked for, or the posting's age today: the age the
+    reason gave when it was found plus the days since (`since_found`); with no day it was found, the reason stays. Only
+    when the limit changed: the age written then counts from that day, and is counted again should the limit change again."""
     m = _STATED[key].fullmatch(text) if key in _STATED else None
-    if m is None:
+    limit = getattr(preferences, key) if m else None
+    if m is None or float(m[4]) == limit:  # the limit it was checked against: as it was, so no file changes each day
         return text
-    limit = getattr(preferences, key)
-    if float(m[2]) <= limit:
+    figure = m[2]
+    if key == "max_posting_age_days":
+        if since_found is None:
+            return text
+        figure = str(int(figure) + max(since_found, 0))
+    if float(figure) <= limit:
         return None
-    return f"{m[1]}{m[2]}{m[3]}{limit:g}{m[5]}" if isinstance(limit, float) else f"{m[1]}{m[2]}{m[3]}{limit}{m[5]}"
+    return f"{m[1]}{figure}{m[3]}{limit:g}{m[5]}" if isinstance(limit, float) else f"{m[1]}{figure}{m[3]}{limit}{m[5]}"
 
 
 def _shorten_reasons(entries: list) -> bool:

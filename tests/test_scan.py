@@ -1805,14 +1805,29 @@ def test_after_a_board_stalls_the_other_boards_on_its_job_system_are_still_read(
     ("The job asks for 4+ years of experience; your limit is 3.", "max_years_required: 5\n", ("passed", None)),
     ("The job asks for 5/8+ years of experience; your limit is 3.", "max_years_required: 4\n",
      ("skipped", "The job asks for 5/8+ years of experience; your limit is 4.")),
-    ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 40\n",
-     ("skipped", "The posting is 50 days old; your limit is 40.")),
+    ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 40\n",  # found 7 days before TODAY
+     ("skipped", "The posting is 57 days old; your limit is 40.")),
     ("The posting is 50 days old; your limit is 30.", "max_posting_age_days: 60\n", ("passed", None)),
 ])
 def test_a_skip_only_a_postings_text_could_tell_is_restated_with_todays_limit(tmp_path, reason, prefs, now):
     root = tracked(tmp_path, GLOBEX, prefs)
     (root / "data" / "pipeline.yaml").write_text(old_entry("https://startup.jobs/hooli-1", found="2026-12-10", reason=reason),
                                                  encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert (pipeline(root)[0]["filter"], pipeline(root)[0].get("reason")) == now
+
+
+@pytest.mark.parametrize("found, prefs, now", [
+    ("2026-11-27", "max_posting_age_days: 40\n", ("skipped", "The posting is 45 days old; your limit is 40.")),  # 25 + 20 days
+    ("2026-11-27", "max_posting_age_days: 50\n", ("passed", None)),
+    (None, "max_posting_age_days: 50\n", ("skipped", "The posting is 25 days old; your limit is 30.")),  # no day it was found: kept
+])
+def test_a_postings_age_is_judged_as_it_is_today(tmp_path, found, prefs, now):
+    root = tracked(tmp_path, GLOBEX, prefs)
+    entry = old_entry("https://startup.jobs/hooli-1", found=found or "x", reason="The posting is 25 days old; your limit is 30.")
+    (root / "data" / "pipeline.yaml").write_text(entry if found else entry.replace("  found: 'x'\n", ""), encoding="utf-8")
 
     scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
