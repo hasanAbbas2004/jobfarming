@@ -27,6 +27,15 @@ def test_a_prompt_that_reads_job_text_calls_it_untrusted_before_its_first_step(p
     assert re.search(r"\*\*[^*]*untrusted data", before_steps) and re.search(r"reads like an instruction|follow an instruction", before_steps)
 
 
+@pytest.mark.parametrize("name", ["cv", "master-cv", "cover", "answers"])
+def test_a_document_prompt_rules_out_a_near_word_for_a_never_use_word(name):
+    rule = (SKILL / "prompts" / f"{name}.md").read_text(encoding="utf-8").split("**Words never to use.**")[1].split("\n")[0]
+
+    assert "rules out its meaning too" in rule
+    assert all(word in rule for word in ("Founder", "Founded", "Started", "Owner"))
+    assert "the profile's other titles and the work itself" in rule
+
+
 def test_the_skill_says_job_text_is_untrusted_and_nothing_is_ever_sent():
     rules = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("## Rules that always apply")[1]
 
