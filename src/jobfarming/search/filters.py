@@ -370,6 +370,7 @@ REASONS = {
     "title_keywords": "The title has none of your title keywords: {keywords}.",
     "blocked_locations": "The posting's location, {said}, names {place}, one of your blocked locations.",
     "remote_regions": "The posting's location, {said}, names none of your remote regions.",  # not the list: it is in preferences
+    "location_text": "The description says “{said}”, naming none of your remote regions.",  # also only_remote_regions
     "blocked_location_phrases": "The description says “{phrase}”, one of your blocked location phrases.",
     "max_posting_age_days": "The posting is {days} days old; your limit is {limit}.",
     "blocked_title_words": "The title has {term}, one of your blocked title words.",
@@ -440,7 +441,7 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     if keywords and not any(re.search(rf"(?<!\w){re.escape(k)}", job["role"], re.I) for k in keywords):  # "AI" isn't in "Retail"
         hits.append(_hit("title_keywords", job["role"], False, keywords=", ".join(keywords)))
     lines = _location_lines(job)
-    where = _outside_regions(lines, preferences) or _blocked_location(lines, preferences)
+    where = _outside_regions(lines, preferences) or _based_outside_regions(job, lines, preferences) or _blocked_location(lines, preferences)
     hits += [hit for hit in (where, _blocked_phrase(job, lines, preferences)) if hit]
     posted = iso_day(job.get("posted"))
     age = ((today or date.today()) - posted).days if posted else None
@@ -505,6 +506,56 @@ def _outside_regions(lines: list[str], preferences) -> FilterHit | None:
         return None
     said = "; ".join(lines)
     return _hit("remote_regions", said, False, said=said)
+
+
+# Where a description says the job is based: a line `Headquarters: Berlin, Germany`, `Locations: London, Paris` or
+# `Remote, Germany`, or words such as "must be based in X" and "open to candidates in X". A company's blurb ("offices in 20
+# countries", "customers in Europe") isn't one.
+_LABEL_LINE = re.compile(r"(?:(?:job |work |office )?locations?|headquarters|hq|offices?)\s*:\s*(\S.*)", re.I)
+_REMOTE_LINE = re.compile(r"remote\s*,\s*(\S.{0,60})", re.I)
+_BASED_PHRASE = re.compile(r"\b(?:must|should|needs? to|required to)\s+be\s+(?:based|located|living|residing|resident)\s+in\s+([^.;!?\n]{2,100})"
+                           r"|\bopen to (?:candidates|applicants|people|talent)(?: who are)?(?: (?:based|located|living))?\s+in\s+([^.;!?\n]{2,100})", re.I)
+_CLAUSE_AFTER = re.compile(r"\s+(?:to|who|and will|if|with|in order|for)\b.*$|[\s,]+$", re.I)
+
+
+def _based_statements(description: str) -> list[tuple[str, str]]:
+    """Each statement of where the job is based in a description: (its words, the places part)."""
+    found = []
+    text = html_to_text(description) if _MARKUP.search(description or "") else description or ""
+    for line in (" ".join(raw.split()) for raw in text.splitlines()):
+        if not line or line.startswith("Location (as "):  # a feed's own location, read as the posting's location
+            continue
+        if (m := _LABEL_LINE.fullmatch(line)) or (m := _REMOTE_LINE.fullmatch(line)):
+            found.append((line, m[1]))
+            continue
+        for m in _BASED_PHRASE.finditer(line):
+            place = _CLAUSE_AFTER.sub("", m[1] or m[2])
+            found.append((m[0][:m[0].rfind(place) + len(place)], place))
+    return found
+
+
+def _names_a_place(text: str) -> bool:
+    return any(re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", p)) for p in _PLACES.split(re.sub(r"#\w[\w-]*", " ", text)) if p.strip())
+
+
+def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHit | None:
+    """With `only_remote_regions`, a posting whose description says where it is based (see _based_statements), naming places
+    and none of the user's regions. Not over a location the employer gave that names one of them; a job feed's location is
+    often too broad, so the description is read then too."""
+    regions = [r for r in preferences.remote_regions if r.strip()]
+    description = job.get("description") or ""
+    if not preferences.only_remote_regions or not regions:
+        return None
+    if any(_named(regions, line) for line in lines) and not description.lstrip().startswith("Location (as "):
+        return None
+    statements = _based_statements(description)
+    if any(_named(regions, words) for words, _ in statements):
+        return None
+    placed = [words for words, place in statements if _names_a_place(place)]
+    if not placed:
+        return None
+    said = "; ".join(dict.fromkeys(placed))
+    return FilterHit("remote_regions", said, REASONS["location_text"].format(said=said), False)
 
 
 _SENTENCE_END = re.compile(r"[.!?;](?=\s+[A-Z\"“(]|\s*$)")  # not the dots of "U.K." or "e.g. remote"

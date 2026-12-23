@@ -590,3 +590,46 @@ def test_a_blocked_phrase_is_let_through_only_by_a_region_in_its_own_sentence_or
     _, hits = passes_filters(job, preferences(blocked_location_phrases=PHRASES, remote_regions=REGIONS))
 
     assert [h.job_says for h in hits] == ([says] if says else [])
+
+
+JETBRAINS = ("At JetBrains, code is our passion.\n\nHeadquarters: Berlin, Germany; Remote, Germany; Warsaw, Poland; Yerevan\n\n"
+             "We offer relocation support.\n#LI-HYBRID")
+
+
+@pytest.mark.parametrize("description, says", [
+    (JETBRAINS, "Headquarters: Berlin, Germany; Remote, Germany; Warsaw, Poland; Yerevan"),
+    ("We hire globally.\nYou must be based in the US or Canada to apply.", "must be based in the US or Canada"),
+    ("This role is open to candidates in the Americas, Europe, or Israel.", "open to candidates in the Americas, Europe, or Israel"),
+    ("Locations: London, Paris\nAbout the team", "Locations: London, Paris"),
+    ("Office: Austin, Texas", "Office: Austin, Texas"),
+    ("Remote, Germany", "Remote, Germany"),
+    ("Candidates must be located in Brazil.", "must be located in Brazil"),
+    # Company blurbs, and statements that name a region of yours or no place, never count.
+    ("We have offices in 20 countries and customers in Europe.", None),
+    ("Based in Berlin, Acme builds tools that thousands of teams across Europe and Asia use every day.", None),
+    ("Our headquarters are in Berlin, and we work remotely.", None),
+    ("You must be based in Pakistan or the EU.", None),
+    ("Location: Remote, anywhere in the world", None),
+    ("Open to candidates in any time zone.", None),
+    ("#LI-Hybrid", None),  # names no place
+    ("Headquarters: Berlin, Germany\nThis role is open to candidates in EMEA.", None),  # a region of yours is named too
+    ("Fully remote.", None),
+])
+def test_with_only_remote_regions_a_description_saying_where_the_job_is_based_must_name_one_of_your_regions(description, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "JetBrains", "role": "Product Manager", "location": "Anywhere in the World",
+           "description": "Location (as We Work Remotely gives it, often too broad): Anywhere in the World\n\n" + description}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan", "EMEA", "Anywhere"], only_remote_regions=True))
+
+    assert [(h.preference, h.job_says) for h in hits] == ([("remote_regions", says)] if says else [])
+    if says:
+        assert hits[0].reason == f"The description says “{says}”, naming none of your remote regions."
+
+
+def test_a_description_saying_where_the_job_is_based_counts_only_with_only_remote_regions_and_not_over_the_employers_location():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "JetBrains", "role": "Product Manager", "location": "Remote - EMEA", "description": JETBRAINS}
+
+    assert passes_filters(job, preferences(remote_regions=["EMEA"], only_remote_regions=True))[1] == []  # the board's own location
+    assert passes_filters({**job, "location": None}, preferences(remote_regions=["EMEA"]))[1] == []
