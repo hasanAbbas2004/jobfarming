@@ -1354,8 +1354,8 @@ def test_an_alias_the_pipeline_never_defined_is_reported_with_its_file(tmp_path)
     with pytest.raises(ScanError) as e:
         scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
 
-    assert str(e.value) == ("data/pipeline.yaml line 6 uses *nope, but the entry that defined it is gone: write the date in full, "
-                            "like closed: 2026-12-17.")
+    assert str(e.value) == ("data/pipeline.yaml line 6 uses *nope, but the entry that defined it is gone: write the day it was closed in full, "
+                            "like closed: 2026-12-01.")
 
 
 def test_a_pipeline_whose_closing_days_are_aliases_is_written_out_in_full_even_when_nothing_else_changed(tmp_path):
@@ -1475,8 +1475,8 @@ def test_a_posting_no_scan_can_read_again_found_longer_ago_than_your_limit_is_sk
 
     entry = pipeline(root)[0]
     if skipped:
-        assert (entry["filter"], entry["reason"]) == ("skipped", "Found 77 days ago, and no board or feed a scan reads lists it now; "
-                                                                 "your limit is 30.")
+        assert (entry["filter"], entry["reason"]) == ("skipped", "Found more than 30 days ago, and no board or feed a scan reads "
+                                                                 "lists it now.")
     else:
         assert entry["filter"] == "passed"
 
@@ -1513,3 +1513,85 @@ def test_a_board_slow_to_answer_tells_it_is_still_being_read(tmp_path, monkeypat
 
     assert told and all(re.fullmatch(r"still reading, \d+ s so far", line) for line in told)
 
+
+def test_an_alias_used_as_a_whole_entry_whose_anchor_is_gone_is_reported(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(open_entry(2) + "- *nope\n", encoding="utf-8")
+
+    with pytest.raises(ScanError, match=r"line 6 uses \*nope, but the entry that defined it is gone"):
+        scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+
+def test_remove_company_can_remove_the_last_company_keeping_its_comments(tmp_path):
+    from jobfarming.search.scan import remove_company
+    root = tracked(tmp_path, "# my boards\n" + PALANTIR)
+
+    remove_company(root, "Palantir Technologies")
+
+    assert (root / "data" / "companies.yaml").read_text(encoding="utf-8") == "# my boards\n"
+
+
+def test_remove_company_refuses_a_file_it_cant_check_with_its_fix(tmp_path):
+    from jobfarming.search.scan import ScanError, remove_company
+    root = tracked(tmp_path, PALANTIR + "- name: Other\n  board: !foo https://jobs.lever.co/other\n")
+
+    with pytest.raises(ScanError, match="delete that company's lines by hand"):
+        remove_company(root, "Palantir Technologies")
+
+
+TOO_OLD = "- url: {url}\n  company: Hooli\n  role: Product Manager\n  found: '2026-10-01'\n  filter: skipped\n" \
+          "  reason: Found more than 30 days ago, and no board or feed a scan reads lists it now.\n  via: RemoteOK\n"
+
+
+def test_a_posting_skipped_as_too_old_stays_skipped_while_its_feed_fails(tmp_path):
+    root = tracked(tmp_path, "[]\n", "max_posting_age_days: 30\n")
+    (root / "data" / "feeds.yaml").write_text("- remoteok\n", encoding="utf-8")
+    (root / "data" / "pipeline.yaml").write_text(TOO_OLD.format(url="https://remoteok.com/remote-jobs/hooli-1"), encoding="utf-8")
+
+    report = scan(root, answering((503, b"")), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["filter"] == "skipped" and report.rechecked == []
+
+
+def test_a_posting_skipped_as_too_old_is_not_written_again_a_day_later(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\n")
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(TOO_OLD.format(url="https://startup.jobs/hooli-1"), encoding="utf-8")
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+    before = path.stat().st_mtime_ns
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=date(2026, 12, 18))
+
+    assert path.stat().st_mtime_ns == before
+
+
+def test_a_posting_its_board_no_longer_lists_is_closed_not_also_skipped_as_too_old(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\n")
+    (root / "data" / "pipeline.yaml").write_text(
+        "- url: https://job-boards.greenhouse.io/globex/jobs/9\n  company: Globex\n  role: Product Manager\n"
+        "  found: '2026-10-01'\n  filter: passed\n", encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    entry = next(e for e in pipeline(root) if e["url"].endswith("/9"))
+    assert (entry["filter"], "closed" in entry, report.closed, report.rechecked) == ("passed", True, 1, [])
+
+
+def test_a_board_that_takes_longer_than_the_deadline_fails_and_the_scan_goes_on(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.BOARD_DEADLINE_SECONDS", 0.3)
+    root = tracked(tmp_path, GLOBEX + "- {name: Initech, board: https://job-boards.greenhouse.io/initech}\n")
+    never = threading.Event()
+
+    def opener(url: str) -> tuple[int, bytes]:
+        if "globex" in url:
+            never.wait(5)
+        return globex_board((1, "Backend Engineer", "Lisbon"))
+
+    try:
+        report = scan(root, opener, wait=lambda s: None, today=TODAY)
+    finally:
+        never.set()
+
+    assert len(report.failed) == 1, report.failed
+    assert [name for name, _ in report.failed] == ["Globex"] and "run the scan again later" in report.failed[0][1]
+    assert report.read == 1

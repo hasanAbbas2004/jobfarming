@@ -88,6 +88,7 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
     boards are read at once."""
     asked: set[str] = set()
     turns: dict[str, threading.Lock] = {}
+    since: dict[str, float] = {}  # when each job system's request now under way started
     guard = threading.Lock()
     opener = patient(opener, wait)
 
@@ -96,11 +97,19 @@ def _throttled(opener: Opener, wait: Callable[[float], None]) -> Opener:
         domain = ".".join(host.split(".")[-2:])  # the job system: some give each company a host of its own
         with guard:
             turn = turns.setdefault(domain, threading.Lock())
-        with turn:
+        # A request still under way after BOARD_DEADLINE_SECONDS was given up on (see _read_by_deadline): the next goes ahead.
+        while not (mine := turn.acquire(timeout=0.2)):
+            if time.monotonic() - since.get(domain, time.monotonic()) >= BOARD_DEADLINE_SECONDS:
+                break
+        since[domain] = time.monotonic()
+        try:
             if domain in asked:
                 wait(next((system.seconds_between for system in SYSTEMS if system.owns(host)), JobSystem.seconds_between))
             asked.add(domain)
             return opener(url, *data)
+        finally:
+            if mine:
+                turn.release()
 
     return throttled
 
@@ -145,6 +154,9 @@ def _answer(read: tuple[Future, threading.Semaphore], progress: Callable[[str], 
     return future.result()
 
 
+BOARD_DEADLINE_SECONDS = 300  # a board still being read after this, as by a server sending its answer a few bytes at a time, fails
+
+
 def _read_in_turn(group: list, slot: threading.Semaphore, stop: threading.Event) -> None:
     while group:  # each answer is let go once it is taken, so finished boards don't stay in memory
         read, future = group.pop(0)
@@ -154,10 +166,32 @@ def _read_in_turn(group: list, slot: threading.Semaphore, stop: threading.Event)
         if stop.is_set():
             future.cancel()
             continue
+        _read_by_deadline(read, future, stop)
+
+
+def _read_by_deadline(read: Callable[[], object], future: Future, stop: threading.Event) -> None:
+    """Give the future the read's answer, or what it raised; a BoardFailure if it takes longer than BOARD_DEADLINE_SECONDS.
+    The read runs on its own daemon thread, left behind when it is too slow, so the boards after it are read all the same."""
+    inner: Future = Future()
+
+    def run() -> None:
         try:
-            future.set_result(read())
+            inner.set_result(read())
         except BaseException as e:  # noqa: BLE001 - given to the scan, which raises it
-            future.set_exception(e)
+            inner.set_exception(e)
+
+    threading.Thread(target=run, daemon=True).start()
+    deadline = time.monotonic() + BOARD_DEADLINE_SECONDS
+    while not wait_for([inner], timeout=0.2).done:
+        if stop.is_set() or time.monotonic() >= deadline:
+            minutes = BOARD_DEADLINE_SECONDS / 60
+            future.set_result(BoardFailure(f"Its board was still being read after {minutes:g} minutes, so the scan went on without "
+                                           "it. The job system may be slow right now: run the scan again later."))
+            return
+    if inner.exception() is not None:
+        future.set_exception(inner.exception())
+    else:
+        future.set_result(inner.result())
 
 
 def companies_file(root: Path) -> Path:
@@ -270,26 +304,33 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
             f"too. {fix}")
 
 
-def _load_pipeline(path: Path, today: date | None = None) -> Pipeline:
+def _load_pipeline(path: Path) -> Pipeline:
     """The pipeline, read fast when it is written as a scan writes it, else through ruamel's round trip (which says what is wrong)."""
     text = _read_text(path, newline="")  # an entry kept as it was keeps its line endings
     try:
         return Pipeline.read(text)
     except NotPlain:
         pass
-    _no_lost_anchor(text, today or date.today())
+    _no_lost_anchor(text)
     entries = _read_list(text.replace("\r\n", "\n"), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
     return Pipeline.whole(CommentedSeq() if entries is None else entries)
 
 
-def _no_lost_anchor(text: str, today: date) -> None:
+_ALIAS_MEANS = {"closed": "the day it was closed", "found": "the day it was found"}
+
+
+def _no_lost_anchor(text: str) -> None:
     """Raise ScanError, saying what to write, for an alias (`*id001`) whose anchor (`&id001`) is gone: ruamel would call it a
     quote left open. Earlier scans wrote one closing day so, and deleting the entry that held it by hand breaks the rest."""
     anchors = set(re.findall(r"&([A-Za-z0-9_-]+)", text))
     for n, line in enumerate(text.splitlines(), 1):
-        if (m := re.fullmatch(r"\s*-?\s*([\w-]+):\s+\*([A-Za-z0-9_-]+)\s*", line)) and m[2] not in anchors:
-            raise ScanError(f"data/pipeline.yaml line {n} uses *{m[2]}, but the entry that defined it is gone: write the date in "
-                            f"full, like {m[1]}: {today.isoformat()}.")
+        if (m := re.fullmatch(r"\s*-?\s*(?:([\w-]+):\s+)?\*([A-Za-z0-9_-]+)\s*", line)) and m[2] not in anchors:
+            gone = f"data/pipeline.yaml line {n} uses *{m[2]}, but the entry that defined it is gone: "
+            if not m[1]:
+                raise ScanError(gone + "write that entry out in full, or delete the line.")
+            if m[1] in _ALIAS_MEANS:  # an example day, not today's: today would start a closed entry's 30 days again
+                raise ScanError(gone + f"write {_ALIAS_MEANS[m[1]]} in full, like {m[1]}: 2026-12-01.")
+            raise ScanError(gone + f"write its {m[1]} in full.")
 
 
 def _write_pipeline(path: Path, pipeline: Pipeline) -> None:
@@ -318,11 +359,11 @@ _ORDER = ["long_title", "blocked_companies", "max_years_required", "title_keywor
 
 
 def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[str], saved_names: set, today: date | None,
-                      report: ScanReport, unread: set[str] = frozenset()) -> bool:
+                      report: ScanReport, unread: set[str] = frozenset(), read_in_full: set[str] = frozenset()) -> bool:
     """Check again, with the search filters as they are now, each open entry whose result is the scan's own: one no board or
     feed listed this scan from what the pipeline saved of it (company, role, location), keeping the skips only its text could
-    tell, and skipping one found longer ago than max_posting_age_days unless its board or feed is in `unread` (failed or read
-    only in part this scan); and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
+    tell, and skipping one found longer ago than max_posting_age_days (kept as it was while its board or feed is in `unread`,
+    failed or read only in part this scan, and never for one `read_in_full`, which closing takes care of); and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
     changed, now_listed = False, {f.url: f for f in report.rechecked}
     for entry in entries:
         if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry):
@@ -342,9 +383,12 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
             now += [(key, text) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)]
             days = _days_since(entry.get("found"), today or date.today())
             limit = preferences.max_posting_age_days
-            if (limit is not None and days is not None and days > limit and not any(k == "max_posting_age_days" for k, _ in now)
-                    and _source(entry) not in unread):
-                now.append(("unlisted_age", SCAN_REASONS["unlisted_age"].format(days=days, limit=limit)))
+            source = _source(entry)
+            if source in unread:  # it may be listed still: as it was
+                now += [(key, text) for key, text in old if key == "unlisted_age" and limit is not None]
+            elif (limit is not None and days is not None and days > limit and source not in read_in_full
+                  and not any(k == "max_posting_age_days" for k, _ in now)):
+                now.append(("unlisted_age", SCAN_REASONS["unlisted_age"].format(limit=limit)))
         if len(role) > TITLE_CHARACTERS and not any(k == "long_title" for k, _ in now):
             now.append(("long_title", SCAN_REASONS["long_title"]))
         if same_job(company, role) in saved_names and not own:
@@ -449,7 +493,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         raise ScanError(str(e)) from e
     companies = load_companies(root, feeds)
     path = pipeline_file(root)
-    pipe = _load_pipeline(path, today)
+    pipe = _load_pipeline(path)
     entries = pipe.entries
     found_on = (today or date.today()).isoformat()
     keyed = [(_key(e.get("url")), e) for e in entries if isinstance(e, dict)]
@@ -604,7 +648,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 _write_pipeline(path, pipe)
                 unsaved, written = False, time.monotonic()
                 took = written - started
-        unsaved |= _recheck_the_rest(entries, touched, preferences, saved, saved_names, today, report, unread)
+        unsaved |= _recheck_the_rest(entries, touched, preferences, saved, saved_names, today, report, unread,
+                                     {listing.via or listing.link.lower() for listing in listings})
         report.closed, report.dropped, changed = _close_taken_down(pipe, listings, today or date.today())
         unsaved |= changed
     finally:
@@ -793,7 +838,12 @@ def remove_company(root: Path, which: str) -> Tracked:
     if len(groups) != len(entries):
         raise ScanError(cant)
     text = "".join(line for n, (above, own) in enumerate(groups) for line in above + ([] if n == i else own)) + "".join(tail)
-    if YAML(typ="safe").load(text.replace("\r\n", "\n")) != [c for n, c in enumerate(YAML(typ="safe").load(raw.replace("\r\n", "\n"))) if n != i]:
+    try:  # the file read again, without that entry, must be the same list without it (an empty file reads as none)
+        same = (YAML(typ="safe").load(text.replace("\r\n", "\n")) or []) == [
+            c for n, c in enumerate(YAML(typ="safe").load(raw.replace("\r\n", "\n"))) if n != i]
+    except YAMLError as e:  # a tag such as `!foo`, which the round trip reads but the check can't
+        raise ScanError(cant) from e
+    if not same:
         raise ScanError(cant)
     write_atomic(path, text.encode("utf-8"))  # refuses a read-only file
     return Tracked(str(entries[i].get("name")), str(entries[i].get("board")), None)
