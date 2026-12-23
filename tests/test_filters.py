@@ -985,3 +985,56 @@ def test_us_in_lowercase_is_a_word_even_when_your_regions_name_the_us():
 
     assert hits == []
 
+
+def test_a_blocked_place_written_in_lowercase_rules_the_job_out():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": None,
+           "description": "About us.\n\nYou must be based in germany.\n"}
+
+    _, hits = passes_filters(job, preferences(blocked_locations=["Germany"]))
+
+    assert [h.preference for h in hits] == ["blocked_locations"]
+
+
+def test_a_blocked_code_in_the_title_is_let_through_by_another_name_of_your_region():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Engineer (UK)", "description": "", "location": None}
+
+    assert passes_filters(job, preferences(blocked_locations=["UK"], remote_regions=["Great Britain"]))[1] == []
+
+
+def test_a_feed_jobs_location_line_in_its_first_lines_wins_over_the_feeds_anywhere():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Bridger Photonics", "role": "Program Manager (APAC)", "location": "Anywhere",
+           "url": "https://remotive.com/remote-jobs/project-management/program-manager-apac-1",
+           "description": "Program Manager (APAC)\nBridger Photonics, Inc.\nLocation: Australia\n\nAbout\nBridger creates LiDAR sensors.\n"}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan"], only_remote_regions=True))
+
+    assert [(h.preference, h.job_says) for h in hits] == [("remote_regions", "Australia")]
+
+
+def test_a_feed_description_naming_your_region_in_lowercase_in_one_of_its_statements_passes():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "url": "https://remotive.com/remote-jobs/product/product-manager-1",
+           "description": "You must be based in Berlin.\nYou must be based in portugal."}
+
+    assert passes_filters(job, preferences(remote_regions=["Portugal"], only_remote_regions=True))[1] == []
+
+
+@pytest.mark.parametrize("description, says", [
+    ("Location: The role is based in Berlin", ["role is based in Berlin"]),  # a sentence, read for what it says
+    ("Location: Applicants may be hired in Berlin", []),  # a sentence that says nothing the filters read
+    ("Location: Remote within Europe. Berlin office optional", ["Location: Remote within Europe. Berlin office optional"]),
+    ("Location: Berlin, Germany. Office optional", ["Location: Berlin, Germany. Office optional"]),  # places, then a note
+])
+def test_a_location_label_is_read_as_places_when_it_names_them_and_as_a_sentence_otherwise(description, says):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": "Product Manager", "location": "Anywhere",
+           "description": "Location (as Remotive gives it, often too broad): Anywhere\n\n" + description}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Pakistan"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == says
+

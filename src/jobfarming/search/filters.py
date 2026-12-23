@@ -647,16 +647,6 @@ _CLAUSE_AFTER = re.compile(r"\s*,\s*(?:and|but|which|while)\b.*$|\s+(?:to|who|an
 _PLACE_PIECES = re.compile(r"\s*(?:[;|/,\u2022]|\bor\b|\band\b)\s*", re.I)
 
 
-# Words after a `Location:` label that read as a sentence, not a list of places: a verb, or one sentence ending before another.
-_SENTENCE_VERB = re.compile(r"\b(?:can|may|will|must|should|could)\s+be\b|\b(?:is|are)\s+(?:based|located|open|remote)\b", re.I)
-_SENTENCE_STOP = re.compile(r"\b([A-Za-z]*[a-z]{2})[.!?]\s+[A-Z][a-z]")  # "…in the US. We are", not "St. Louis"
-_SHORT_FORMS = {"st", "ft", "mt", "dr", "mr", "ms", "mrs", "jr", "sr", "inc", "ltd", "co", "corp", "ave", "rd", "blvd", "etc", "vs"}
-
-
-def _reads_as_a_sentence(text: str) -> bool:
-    return bool(_SENTENCE_VERB.search(text)) or any(m[1].casefold() not in _SHORT_FORMS for m in _SENTENCE_STOP.finditer(text))
-
-
 def _lists_places(text: str) -> bool:
     """Whether the words after a `Location:` label list places: every piece names one, or none at all ("Remote")."""
     pieces = [p for p in _PLACE_PIECES.split(text) if p.strip()]
@@ -673,9 +663,9 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
         if not line or line.startswith("Location (as "):  # a feed's own location, read as the posting's location
             continue
         m = _LABEL_LINE.fullmatch(line) or _REMOTE_LINE.fullmatch(line)
-        # A sentence after the label ("Location: This position can be based anywhere in the US. ...") is read below for
-        # what it says; words that list no places ("Location: Our team collaborates with offices in Berlin") aren't one.
-        if m and not _reads_as_a_sentence(m[1]) and (_lists_places(m[1]) or m.re is _REMOTE_LINE):
+        # Words after the label that aren't a list of places, such as a sentence ("Location: This position can be based
+        # anywhere in the US.", "Location: Our team collaborates with offices in Berlin"), are read below for what they say.
+        if m and (_lists_places(m[1]) or m.re is _REMOTE_LINE):
             found.append((line, m[1]))
             continue
         if m := _COMPANY_LINE.fullmatch(line):
