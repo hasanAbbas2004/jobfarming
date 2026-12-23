@@ -892,6 +892,37 @@ def test_jobs_stays_within_100_columns_and_puts_a_name_too_long_for_its_row_on_a
     assert len(long.slug) > 70 and max(len(line) for line in out.splitlines()) <= 100
 
 
+def test_a_jobs_row_of_exactly_100_columns_stays_on_one_line_and_one_of_101_puts_the_name_on_its_own(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    fits = add_job(root, "A", "x" * 69, "text\n", today=date(2026, 12, 1)).slug
+    over = add_job(root, "A", "y" * 70, "text\n", today=date(2026, 12, 1)).slug
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+
+    assert lines[1] == f"-        -       2026-12-01  {fits}" and len(lines[1]) == 100
+    assert lines[2:] == ["-        -       2026-12-01", f"  {over}"]
+
+
+def test_jobs_notes_no_duplicate_link_whose_other_job_is_already_discarded(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    link = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+    saved_job(root, url=link)
+    main(["status", "canonical-junior-project-manager", "Applied"])
+    extra = add_job(root, "Canonical", "Junior PM", "text\n").folder
+    (extra / "state.yaml").write_text((extra / "state.yaml").read_text(encoding="utf-8") + f"url: {link}\n", encoding="utf-8")
+    main(["status", "canonical-junior-pm", "Discarded"])
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert not any(line.startswith("[NOTE]") for line in capsys.readouterr().out.splitlines())
+
+
 def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(tmp_path, monkeypatch, capsys):
     from jobfarming.jobs import add_job
     root = repo(tmp_path, monkeypatch)
