@@ -141,9 +141,12 @@ def _link(feed: Feed, link) -> str | None:
     anywhere else in the pipeline. Its tracking parameters (`utm_source`, `ref=rss`) are left out, the rest kept as written."""
     if not isinstance(link, str) or link != link.strip() or any(c.isspace() for c in link):
         return None
-    parts = urlsplit(link)
-    host = (parts.hostname or "").lower()
-    if parts.scheme.lower() not in ("https", "http") or parts.username or parts.password or parts.port or \
+    try:
+        parts = urlsplit(link)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:  # "https://[bad", a port of 99999: no link at all
+        return None
+    if parts.scheme.lower() not in ("https", "http") or parts.username or parts.password or port or \
             host not in (feed.host, f"www.{feed.host}") or one_line(link) != link:
         return None
     kept = [piece for piece in parts.query.split("&") if piece and tells_jobs_apart(*unquote_plus(piece).partition("=")[::2])]

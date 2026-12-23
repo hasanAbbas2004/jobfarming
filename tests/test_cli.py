@@ -2564,3 +2564,31 @@ def test_add_company_writes_companies_yaml_with_the_files_own_line_endings(tmp_p
     written = path.read_bytes().decode()
     assert "Canonical" in written and written.count(newline) == written.count("\n") == 4
 
+
+BAD_LINKS = ["https://[bad", "https://himalayas.app:99999/companies/x/jobs/y"]
+
+
+@pytest.mark.parametrize("link", BAD_LINKS)
+def test_add_job_with_a_link_that_isnt_one_falls_back_with_its_fix(tmp_path, monkeypatch, capsys, link):
+    repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: pytest.fail("nothing is asked"))
+    capsys.readouterr()
+
+    main(["add-job", "--url", link])
+
+    assert capsys.readouterr().out.startswith("[FALLBACK]")
+
+
+@pytest.mark.parametrize("link", BAD_LINKS)
+def test_check_open_with_a_hand_edited_link_that_isnt_one_says_so(tmp_path, monkeypatch, capsys, link):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://job-boards.greenhouse.io/canonical/jobs/5861481")
+    state = folder / "state.yaml"
+    state.write_text(state.read_text(encoding="utf-8").replace("https://job-boards.greenhouse.io/canonical/jobs/5861481", link),
+                     encoding="utf-8")
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: pytest.fail("nothing is asked"))
+    capsys.readouterr()
+
+    main(["check-open", str(folder)])
+    assert capsys.readouterr().out.startswith("[UNKNOWN]")  # no traceback
+
