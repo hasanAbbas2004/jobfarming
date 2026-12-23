@@ -468,9 +468,21 @@ def _location_lines(job: dict) -> list[str]:
     return [" ".join(line.split()) for line in lines if line.strip()]
 
 
+# A region that means "anywhere" names no place when a place follows it: "anywhere in the US" is the US.
+_ANYWHERE = {"anywhere", "worldwide", "global", "globally", "everywhere", "international", "remote", "world", "work from anywhere"}
+_PLACE_AFTER = re.compile(r"\s*\(?\s*(?:in|within|from|across)\s+(?:the\s+)?([A-Z][\w.]*)")
+
+
 def _named(terms: list[str], text: str) -> str | None:
     """The first of the terms the text names, as written in the filter."""
-    return next((t for t in terms if t.strip() and re.search(_term(t), text, re.I)), None)
+    return next((t for t in terms if t.strip() and any(_counts(t, text, m) for m in re.finditer(_term(t), text, re.I))), None)
+
+
+def _counts(term: str, text: str, match: re.Match) -> bool:
+    if " ".join(term.casefold().split()) not in _ANYWHERE:
+        return True
+    after = _PLACE_AFTER.match(text, match.end())
+    return not after or not re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", after[1]))  # "in the World" is still anywhere
 
 
 def _blocked_location(lines: list[str], preferences) -> FilterHit | None:

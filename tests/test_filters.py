@@ -662,3 +662,31 @@ def test_a_description_counts_as_saying_where_the_job_is_based_only_when_it_name
     _, hits = passes_filters(job, preferences(remote_regions=["Europe", "Portugal"], only_remote_regions=True))
 
     assert [h.job_says for h in hits] == ([says] if says else [])
+
+
+@pytest.mark.parametrize("location, ruled_out", [
+    ("This position can be based anywhere in the US.", True),  # "anywhere", but in a place that isn't yours
+    ("Remote - anywhere within the United States", True),
+    ("Worldwide (within the EU)", True),
+    ("Anywhere in the World", False),
+    ("Remote - Anywhere", False),
+    ("Anywhere in Pakistan", False),  # the place is yours
+    ("Global", False),
+])
+def test_a_region_word_like_anywhere_counts_only_when_no_place_follows_it(location, ruled_out):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "OpenSesame", "role": "Product Manager", "description": "Fully remote.", "location": location}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Anywhere", "Worldwide", "Global", "Pakistan"], only_remote_regions=True))
+
+    assert [h.preference for h in hits] == (["remote_regions"] if ruled_out else [])
+
+
+def test_a_saved_jobs_location_line_saying_anywhere_in_a_place_is_judged_by_that_place():
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "OpenSesame", "role": "Product Manager",
+           "description": "Location: This position can be based anywhere in the US.\n\nAbout the role."}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Anywhere"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == ["This position can be based anywhere in the US."]
