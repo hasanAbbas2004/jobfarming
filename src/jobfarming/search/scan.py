@@ -28,7 +28,7 @@ from jobfarming.search.feeds import FEEDS, FeedError, feed_id, feed_names, load_
 from jobfarming.search.fetch import Board, BoardFailure, Opener, patient, read_board
 from jobfarming.search.filters import OWN_REASON, SAVED_ROLE, company_key, filter_result, passes_filters, reasons_in, short_reason
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
-from jobfarming.search.pipeline import NotPlain, Pipeline
+from jobfarming.search.pipeline import NotPlain, Pipeline, split_entries
 
 
 def _key(url) -> str:
@@ -706,6 +706,42 @@ def _entry(name: str, link: str) -> CommentedMap:
     entry = CommentedMap([("name", name), ("board", link)])
     entry.fa.set_flow_style()  # one line per company, so deleting a line stops tracking it
     return entry
+
+
+def remove_company(root: Path, which: str) -> Tracked:
+    """Stop tracking a company, named by its name (any case or spelling) or its board link: its entry's lines leave
+    data/companies.yaml, and every other line, comments too, stays as written. Raises ScanError, with what to do, when no
+    company or several match, or the file can't be changed safely."""
+    path = companies_file(root)
+    companies, _ = _read_companies(path)
+    which = one_line(which)
+    board, key = find_board(which), company_key(which)
+    entries = [c for c in companies or []]
+    by_link = [i for i, c in enumerate(entries) if board and isinstance(c, dict) and _same_board(c.get("board"), board[1].link)]
+    by_name = [i for i, c in enumerate(entries) if key and isinstance(c, dict) and isinstance(c.get("name"), str)
+               and company_key(c["name"]) == key]
+    matches = by_link or by_name
+    if not matches:
+        names = ", ".join(str(c.get("name")) for c in entries if isinstance(c, dict)) or "none"
+        raise ScanError(f"No tracked company is called {which} or has that board: the companies tracked are {names}. Nothing was changed.")
+    if len(matches) > 1:
+        count = {2: "Two", 3: "Three"}.get(len(matches), str(len(matches)))
+        raise ScanError(f"{count} tracked companies are called {which}: give the board link instead, like "
+                        f"`uv run jobfarming remove-company {entries[matches[0]].get('board')}`. Nothing was changed.")
+    i = matches[0]
+    raw = _read_text(path, newline="")
+    cant = "data/companies.yaml isn't one company a line or block, so its lines can't be told apart: delete that company's lines by hand."
+    try:
+        groups, tail = split_entries(raw)
+    except NotPlain as e:
+        raise ScanError(cant) from e
+    if len(groups) != len(entries):
+        raise ScanError(cant)
+    text = "".join(line for n, (above, own) in enumerate(groups) for line in above + ([] if n == i else own)) + "".join(tail)
+    if YAML(typ="safe").load(text.replace("\r\n", "\n")) != [c for n, c in enumerate(YAML(typ="safe").load(raw.replace("\r\n", "\n"))) if n != i]:
+        raise ScanError(cant)
+    write_atomic(path, text.encode("utf-8"))  # refuses a read-only file
+    return Tracked(str(entries[i].get("name")), str(entries[i].get("board")), None)
 
 
 def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str], list[tuple[str, str]], list[str]]:

@@ -105,7 +105,9 @@ def test_a_greenhouse_lever_or_ashby_board_gives_the_day_each_posting_was_first_
     assert [p.posted for p in ashby.postings] == ["2024-03-04", "2026-09-08"]
 
 
-GONE = " If it's a board you track, it is gone: delete its lines in data/companies.yaml, or track its new board with `uv run jobfarming add-company <link>`."
+def gone(board: str) -> str:
+    return (f" If it's a board you track, it is gone: stop tracking it with `uv run jobfarming remove-company {board}`, or track its "
+            "new board with `uv run jobfarming add-company <link>`.")
 
 
 @pytest.mark.parametrize("link, answer, message", [
@@ -113,11 +115,11 @@ GONE = " If it's a board you track, it is gone: delete its lines in data/compani
      f"`https://acme.example/careers` isn't a {SYSTEMS} job board. Give the link of the company's list of jobs, like "
      "https://jobs.lever.co/acme or https://acme.recruitee.com."),
     ("https://job-boards.greenhouse.io/nobody", (404, b""),
-     "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + GONE),
+     "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + gone("https://job-boards.greenhouse.io/nobody")),
     ("https://jobs.lever.co/nobody", (404, b""),
-     "Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + GONE),
+     "Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + gone("https://jobs.lever.co/nobody")),
     ("https://jobs.ashbyhq.com/nobody", (404, b""),
-     "Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + GONE),
+     "Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, and use that link." + gone("https://jobs.ashbyhq.com/nobody")),
     ("https://jobs.lever.co/acme", (503, b""), "Lever answered HTTP 503 instead of the board. Run this again later."),
     ("https://jobs.lever.co/acme", OSError("timed out"), "Couldn't reach Lever (timed out). Check the internet connection, then run this again."),
     ("https://jobs.lever.co/acme", (200, b"<html>busy</html>"),
@@ -379,7 +381,7 @@ def test_a_board_that_fails_is_reported_with_its_fix_and_the_rest_of_the_scan_go
     report = scan(root, opener, wait=lambda s: None, today=TODAY)
 
     assert report.failed == [("Nobody", "Greenhouse has no board called `nobody` (HTTP 404). Open the company's careers page, "
-                                        "follow it to its list of jobs, and use that link." + GONE)]
+                                        "follow it to its list of jobs, and use that link." + gone("https://job-boards.greenhouse.io/nobody"))]
     assert [e["company"] for e in pipeline(root)] == ["Palantir Technologies", "Palantir Technologies"]
 
 
@@ -1437,3 +1439,21 @@ def test_a_long_location_is_quoted_short_in_a_reason():
     _, hits = passes_filters(job, Preferences(remote_regions=["Pakistan"], only_remote_regions=True))
 
     assert hits[0].job_says == where and len(hits[0].reason) < 150 and "…" in hits[0].reason
+
+
+def test_remove_company_takes_out_only_that_entry_and_keeps_every_comment(tmp_path):
+    from jobfarming.search.scan import remove_company
+    root = tracked(tmp_path, "# boards\n- name: Nobody  # dead?\n  board: https://jobs.lever.co/nobody\n# next\n" + PALANTIR)
+
+    removed = remove_company(root, "NOBODY")
+
+    assert (removed.name, removed.link) == ("Nobody", "https://jobs.lever.co/nobody")
+    assert (root / "data" / "companies.yaml").read_text(encoding="utf-8") == "# boards\n# next\n" + PALANTIR
+
+
+def test_remove_company_refuses_a_name_two_companies_have(tmp_path):
+    from jobfarming.search.scan import ScanError, remove_company
+    root = tracked(tmp_path, PALANTIR + PALANTIR.replace("palantir", "palantir2"))
+
+    with pytest.raises(ScanError, match="Two tracked companies are called Palantir Technologies: give the board link instead"):
+        remove_company(root, "Palantir Technologies")

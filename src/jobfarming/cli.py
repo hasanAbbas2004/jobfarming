@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     company = sub.add_parser("add-company", help="Track a company's job board on a job system jobfarming reads, such as Greenhouse, Lever or Workday, after checking its jobs can be read.")
     company.add_argument("link", help="The board's link, like https://jobs.lever.co/acme (a posting's link works too).")
     company.add_argument("--name", help="The company's name, if the board doesn't give it.")
+    removing = sub.add_parser("remove-company", help="Stop tracking a company's board, by its name or board link, keeping the rest of data/companies.yaml.")
+    removing.add_argument("company", help="The company's name as tracked, or its board link.")
     sub.add_parser("scan", help="Read every tracked company's board and add the postings not seen before to data/pipeline.yaml.")
     importer = sub.add_parser("import-career-ops", help="Import a job search kept in career-ops: one job for each application "
                               "in its tracker, with its status and history. Jobs already saved are left as they are.")

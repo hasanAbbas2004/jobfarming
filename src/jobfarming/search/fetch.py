@@ -293,8 +293,8 @@ def _ask_board(system: JobSystem, at: BoardAt, offset: int, opener: Opener):
         return BoardFailure(f"Couldn't reach {name} ({e or type(e).__name__}). Check the internet connection, then run this again.")
     if status == 404:
         return BoardFailure(f"{name} has no {system.board_word} called `{at.name}` (HTTP 404). Open the company's careers page, follow it "
-                            "to its list of jobs, and use that link. If it's a board you track, it is gone: delete its lines in "
-                            "data/companies.yaml, or track its new board with `uv run jobfarming add-company <link>`.")
+                            "to its list of jobs, and use that link. If it's a board you track, it is gone: stop tracking it with "
+                            f"`uv run jobfarming remove-company {at.link}`, or track its new board with `uv run jobfarming add-company <link>`.")
     if status != 200:
         return BoardFailure(f"{name} answered HTTP {status} instead of the board. Run this again later.")
     try:

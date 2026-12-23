@@ -16,7 +16,7 @@ from jobfarming.output import (
 from jobfarming.profile import ProfileInvalid, load_profile
 from jobfarming.search.feeds import FEEDS, FeedError, add_feed
 from jobfarming.search.filters import passes_filters
-from jobfarming.search.scan import CLOSED_KEPT_DAYS, BoardFailure, ScanError, add_company, scan
+from jobfarming.search.scan import CLOSED_KEPT_DAYS, BoardFailure, ScanError, add_company, remove_company, scan
 
 
 def _filters(root: Path, job: str) -> int:
@@ -85,8 +85,6 @@ def _scan(root: Path) -> int:
                 print(f"[{label}] {found.company}: {found.role}{where} {found.url}")
     for company, message in report.partial:
         print(f"[NOTE] {company}: {message}")
-    for company, message in report.failed:
-        print(f"[FAIL] {company}: {message}")
     if report.added:
         passed, skipped = passed_and_skipped(report.added)
         print(f"{plural(len(report.added), 'new posting')}: {passed} passed your search filters, and "
@@ -110,12 +108,26 @@ def _scan(root: Path) -> int:
     if report.dropped:
         print(f"{plural(report.dropped, 'posting')} closed {CLOSED_KEPT_DAYS} or more days ago {verb(report.dropped, 'was', 'were')} "
               "removed from data/pipeline.yaml.")
+    for company, message in report.failed:  # together at the end, each with its fix
+        print(f"[FAIL] {company}: {message}")
     return 1 if report.failed else 0
+
+
+def _remove_company(root: Path, which: str) -> int:
+    try:
+        removed = remove_company(root, which)
+    except ScanError as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(cant("write", e, "data/companies.yaml"))
+    print(f"[OK] Stopped tracking {removed.name} ({removed.link}). Its postings stay in data/pipeline.yaml.")
+    return 0
 
 
 COMMANDS = {
     "filters": lambda root, args: _filters(root, args.job),
     "add-company": lambda root, args: _add_company(root, args.link, args.name),
+    "remove-company": lambda root, args: _remove_company(root, args.company),
     "add-feed": lambda root, args: _add_feed(root, args.name),
     "scan": lambda root, args: _scan(root),
 }

@@ -1115,10 +1115,10 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
         "Reading the Nobody board...\n"
         "[NEW] Canonical: Junior Project Manager (Home Based - Americas; Home Based - APAC) "
         "https://job-boards.greenhouse.io/canonical/jobs/5861481\n"
-        "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
-        "and use that link. If it's a board you track, it is gone: delete its lines in data/companies.yaml, or track its new board "
-        "with `uv run jobfarming add-company <link>`.\n"
         "2 new postings: 1 passed your search filters, and 1 was skipped by them (each with its reason in data/pipeline.yaml).\n"
+        "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
+        "and use that link. If it's a board you track, it is gone: stop tracking it with "
+        "`uv run jobfarming remove-company https://jobs.lever.co/nobody`, or track its new board with `uv run jobfarming add-company <link>`.\n"
     )
 
     (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
@@ -1170,9 +1170,9 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
 
     assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
-                                       "follow it to its list of jobs, and use that link. If it's a board you track, it is gone: delete "
-                                       "its lines in data/companies.yaml, or track its new board with `uv run jobfarming add-company "
-                                       "<link>`. Nothing was saved.\n")
+                                       "follow it to its list of jobs, and use that link. If it's a board you track, it is gone: stop "
+                                       "tracking it with `uv run jobfarming remove-company https://jobs.ashbyhq.com/nobody`, or track its "
+                                       "new board with `uv run jobfarming add-company <link>`. Nothing was saved.\n")
     assert not (root / "data" / "companies.yaml").exists()
 
 
@@ -1323,7 +1323,8 @@ def test_scan_where_every_board_failed_says_none_was_read_and_an_empty_board_get
         "[OK] Tracking Spotify (https://jobs.lever.co/spotify): 0 open postings right now. If the company is hiring, its jobs may "
         "have moved to another job system: check its careers page, and track that board instead.\n")
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.endswith("\nNo board or feed could be read, so nothing was added.\n")
+    assert capsys.readouterr().out.endswith("\nNo board or feed could be read, so nothing was added.\n"
+                                            "[FAIL] Spotify: Lever answered HTTP 503 instead of the board. Run this again later.\n")
     assert not (root / "data" / "pipeline.yaml").exists()
 
 
@@ -2331,7 +2332,8 @@ def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_posting
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n")
+    assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n[FAIL] RemoteOK: RemoteOK answered HTTP 503 "
+                                            "instead of its postings. Run this again later.\n")  # failures together, last
 
 
 def test_scan_counts_the_postings_taken_down_and_those_closed_long_ago_it_removed(tmp_path, monkeypatch, capsys):
@@ -2372,3 +2374,25 @@ def test_check_open_asks_jobicy_about_a_posting_saved_from_it(tmp_path, monkeypa
     assert capsys.readouterr().out == "[CLOSED] Jobicy no longer lists this posting: it expired or was taken down.\n"
     assert asked == ["https://jobicy.com/api/jobs?jobId=301"]
     assert load_job(folder)["open"] is False
+
+
+def test_remove_company_stops_tracking_a_board_and_keeps_the_rest_of_the_file(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# my companies\n- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n# gone?\n"
+                    "- {name: Nobody, board: https://jobs.lever.co/nobody}\n- {name: Palantir, board: https://jobs.lever.co/palantir}\n",
+                    encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["remove-company", "https://jobs.lever.co/nobody/"]) == 0
+    assert capsys.readouterr().out == ("[OK] Stopped tracking Nobody (https://jobs.lever.co/nobody). Its postings stay in "
+                                       "data/pipeline.yaml.\n")
+    assert path.read_text(encoding="utf-8") == ("# my companies\n- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n"
+                                                "# gone?\n- {name: Palantir, board: https://jobs.lever.co/palantir}\n")
+
+    assert main(["remove-company", "palantir"]) == 0
+    assert "Palantir" not in path.read_text(encoding="utf-8")
+
+    assert main(["remove-company", "Initech"]) == 1
+    assert capsys.readouterr().out.endswith("[FAIL] No tracked company is called Initech or has that board: the companies tracked are "
+                                            "Canonical. Nothing was changed.\n")

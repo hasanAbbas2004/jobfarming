@@ -127,25 +127,8 @@ class Pipeline:
     def read(cls, text: str) -> "Pipeline":
         """The file's text read fast; raises NotPlain for a file not in the form it reads (ruamel says what is wrong)."""
         newline = "\r\n" if "\r\n" in text[:text.find("\n") + 1] else "\n" if "\n" in text else None
-        lines = text.split("\n")
-        lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
-        groups: list[tuple[list[str], list[str]]] = []  # (blank and comment lines above, the entry's lines)
-        waiting: list[str] = []
-        for line in lines:
-            bare = line.rstrip("\r\n")
-            if not bare.strip() or bare.lstrip().startswith("#"):
-                waiting.append(line)
-            elif bare == "-" or bare.startswith("- "):
-                waiting = _give_back(groups, waiting)
-                groups.append((waiting, [line]))
-                waiting = []
-            elif not groups or not bare.startswith(" "):
-                raise NotPlain(bare)
-            else:
-                groups[-1][1].extend(waiting + [line])
-                waiting = []
+        groups, waiting = split_entries(text)
         anchors: dict = {}
-        waiting = _give_back(groups, waiting)
         chunks = [_chunk(above, own, anchors) for above, own in groups]
         return cls([c.entry for c in chunks], chunks, "".join(waiting), newline or "")
 
@@ -195,6 +178,30 @@ def _tokens(item) -> list[CommentToken]:
     if isinstance(item, (list, tuple)):
         return [t for sub in item for t in _tokens(sub)]
     return []
+
+
+def split_entries(text: str) -> tuple[list[tuple[list[str], list[str]]], list[str]]:
+    """A YAML list's text, one entry after another at the start of a line: each entry as (the blank and comment lines right
+    above it, its own lines, with the comment lines indented under it), and the lines after the last. Raises NotPlain for
+    a file in another form."""
+    lines = text.split("\n")
+    lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
+    groups: list[tuple[list[str], list[str]]] = []
+    waiting: list[str] = []
+    for line in lines:
+        bare = line.rstrip("\r\n")
+        if not bare.strip() or bare.lstrip().startswith("#"):
+            waiting.append(line)
+        elif bare == "-" or bare.startswith("- "):
+            waiting = _give_back(groups, waiting)
+            groups.append((waiting, [line]))
+            waiting = []
+        elif not groups or not bare.startswith(" "):
+            raise NotPlain(bare)
+        else:
+            groups[-1][1].extend(waiting + [line])
+            waiting = []
+    return groups, _give_back(groups, waiting)
 
 
 def _give_back(groups: list, waiting: list[str]) -> list[str]:
