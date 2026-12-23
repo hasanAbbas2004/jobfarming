@@ -368,7 +368,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None, opener:
                       wait: Callable[[float], None] | None = None, reading: Callable[[str], None] | None = None) -> ImportReport:
     """Make a job of each row in the career-ops tracker at `path` (its folder), with the posting text from the row's
     report, and a history from its status changes. Each board career-ops scans that isn't tracked yet is read first,
-    through `opener`, and `reading` is told whose ("Acme's board"), since reading many takes a while."""
+    through `opener`, and `reading` is told whose ("the Acme board"), since reading many takes a while."""
     today = today or date.today()
     folder = Path(path)
     if folder.name.lower() == "data" and (folder.parent / "data" / "applications.md").is_file():
@@ -590,7 +590,7 @@ class _BoardReader:
             wait(system.seconds_between)
         self.asked.add(system.name)
         if self.reading:
-            self.reading(f"{name}'s board")
+            self.reading(f"the {name} board")
         board = read_board(link, patient(self.opener or open_board, wait), whole=False)
         if isinstance(board, BoardFailure):  # its fix for a board already tracked doesn't apply: this one isn't
             message, cut, _ = board.message.partition(" If it's a board you track")

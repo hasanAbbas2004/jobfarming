@@ -691,7 +691,7 @@ def test_a_board_that_cant_be_read_is_left_with_why_and_the_others_are_read_once
     report = import_career_ops(root, with_search(career_ops), today=TODAY, opener=opener, reading=read.append)
 
     assert yaml_file(root, "companies.yaml") == [{"name": "Acme", "board": "https://jobs.ashbyhq.com/acme"}]
-    assert read == ["Acme's board", "Globex's board"]  # Acme again is Acme's board: read once
+    assert read == ["the Acme board", "the Globex board"]  # Acme again is the Acme board: read once
     assert len(asked) == 2
     [(name, why)] = [left for left in report.companies_left if left[0] == "Globex"]
     assert why == ("its board couldn't be read, so it isn't tracked: Greenhouse has no board called `globex` (HTTP 404). Open the "

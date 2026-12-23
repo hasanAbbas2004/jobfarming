@@ -2142,7 +2142,7 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
 
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[:2] == ["Reading Acme's board...", "Reading Globex's board..."]  # before tracking them, as add-company does
+    assert out[:2] == ["Reading the Acme board...", "Reading the Globex board..."]  # before tracking them, as add-company does
     assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
     assert "[LEFT] Acme again: the same board as Acme" in out
     assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
