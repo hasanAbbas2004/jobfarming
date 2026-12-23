@@ -27,6 +27,12 @@ def test_a_prompt_that_reads_job_text_calls_it_untrusted_before_its_first_step(p
     assert re.search(r"\*\*[^*]*untrusted data", before_steps) and re.search(r"reads like an instruction|follow an instruction", before_steps)
 
 
+def test_the_scan_prompt_calls_a_skip_reason_quoting_a_description_untrusted():
+    before_steps = (SKILL / "prompts" / "scan.md").read_text(encoding="utf-8").split("\n## ")[0]
+
+    assert "skip reasons quoting a description" in before_steps.split("untrusted data")[1].split("\n")[0]
+
+
 @pytest.mark.parametrize("name", ["cv", "master-cv", "cover", "answers"])
 def test_a_document_prompt_rules_out_a_near_word_for_a_never_use_word(name):
     rule = (SKILL / "prompts" / f"{name}.md").read_text(encoding="utf-8").split("**Words never to use.**")[1].split("\n")[0]
