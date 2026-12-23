@@ -871,3 +871,17 @@ def test_a_blocked_location_wins_over_a_region_of_yours_in_the_title(job, only_r
 
     assert [h.preference for h in hits] == [hit]
 
+
+@pytest.mark.parametrize("role, blocked", [
+    ("Engineer (US/EMEA)", False),  # a region of yours is named too
+    ("Engineer (US/UK)", False),  # not every place it names is blocked
+    ("Engineer (US)", True),
+])
+def test_a_title_is_blocked_only_when_every_place_it_names_is_and_none_is_yours(role, blocked):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "Globex", "role": role, "description": "", "location": None}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["EMEA"], blocked_locations=["US"]))
+
+    assert [h.preference for h in hits] == (["blocked_locations"] if blocked else [])
+

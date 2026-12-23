@@ -590,8 +590,9 @@ def _blocked_location(lines: list[str], title: list[str], preferences, job: dict
     if places and all(named):
         said = "; ".join(lines)
         return _hit("blocked_locations", said, False, said=quoted(said), place=named[0].strip())
-    named = [n for n in (_named(preferences.blocked_locations, p) for p in title) if n]  # the title's on its own: it adds a place
-    if named:
+    # The title's on its own: it adds a place, blocked when every place it names is and none is one of your regions.
+    named = [_named(preferences.blocked_locations, p) for p in title]
+    if title and all(named) and not any(_named(preferences.remote_regions, p) for p in title):
         said = "; ".join(title)
         return FilterHit("blocked_locations", said, TITLE_REASONS["blocked_locations"].format(place=named[0].strip()), False)
     return None
