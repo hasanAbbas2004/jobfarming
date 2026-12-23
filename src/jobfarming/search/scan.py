@@ -295,8 +295,9 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
     tell; and any of a role saved as a job, under another link, no longer passes. Whether any changed."""
     changed, now_listed = False, {f.url: f for f in report.rechecked}
     for entry in entries:
-        if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry) or _key(entry.get("url")) in saved:
+        if not isinstance(entry, CommentedMap) or "closed" in entry or not _filtered_by_scan(entry):
             continue
+        own = _key(entry.get("url")) in saved  # the entry of a saved job: checked again, but not news, and not "saved" again
         role, company = entry.get("role"), entry.get("company")
         old = reasons_in(entry.get("reason") or "")
         if not isinstance(role, str) or not role.strip() or old is None:
@@ -309,12 +310,12 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
             hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
             now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
             now += [(key, text) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)]
-        if same_job(company, role) in saved_names:
+        if same_job(company, role) in saved_names and not own:
             now.append(("saved_role", SAVED_ROLE))
         reason = " ".join(text for _, text in sorted(now, key=lambda pair: _ORDER.index(pair[0]) if pair[0] in _ORDER else 0)) or None
         found = Found(str(entry.get("url")), company, role, entry.get("location"), str(entry.get("found")),
                       "skipped" if reason else "passed", reason, entry.get("via"))
-        if found.filter != entry["filter"]:
+        if found.filter != entry["filter"] and not own:
             now_listed.pop(found.url, None)  # checked earlier this scan too: once, as it is now
             now_listed[found.url] = found
         changed |= _recheck(entry, found)

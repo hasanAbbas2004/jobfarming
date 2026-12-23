@@ -289,17 +289,19 @@ def test_a_reason_that_changed_is_updated_without_reporting_the_posting(tmp_path
     assert pipeline(root)[1]["reason"] == "The title has none of your title keywords: product manager, project manager."
 
 
-def test_a_posting_the_user_skipped_by_hand_or_saved_as_a_job_is_not_checked_again(tmp_path):
+def test_a_posting_the_user_skipped_by_hand_is_not_checked_again_and_one_saved_as_a_job_is_without_being_reported(tmp_path):
     root = tracked(tmp_path, CANONICAL)
     path = root / "data" / "pipeline.yaml"
     path.write_text("- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: skipped  # not for me\n"
                     "- url: https://job-boards.greenhouse.io/canonical/jobs/5900001\n  role: Senior Data Engineer\n  filter: passed\n",
                     encoding="utf-8")
     add_job(root, "Canonical", "Senior Data Engineer", "Saved.", url="https://job-boards.greenhouse.io/canonical/jobs/5900001")
-    before = path.read_bytes()
 
-    assert rescan(root, "title_keywords: [project manager]\n").rechecked == []
-    assert path.read_bytes() == before
+    assert rescan(root, "title_keywords: [project manager]\n").rechecked == []  # a saved job isn't news
+    assert path.read_text(encoding="utf-8").startswith(
+        "- url: https://job-boards.greenhouse.io/canonical/jobs/5861481\n  role: Junior Project Manager\n  filter: skipped  # not for me\n")
+    assert [(e["filter"], e.get("reason")) for e in pipeline(root)][1] == (
+        "skipped", "The title has none of your title keywords: project manager.")  # checked again under today's filters
 
 
 def test_checking_a_posting_again_keeps_the_comments_around_it(tmp_path):
