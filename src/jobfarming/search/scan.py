@@ -218,10 +218,13 @@ def _read_list(text: str, file: str, what: str, fix: str) -> list | None:
     return entries
 
 
-def _read_text(path: Path) -> str:
-    """A data file's text, '' when it doesn't exist."""
+def _read_text(path: Path, newline: str | None = None) -> str:
+    """A data file's text, '' when it doesn't exist; with newline="", its line endings as they are."""
     try:
-        return path.read_text(encoding="utf-8") if path.exists() else ""
+        if not path.exists():
+            return ""
+        with path.open(encoding="utf-8", newline=newline) as file:  # Path.read_text takes newline only from Python 3.13
+            return file.read()
     except UnicodeDecodeError as e:
         raise ScanError(not_utf8(f"data/{path.name}")) from e
 
@@ -251,12 +254,12 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
 
 def _load_pipeline(path: Path) -> Pipeline:
     """The pipeline, read fast when it is written as a scan writes it, else through ruamel's round trip (which says what is wrong)."""
-    text = _read_text(path)
+    text = _read_text(path, newline="")  # an entry kept as it was keeps its line endings
     try:
         return Pipeline.read(text)
     except NotPlain:
         pass
-    entries = _read_list(text, "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
+    entries = _read_list(text.replace("\r\n", "\n"), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
     return Pipeline.whole(CommentedSeq() if entries is None else entries)
 
 
