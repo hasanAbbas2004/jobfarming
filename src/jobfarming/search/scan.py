@@ -39,7 +39,7 @@ from jobfarming.search.filters import (
     short_reason,
 )
 from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
-from jobfarming.search.pipeline import NotPlain, Pipeline, split_entries, unalias
+from jobfarming.search.pipeline import SCAN_KEYS, NotPlain, Pipeline, split_entries, unalias
 
 
 def _key(url) -> str:
@@ -683,6 +683,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
 
 
 SCAN_FIELDS = {f.name for f in fields(Found)} | {"closed"}  # what a scan writes in an entry
+assert SCAN_FIELDS == SCAN_KEYS  # pipeline.py writes out only these fields' aliases
 CLOSED_KEPT_DAYS = 30  # a posting closed this long ago leaves the pipeline, unless the user wrote on it
 
 

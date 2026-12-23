@@ -217,25 +217,31 @@ def _give_back(groups: list, waiting: list[str]) -> list[str]:
     return waiting[under:]
 
 
-_ALIASED_LINE = re.compile(r"^([ \t]*(?:-[ \t]+)?[\w-]+:[ \t]+)([&*])([A-Za-z0-9_-]+)(?:[ \t]+([^\r\n]*?))?([ \t]*\r?)$", re.M)
+# An entry's own field: `- key:` or `  key:` at the start of a line, not a line of a user's block of text.
+_ALIASED_LINE = re.compile(r"^((?:- |  )([\w-]+):[ \t]+)([&*])([A-Za-z0-9_-]+)(?:[ \t]+([^\r\n]*?))?([ \t]*\r?)$", re.M)
+SCAN_KEYS = frozenset({"url", "company", "role", "location", "found", "filter", "reason", "via", "closed"})  # scan.SCAN_FIELDS
 
 
 def unalias(text: str, anchors: dict | None = None) -> tuple[str, bool]:
     """The text with each `key: &id001 value` written `key: value`, and each `key: *id001` with the value the anchor gave,
     as plain lines hold it (earlier scans wrote one closing day so, and ruamel can't read an alias apart from its anchor);
-    and whether any was. `anchors` carries them from one entry's text to the next. Others are left as they are."""
+    and whether any was. Only the fields a scan writes (SCAN_KEYS) are. `anchors` carries them from one entry's text to
+    the next. Others are left as they are."""
     anchors = {} if anchors is None else anchors
     changed = False
 
     def one(m: re.Match) -> str:
         nonlocal changed
-        if m[2] == "&" and m[4]:
-            anchors[m[3]] = m[4]
+        prefix, key, mark, name, value, end = m.groups()
+        if key not in SCAN_KEYS:
+            return m[0]
+        if mark == "&" and value:
+            anchors[name] = value
             changed = True
-            return f"{m[1]}{m[4]}{m[5]}"
-        if m[2] == "*" and not m[4] and m[3] in anchors:
+            return f"{prefix}{value}{end}"
+        if mark == "*" and not value and name in anchors:
             changed = True
-            return f"{m[1]}{anchors[m[3]]}{m[5]}"
+            return f"{prefix}{anchors[name]}{end}"
         return m[0]
 
     return _ALIASED_LINE.sub(one, text), changed

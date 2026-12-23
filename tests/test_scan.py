@@ -1740,3 +1740,16 @@ def test_after_a_board_is_given_up_on_the_next_board_of_its_job_system_is_read_i
     assert [name for name, _ in report.failed] == ["Stuck"] and report.read == 1 and len(report.added) == 150
     assert len(asked_stuck) == 1
 
+
+@pytest.mark.parametrize("start", ["", "---\n"])
+def test_words_like_an_anchor_in_a_users_own_text_are_kept_as_written(tmp_path, start):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(start + closed_entry(2).replace("closed: 2026-11-01", "closed: &id001 2026-12-10") + "# mine\n"
+                    + closed_entry(3, "  notes: |\n    Perks: &more fun\n    Pay: *none yet\n").replace("closed: 2026-11-01", "closed: *id001"),
+                    encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[1]["notes"] == "Perks: &more fun\nPay: *none yet\n" and "*id001" not in path.read_text(encoding="utf-8")
+
