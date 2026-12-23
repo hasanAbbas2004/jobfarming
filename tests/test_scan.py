@@ -1909,3 +1909,49 @@ def test_an_anchor_on_a_users_own_field_or_in_a_block_of_notes_is_kept(tmp_path,
     assert "  mine: &keep this\n" in text and "    url: &x y\n" in text
     assert pipeline(root)[0]["notes"] == "url: &x y\n"
 
+
+def test_the_reads_waiting_behind_a_stalled_board_are_still_asked_one_at_a_time(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.BOARD_DEADLINE_SECONDS", 0.3)
+    root = tracked(tmp_path, GLOBEX + "".join(f"- {{name: Co{n}, board: https://job-boards.greenhouse.io/co{n}}}\n" for n in range(2)))
+    stalled, guard = threading.Event(), threading.Lock()
+    in_flight, most = [0], [0]
+
+    def opener(url):
+        if "globex" in url:
+            stalled.wait(10)
+            return globex_board()
+        with guard:
+            in_flight[0] += 1
+            most[0] = max(most[0], in_flight[0])
+        threading.Event().wait(0.1)  # long enough for a second read to start, if one could
+        with guard:
+            in_flight[0] -= 1
+        return globex_board((1, "Backend Engineer", "Lisbon"))
+
+    try:
+        report = scan(root, opener, wait=lambda s: None, today=TODAY)
+    finally:
+        stalled.set()
+
+    assert [name for name, _ in report.failed] == ["Globex"] and report.read == 2 and most[0] == 1
+
+
+def test_a_read_given_up_on_while_the_scan_goes_on_asks_for_no_more_pages(tmp_path, monkeypatch):
+    monkeypatch.setattr("jobfarming.search.scan.BOARD_DEADLINE_SECONDS", 0.3)
+    root = tracked(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex1}\n")
+    (root / "data" / "feeds.yaml").write_text("- remoteok\n", encoding="utf-8")  # read after the boards
+    asked = []
+
+    def opener(url):
+        if "smartrecruiters" in url:
+            asked.append(url)
+            threading.Event().wait(0.5)  # answers after its deadline, with more pages to read
+            return 200, json.dumps({"totalFound": 300, "content": [{"id": str(n), "name": f"Dev {n}"} for n in range(100)]}).encode()
+        threading.Event().wait(0.4)  # the scan is still reading the feed when the board's answer comes
+        return 503, b""
+
+    report = scan(root, opener, wait=lambda s: None, today=TODAY)
+    threading.Event().wait(0.3)
+
+    assert [name for name, _ in report.failed] == ["Globex", "RemoteOK"] and len(asked) == 1
+

@@ -2698,3 +2698,14 @@ def test_answers_whose_description_cant_be_read_are_refused_naming_it(tmp_path, 
     out = capsys.readouterr().out
     assert out.startswith("[FAIL]") and "description.txt" in out
 
+
+def test_jobs_notes_nothing_for_a_cv_written_with_a_byte_order_mark_that_passes(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8-sig")  # as Windows Notepad saves it
+    assert main(["trace", "data/jobs/globex-backend-engineer/cv.json"]) == 0
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert notes_of(capsys) == []
+
