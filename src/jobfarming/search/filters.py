@@ -12,6 +12,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
+from urllib.parse import urlsplit
 
 from jobfarming.basics import iso_day, whole_words
 from jobfarming.search.job_systems import html_to_text
@@ -567,11 +568,21 @@ def _based_statements(description: str) -> list[tuple[str, str]]:
 def _names_a_place(text: str) -> bool:
     """Whether the words name a place: a piece of one to three capitalized words, once words like "remote" are left out."""
     for piece in _PLACE_PIECES.split(re.sub(r"#\w[\w-]*", " ", text)):
-        words = [w.strip("()[]\"'.:") for w in _NOT_A_PLACE.sub(" ", piece).split()]
+        words = [w.strip("()[]\"'.:-–—") for w in _NOT_A_PLACE.sub(" ", piece).split()]
         words = [w for w in words if w]
         if 1 <= len(words) <= 3 and all(w[0].isupper() for w in words):
             return True
     return False
+
+
+def _from_a_feed(job: dict) -> bool:
+    """Whether a job was found on a job feed, whose location is often too broad: its description says so, or its link is a feed's."""
+    from jobfarming.search.feeds import FEEDS  # feeds builds on the job systems, as this module does
+
+    if (job.get("description") or "").lstrip().startswith("Location (as "):
+        return True
+    host = urlsplit(job["url"]).hostname or "" if isinstance(job.get("url"), str) else ""
+    return any(host.lower().removeprefix("www.") == feed.host for feed in FEEDS.values())
 
 
 def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHit | None:
@@ -582,10 +593,12 @@ def _based_outside_regions(job: dict, lines: list[str], preferences) -> FilterHi
     description = job.get("description") or ""
     if not preferences.only_remote_regions or not regions:
         return None
-    if any(_named(regions, line) for line in lines) and not description.lstrip().startswith("Location (as "):
+    # A region in the posting's location vouches for it only when it names a place ("Remote - EMEA"): "Anywhere in the World"
+    # is a feed's label as often as the employer's, so the description is read then, and for a job found on a feed.
+    if any(_named(regions, line) and _names_a_place(line) for line in lines) and not _from_a_feed(job):
         return None
     statements = _based_statements(description)
-    if any(_named(regions, words) for words, _ in statements):
+    if any(_named(regions, words) and _names_a_place(place) for words, place in statements):
         return None
     placed = [words for words, place in statements if _names_a_place(place)]
     if not placed:

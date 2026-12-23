@@ -690,3 +690,17 @@ def test_a_saved_jobs_location_line_saying_anywhere_in_a_place_is_judged_by_that
     _, hits = passes_filters(job, preferences(remote_regions=["Anywhere"], only_remote_regions=True))
 
     assert [h.job_says for h in hits] == ["This position can be based anywhere in the US."]
+
+
+OLD_FEED_TEXT = ("JetBrains: Product Manager\n\nLocation: Anywhere in the World\n\nAt JetBrains, code is our passion.\n"
+                 "Headquarters: Berlin, Germany; Remote, Germany; Warsaw, Poland\n#LI-HYBRID")
+
+
+@pytest.mark.parametrize("url", ["https://weworkremotely.com/remote-jobs/jetbrains-product-manager", None])
+def test_a_job_saved_from_a_feed_in_the_older_format_has_its_location_statements_read(url):
+    from jobfarming.search.filters import passes_filters
+    job = {"company": "JetBrains", "role": "Product Manager", "description": OLD_FEED_TEXT, "url": url}
+
+    _, hits = passes_filters(job, preferences(remote_regions=["Anywhere", "Pakistan"], only_remote_regions=True))
+
+    assert [h.job_says for h in hits] == ["Remote, Germany"]
