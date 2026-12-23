@@ -1348,8 +1348,22 @@ def test_an_alias_the_pipeline_never_defined_is_reported_with_its_file(tmp_path)
     root = tracked(tmp_path, GLOBEX)
     (root / "data" / "pipeline.yaml").write_text(open_entry(2) + "  closed: *nope\n", encoding="utf-8")
 
-    with pytest.raises(ScanError, match="data/pipeline.yaml"):
+    with pytest.raises(ScanError) as e:
         scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert str(e.value) == ("data/pipeline.yaml line 6 uses *nope, but the entry that defined it is gone: write the date in full, "
+                            "like closed: 2026-12-17.")
+
+
+def test_a_pipeline_whose_closing_days_are_aliases_is_written_out_in_full_even_when_nothing_else_changed(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(closed_entry(2).replace("closed: 2026-11-01", "closed: &id001 2026-12-10")
+                    + closed_entry(3).replace("closed: 2026-11-01", "closed: *id001"), encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert "*id001" not in path.read_text(encoding="utf-8") and [e["closed"] for e in pipeline(root)] == [date(2026, 12, 10)] * 2
 
 
 def test_quoted_words_that_look_like_other_values_and_odd_spacing_come_back_as_written(tmp_path):

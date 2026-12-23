@@ -120,6 +120,8 @@ class Pipeline:
         self.entries = entries
         self._chunks = {id(c.entry): c for c in chunks}
         self._tail, self._newline, self._whole = tail, newline, whole
+        # An entry read with an anchor or alias (`&id001`, `*id001`) is written out in full on the next write, which is due now.
+        self.aliased = any(c.snapshot is None and c.seq is None and isinstance(c.entry, dict) for c in chunks)
 
     @classmethod
     def read(cls, text: str) -> "Pipeline":

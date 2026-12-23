@@ -6,6 +6,7 @@ scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the 
 
 import errno
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -252,15 +253,26 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
             f"too. {fix}")
 
 
-def _load_pipeline(path: Path) -> Pipeline:
+def _load_pipeline(path: Path, today: date | None = None) -> Pipeline:
     """The pipeline, read fast when it is written as a scan writes it, else through ruamel's round trip (which says what is wrong)."""
     text = _read_text(path, newline="")  # an entry kept as it was keeps its line endings
     try:
         return Pipeline.read(text)
     except NotPlain:
         pass
+    _no_lost_anchor(text, today or date.today())
     entries = _read_list(text.replace("\r\n", "\n"), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
     return Pipeline.whole(CommentedSeq() if entries is None else entries)
+
+
+def _no_lost_anchor(text: str, today: date) -> None:
+    """Raise ScanError, saying what to write, for an alias (`*id001`) whose anchor (`&id001`) is gone: ruamel would call it a
+    quote left open. Earlier scans wrote one closing day so, and deleting the entry that held it by hand breaks the rest."""
+    anchors = set(re.findall(r"&([A-Za-z0-9_-]+)", text))
+    for n, line in enumerate(text.splitlines(), 1):
+        if (m := re.fullmatch(r"\s*-?\s*([\w-]+):\s+\*([A-Za-z0-9_-]+)\s*", line)) and m[2] not in anchors:
+            raise ScanError(f"data/pipeline.yaml line {n} uses *{m[2]}, but the entry that defined it is gone: write the date in "
+                            f"full, like {m[1]}: {today.isoformat()}.")
 
 
 def _write_pipeline(path: Path, pipeline: Pipeline) -> None:
@@ -393,7 +405,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         raise ScanError(str(e)) from e
     companies = load_companies(root, feeds)
     path = pipeline_file(root)
-    pipe = _load_pipeline(path)
+    pipe = _load_pipeline(path, today)
     entries = pipe.entries
     found_on = (today or date.today()).isoformat()
     keyed = [(_key(e.get("url")), e) for e in entries if isinstance(e, dict)]
@@ -509,7 +521,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         steps.append((FEEDS[fid].name, None, FEEDS[fid].name, len(reads) - 1))
     stop = threading.Event()
     boards = _read_at_once(reads, stop)
-    unsaved, whole, written, took = shortened, True, time.monotonic(), 0.0
+    unsaved, whole, written, took = shortened or pipe.aliased, True, time.monotonic(), 0.0
     listings: list[Listing] = []  # what each board and complete feed read in full lists
     try:
         for name, company, via, step in steps:
