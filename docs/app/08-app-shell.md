@@ -38,9 +38,9 @@ The local server, the pages' frame (sidebar, Today, Settings), background work, 
 - **Health check:** the existing checks (data area, profile, Chromium), plus Claude Code (found, signed in). Each failure shows its fix as a button where one exists (for example "Download it" for Chromium).
 - Every failure shown to the user carries its fix, as in the CLI.
 
-## Tests (seams to agree before building)
+## Tests (seams agreed 2026-12-23)
 
-The project tests only at seams agreed with the user. Proposed:
+The project tests only at seams agreed with the user. Agreed:
 - The app's routes, called through a test client in a temp repo (like `main([...])` for the CLI): status codes, the token and Host checks, the version check on save.
 - Background work: a task started, its progress and its end, with the work itself faked at the existing boundaries (`jobfarming.fetch._urlopen`, and the Claude Code boundary from module 4).
 

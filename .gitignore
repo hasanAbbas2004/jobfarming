@@ -35,3 +35,6 @@ htmlcov/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Claude Code agent worktrees (each is its own checkout)
+/.claude/worktrees/
