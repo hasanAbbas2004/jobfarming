@@ -176,7 +176,6 @@ def test_board_text_is_one_line_with_no_control_characters():
     assert posting.url == "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd"
 
 
-
 def tracked(root: Path, companies: str, preferences: str | None = None) -> Path:
     """A data folder tracking the given companies (companies.yaml text), with preferences if given."""
     (root / "data" / "profile").mkdir(parents=True, exist_ok=True)
@@ -1442,24 +1441,6 @@ def test_a_long_location_is_quoted_short_in_a_reason():
     assert hits[0].job_says == where and len(hits[0].reason) < 150 and "…" in hits[0].reason
 
 
-def test_remove_company_takes_out_only_that_entry_and_keeps_every_comment(tmp_path):
-    from jobfarming.search.scan import remove_company
-    root = tracked(tmp_path, "# boards\n- name: Nobody  # dead?\n  board: https://jobs.lever.co/nobody\n# next\n" + PALANTIR)
-
-    removed = remove_company(root, "NOBODY")
-
-    assert (removed.name, removed.link) == ("Nobody", "https://jobs.lever.co/nobody")
-    assert (root / "data" / "companies.yaml").read_text(encoding="utf-8") == "# boards\n# next\n" + PALANTIR
-
-
-def test_remove_company_refuses_a_name_two_companies_have(tmp_path):
-    from jobfarming.search.scan import ScanError, remove_company
-    root = tracked(tmp_path, PALANTIR + PALANTIR.replace("palantir", "palantir2"))
-
-    with pytest.raises(ScanError, match="Two tracked companies are called Palantir Technologies: give the board link instead"):
-        remove_company(root, "Palantir Technologies")
-
-
 @pytest.mark.parametrize("url, via, skipped", [
     ("https://startup.jobs/product-manager-hooli-1", None, True),  # a site no scan reads
     ("https://remoteok.com/remote-jobs/remote-product-manager-hooli-1", "RemoteOK", True),  # a feed that no longer lists it
@@ -1520,23 +1501,6 @@ def test_an_alias_used_as_a_whole_entry_whose_anchor_is_gone_is_reported(tmp_pat
 
     with pytest.raises(ScanError, match=r"line 6 uses \*nope, but the entry that defined it is gone"):
         scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
-
-
-def test_remove_company_can_remove_the_last_company_keeping_its_comments(tmp_path):
-    from jobfarming.search.scan import remove_company
-    root = tracked(tmp_path, "# my boards\n" + PALANTIR)
-
-    remove_company(root, "Palantir Technologies")
-
-    assert (root / "data" / "companies.yaml").read_text(encoding="utf-8") == "# my boards\n"
-
-
-def test_remove_company_refuses_a_file_it_cant_check_with_its_fix(tmp_path):
-    from jobfarming.search.scan import ScanError, remove_company
-    root = tracked(tmp_path, PALANTIR + "- name: Other\n  board: !foo https://jobs.lever.co/other\n")
-
-    with pytest.raises(ScanError, match="delete that company's lines by hand"):
-        remove_company(root, "Palantir Technologies")
 
 
 TOO_OLD = "- url: {url}\n  company: Hooli\n  role: Product Manager\n  found: '2026-10-01'\n  filter: skipped\n" \

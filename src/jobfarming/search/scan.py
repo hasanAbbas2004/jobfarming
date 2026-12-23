@@ -808,12 +808,19 @@ def _entry(name: str, link: str) -> CommentedMap:
     return entry
 
 
+_ANCHOR_OR_ALIAS = re.compile(r"(?:^|[\s\[{,:-])[&*][A-Za-z0-9_-]+", re.M)
+
+
 def remove_company(root: Path, which: str) -> Tracked:
     """Stop tracking a company, named by its name (any case or spelling) or its board link: its entry's lines leave
     data/companies.yaml, and every other line, comments too, stays as written. Raises ScanError, with what to do, when no
     company or several match, or the file can't be changed safely."""
     path = companies_file(root)
     companies, _ = _read_companies(path)
+    raw = _read_text(path, newline="")
+    cant = "data/companies.yaml isn't one company a line or block, so its lines can't be told apart: delete that company's lines by hand."
+    if _ANCHOR_OR_ALIAS.search(raw):  # `- *a` repeats an entry written elsewhere: its lines aren't its own
+        raise ScanError(cant)
     which = one_line(which)
     board, key = find_board(which), company_key(which)
     entries = [c for c in companies or []]
@@ -829,8 +836,6 @@ def remove_company(root: Path, which: str) -> Tracked:
         raise ScanError(f"{count} tracked companies are called {which}: give the board link instead, like "
                         f"`uv run jobfarming remove-company {entries[matches[0]].get('board')}`. Nothing was changed.")
     i = matches[0]
-    raw = _read_text(path, newline="")
-    cant = "data/companies.yaml isn't one company a line or block, so its lines can't be told apart: delete that company's lines by hand."
     try:
         groups, tail = split_entries(raw)
     except NotPlain as e:

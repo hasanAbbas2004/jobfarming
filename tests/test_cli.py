@@ -2396,3 +2396,94 @@ def test_remove_company_stops_tracking_a_board_and_keeps_the_rest_of_the_file(tm
     assert main(["remove-company", "Initech"]) == 1
     assert capsys.readouterr().out.endswith("[FAIL] No tracked company is called Initech or has that board: the companies tracked are "
                                             "Canonical. Nothing was changed.\n")
+
+
+REMOVE_PALANTIR = "- name: Palantir Technologies\n  board: https://jobs.lever.co/palantir\n"
+
+
+def test_remove_company_takes_out_a_block_entry_and_keeps_every_comment(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# boards\n- name: Nobody  # dead?\n  board: https://jobs.lever.co/nobody\n# next\n" + REMOVE_PALANTIR, encoding="utf-8")
+
+    assert main(["remove-company", "NOBODY"]) == 0
+    assert path.read_text(encoding="utf-8") == "# boards\n# next\n" + REMOVE_PALANTIR
+
+
+def test_remove_company_refuses_a_name_two_companies_have(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text(REMOVE_PALANTIR + REMOVE_PALANTIR.replace("palantir", "palantir2"), encoding="utf-8")
+    before = path.read_bytes()
+    capsys.readouterr()
+
+    assert main(["remove-company", "Palantir Technologies"]) == 1
+    assert "[FAIL] Two tracked companies are called Palantir Technologies: give the board link instead" in capsys.readouterr().out
+    assert path.read_bytes() == before
+
+
+def test_remove_company_can_remove_the_last_company_keeping_its_comments(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# my boards\n" + REMOVE_PALANTIR, encoding="utf-8")
+
+    assert main(["remove-company", "Palantir Technologies"]) == 0
+    assert path.read_text(encoding="utf-8") == "# my boards\n"
+
+
+@pytest.mark.parametrize("text", [
+    REMOVE_PALANTIR + "- name: Other\n  board: !foo https://jobs.lever.co/other\n",  # a tag
+    "- &a {name: Palantir Technologies, board: https://jobs.lever.co/palantir}\n- *a\n",  # an anchor and its alias
+])
+def test_remove_company_refuses_a_file_whose_entries_it_cant_tell_apart_and_leaves_it(tmp_path, monkeypatch, capsys, text):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text(text, encoding="utf-8")
+    before = path.read_bytes()
+    capsys.readouterr()
+
+    assert main(["remove-company", "https://jobs.lever.co/palantir"]) == 1
+    assert "isn't one company a line or block" in capsys.readouterr().out and path.read_bytes() == before
+
+
+def test_remove_company_refuses_a_read_only_file_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text(REMOVE_PALANTIR, encoding="utf-8")
+    path.chmod(stat.S_IREAD)
+    capsys.readouterr()
+    try:
+        assert main(["remove-company", "Palantir Technologies"]) == 1
+        out = capsys.readouterr().out
+        assert out.startswith("[FAIL]") and "read-only" in out and "companies.yaml" in out
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert path.read_text(encoding="utf-8") == REMOVE_PALANTIR
+
+
+def test_remove_company_keeps_the_files_crlf_line_endings(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_bytes(("# boards\n" + REMOVE_PALANTIR + "- {name: Nobody, board: https://jobs.lever.co/nobody}\n").replace("\n", "\r\n").encode())
+
+    assert main(["remove-company", "Nobody"]) == 0
+    assert path.read_bytes() == ("# boards\n" + REMOVE_PALANTIR).replace("\n", "\r\n").encode()
+
+
+def greenhouse_of(count: int) -> bytes:
+    return json.dumps({"jobs": [{"id": n, "title": f"Engineer {n}", "location": {"name": "Lisbon"}, "content": "Python."}
+                                for n in range(1, count + 1)]}).encode()
+
+
+@pytest.mark.parametrize("count, lines", [(1500, ["  1,000 of 1,500 postings checked"]), (2000, ["  1,000 of 2,000 postings checked"])])
+def test_scan_prints_progress_for_a_large_board(tmp_path, monkeypatch, capsys, count, lines):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n", encoding="utf-8")
+    body = greenhouse_of(count)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: (200, body))
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert [line for line in capsys.readouterr().out.splitlines() if "postings checked" in line] == lines
+
