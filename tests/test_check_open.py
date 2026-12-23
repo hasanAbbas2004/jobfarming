@@ -179,3 +179,9 @@ def test_a_posting_on_another_job_site_is_not_checked_and_says_why(url):
     assert isinstance(result, NotSupported)
     assert "isn't on a job system or job feed jobfarming reads" in result.reason and "by hand" in result.reason
     assert opener.asked == []
+
+
+def test_a_himalayas_answer_naming_the_posting_only_by_its_application_link_is_open():
+    opener = answering(200, (FEEDS / "himalayas-posting-by-application-link.json").read_bytes())
+
+    assert isinstance(check_open("https://himalayas.app/companies/hooli/jobs/backend-engineer", opener=opener), Open)
