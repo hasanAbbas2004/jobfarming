@@ -647,6 +647,12 @@ def test_a_description_saying_where_the_job_is_based_counts_only_with_only_remot
     ("Headquarters: San Francisco\nFully remote, open to Europe.", None),
     ("Offices: we have none, we are async", None),
     ("You must be based in Brazil or Chile.", "must be based in Brazil or Chile"),
+    ("Applicants should be based in the US.", "should be based in the US"),
+    ("This role is open to applicants in Brazil", "open to applicants in Brazil"),
+    ("Remote, #LI-Remote", None),
+    ("You must be based in Brazil.\nAgain: you must be based in Brazil.", "must be based in Brazil"),  # once
+    ("<p>Headquarters: Berlin, Germany</p><p>We build tools.</p>", None),  # where the company is, in markup too
+    ("<p>Remote, Germany</p><p>We build tools.</p>", "Remote, Germany"),
 ])
 def test_a_description_counts_as_saying_where_the_job_is_based_only_when_it_names_places(description, says):
     from jobfarming.search.filters import passes_filters

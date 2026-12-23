@@ -217,7 +217,7 @@ def _chunk(above: list[str], own: list[str], anchors: dict) -> _Chunk:
         except ValueError:
             pass
     try:
-        seq = YAML().load(text)
+        seq = YAML().load(text.replace("\r\n", "\n"))  # ruamel keeps a comment's line ending: it is written with the file's
     except (YAMLError, ValueError) as e:
         raise NotPlain(str(e)) from e
     if not isinstance(seq, list) or len(seq) != 1:

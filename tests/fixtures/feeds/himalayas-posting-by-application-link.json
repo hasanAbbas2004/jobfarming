@@ -1,0 +1,14 @@
+{
+  "title": "Backend Engineer",
+  "companyName": "Hooli",
+  "companySlug": "hooli",
+  "employmentType": "Full Time",
+  "locationRestrictions": [
+    "Portugal",
+    "Spain"
+  ],
+  "description": "<p>Build the payments API in Go.</p>",
+  "pubDate": 1764583200,
+  "guid": "himalayas-job-0001",
+  "applicationLink": "https://himalayas.app/companies/hooli/jobs/backend-engineer"
+}

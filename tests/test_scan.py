@@ -1219,3 +1219,178 @@ def test_a_pipeline_windows_cant_replace_for_a_moment_is_written_once_it_can(tmp
     report = scan(root, answering(saved("greenhouse-board.json")), wait=lambda s: None, today=TODAY)
 
     assert refused and len(report.added) == 2 and len(pipeline(root)) == 2
+
+
+# The pipeline file's own guarantees: what a scan didn't change stays as written, comments stay, new postings fit the file.
+
+def open_entry(n: int) -> str:
+    return (f"- url: https://job-boards.greenhouse.io/globex/jobs/{n}\n  company: Globex\n  role: Role {n}\n  found: '2026-12-01'\n"
+            "  filter: passed\n")
+
+
+def test_an_entry_the_scan_did_not_change_keeps_its_text_byte_for_byte(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    text = ('- url: https://jobs.lever.co/hooli/1\n  company: "Hooli"\n  role: "Backend Engineer"\n  found: "2026-12-01"\n'
+            "  filter: passed\n")
+    path.write_bytes(text.encode())
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert len(report.added) == 1
+    assert path.read_bytes().startswith(text.encode()) and len(pipeline(root)) == 2
+
+
+@pytest.mark.parametrize("change", ["close", "recheck"])
+@pytest.mark.parametrize("before", ["", open_entry(3)])  # the first entry, or a later one
+def test_closing_or_checking_again_an_entry_keeps_the_comment_line_above_it(tmp_path, change, before):
+    root = tracked(tmp_path, GLOBEX, "title_keywords: [manager]\n" if change == "recheck" else None)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(before + "# ask Sam\n" + open_entry(2), encoding="utf-8")
+    board = globex_board((3, "Role 3", "Lisbon")) if change == "close" else globex_board((2, "Role 2", "Lisbon"), (3, "Role 3", "Lisbon"))
+
+    scan(root, answering(board), wait=lambda s: None, today=TODAY)
+
+    text = path.read_text(encoding="utf-8")
+    assert "# ask Sam\n- url: https://job-boards.greenhouse.io/globex/jobs/2\n" in text
+    entry = next(e for e in pipeline(root) if e["url"].endswith("/2"))
+    assert (entry.get("closed"), entry["filter"]) == ((TODAY, "passed") if change == "close" else (None, "skipped"))
+
+
+def test_a_pipeline_with_no_final_newline_gets_new_postings_on_their_own_lines(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    old = "- url: https://jobs.lever.co/hooli/1\n  company: Hooli\n  role: Data Engineer\n  filter: passed"
+    path.write_bytes(old.encode())
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert path.read_bytes().startswith(f"{old}\n- url: ".encode())  # the file's own line ending
+    assert [e["role"] for e in pipeline(root)] == ["Data Engineer", "Backend Engineer"]
+
+
+def test_comment_lines_at_the_end_of_the_pipeline_survive_a_write(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(open_entry(5) + "# the rest next week\n", encoding="utf-8")
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert "# the rest next week" in path.read_text(encoding="utf-8") and len(pipeline(root)) == 2
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_new_postings_use_the_line_endings_of_the_file(tmp_path, newline):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_bytes(open_entry(5).replace("\n", newline).encode())
+
+    scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    data = path.read_bytes()
+    assert len(pipeline(root)) == 2
+    assert (b"\r" not in data) if newline == "\n" else (data.count(b"\n") == data.count(b"\r\n"))
+
+
+def test_a_pipeline_read_whole_keeps_closed_entries_the_user_commented_on(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text("---\n# keep 2\n" + closed_entry(2) + closed_entry(3).replace("closed: 2026-11-01", "closed: 2026-11-01  # keep 3")
+                    + "# keep 4\n" + closed_entry(4) + closed_entry(5), encoding="utf-8")
+
+    report = scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 1
+    assert [e["url"][-1] for e in pipeline(root)] == ["2", "3", "4", "1"]
+
+
+HOOLI = "- url: https://jobs.lever.co/hooli/1\n  company: Hooli\n  role: Product Manager\n  found: '2026-12-01'\n  filter: skipped\n"
+
+
+@pytest.mark.parametrize("preferences, reason", [
+    ("remote_regions: [EMEA]\nonly_remote_regions: true\n", "The description says “Remote, Germany”, naming none of your remote regions."),
+    ("max_posting_age_days: 30\n", "The posting is 50 days old; your limit is 30."),
+    ("blocked_location_phrases: [US only]\n", "The description says “US only”, one of your blocked location phrases."),
+    ("max_years_required: 3\n", "The job asks for 8+ years of experience; your limit is 3."),
+])
+def test_checking_again_from_saved_fields_keeps_a_skip_only_the_postings_text_could_tell(tmp_path, preferences, reason):
+    root = tracked(tmp_path, GLOBEX, preferences)
+    (root / "data" / "pipeline.yaml").write_text(HOOLI + f"  reason: {json.dumps(reason, ensure_ascii=False)}\n", encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert [(e["filter"], e["reason"]) for e in pipeline(root)] == [("skipped", reason)]
+
+
+def test_a_kept_skip_and_a_new_one_are_given_in_the_filters_order(tmp_path):
+    root = tracked(tmp_path, GLOBEX, "max_posting_age_days: 30\nmax_years_required: 3\ntitle_keywords: [engineer]\n")
+    reason = "The posting is 50 days old; your limit is 30."
+    (root / "data" / "pipeline.yaml").write_text(HOOLI + f"  reason: '{reason}'\n", encoding="utf-8")
+
+    scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+    assert pipeline(root)[0]["reason"] == "The title has none of your title keywords: engineer. " + reason
+
+
+def test_a_scan_saves_a_boards_link_without_its_tracking_parameters(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    board = json.loads(globex_board((1, "Backend Engineer", "Lisbon"))[1])
+    board["jobs"][0]["absolute_url"] = "https://job-boards.greenhouse.io/globex/jobs/1?utm_source=x&gh_src=y"
+
+    scan(root, answering((200, json.dumps(board).encode())), wait=lambda s: None, today=TODAY)
+
+    assert [e["url"] for e in pipeline(root)] == ["https://job-boards.greenhouse.io/globex/jobs/1"]
+
+
+def test_an_alias_the_pipeline_never_defined_is_reported_with_its_file(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(open_entry(2) + "  closed: *nope\n", encoding="utf-8")
+
+    with pytest.raises(ScanError, match="data/pipeline.yaml"):
+        scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+
+def test_quoted_words_that_look_like_other_values_and_odd_spacing_come_back_as_written(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    entry = closed_entry(2).replace("company: Globex", 'company: "True"').replace("role: Role 2", 'role: "null"')
+    entry += closed_entry(3).replace("role: Role 3", "role: 'Role 3 '") + closed_entry(4).replace("role: Role 4", 'role: "Role\\t4"')
+    (root / "data" / "pipeline.yaml").write_text(entry.replace("closed: 2026-11-01", "closed: 2026-12-10"), encoding="utf-8")
+
+    scan(root, answering(globex_board((2, "null", "Lisbon"))), wait=lambda s: None, today=TODAY)  # 2 opens again, so it is written
+
+    assert [(e["company"], e["role"]) for e in pipeline(root)[:3]] == [("True", "null"), ("Globex", "Role 3 "), ("Globex", "Role\t4")]
+
+
+def test_a_blank_line_inside_an_entry_is_not_a_comment(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(closed_entry(2).replace("  role:", "\n  role:") + open_entry(3), encoding="utf-8")
+
+    report = scan(root, answering(globex_board((3, "Role 3", "Lisbon"))), wait=lambda s: None, today=TODAY)
+
+    assert report.dropped == 1 and [e["url"][-1] for e in pipeline(root)] == ["3"]
+
+
+def test_a_key_written_twice_in_an_entry_is_reported(tmp_path):
+    root = tracked(tmp_path, GLOBEX)
+    (root / "data" / "pipeline.yaml").write_text(open_entry(2) + "  role: Other\n", encoding="utf-8")
+
+    with pytest.raises(ScanError, match="data/pipeline.yaml"):
+        scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+
+def test_a_read_only_pipeline_is_refused_at_once_and_left_as_it_was(tmp_path):
+    import stat
+    import time
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(open_entry(5), encoding="utf-8")
+    before = path.read_bytes()
+    path.chmod(stat.S_IREAD)
+    try:
+        start = time.monotonic()
+        with pytest.raises(PermissionError, match="read-only"):
+            scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+        assert time.monotonic() - start < 1.5  # not tried again as a file another program holds would be
+        assert path.read_bytes() == before
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
