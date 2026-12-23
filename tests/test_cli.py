@@ -1035,8 +1035,8 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
 
     assert main(["scan"]) == 1
     assert capsys.readouterr().out == (
-        "Reading Canonical's board...\n"
-        "Reading Nobody's board...\n"
+        "Reading the Canonical board...\n"
+        "Reading the Nobody board...\n"
         "[NEW] Canonical: Junior Project Manager (Home Based - Americas; Home Based - APAC) "
         "https://job-boards.greenhouse.io/canonical/jobs/5861481\n"
         "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
@@ -1047,7 +1047,7 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
 
     (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
     assert main(["scan"]) == 0
-    assert capsys.readouterr().out == "Reading Canonical's board...\nNo new postings since your last scan.\n"
+    assert capsys.readouterr().out == "Reading the Canonical board...\nNo new postings since your last scan.\n"
 
 
 def test_scan_says_which_postings_found_earlier_pass_or_fail_the_filters_now(tmp_path, monkeypatch, capsys):
@@ -1060,7 +1060,7 @@ def test_scan_says_which_postings_found_earlier_pass_or_fail_the_filters_now(tmp
 
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == (
-        "Reading Canonical's board...\n"
+        "Reading the Canonical board...\n"
         "[PASSES NOW] Canonical: Senior Data Engineer (Remote - EMEA) https://job-boards.greenhouse.io/canonical/jobs/5900001\n"
         "No new postings since your last scan.\n"
         "Postings found earlier, checked again with your search filters: 1 passes now, and 1 is skipped now (each with its reason in "
@@ -1078,7 +1078,7 @@ def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys
 
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == (
-        "Reading Globex's board...\n"
+        "Reading the Globex board...\n"
         "[NEW] Globex: Dev https://globex.wd5.myworkdayjobs.com/Careers/job/Lisbon/Dev_JR1\n"
         "[NOTE] Globex: Read the first 20 of at least 40 postings, then: Workday answered HTTP 503 instead of the board. Run this again later.\n"
         "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
@@ -1202,7 +1202,7 @@ def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_pa
     try:
         assert main(["scan"]) == 1
         out = capsys.readouterr().out
-        assert out.startswith("Reading Palantir's board...\n[FAIL] Can't read or write ") and "pipeline.yaml" in out
+        assert out.startswith("Reading the Palantir board...\n[FAIL] Can't read or write ") and "pipeline.yaml" in out
         assert out.endswith("It may be read-only, or open in another program: make it writable or close it, then run this again.\n")
         assert pipeline.read_text(encoding="utf-8") == "[]\n"
     finally:
@@ -1221,7 +1221,7 @@ def test_scan_counts_one_posting_and_shows_no_location_when_the_board_gives_none
     assert "1 open posting right now." in capsys.readouterr().out
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == (
-        "Reading Palantir's board...\n"
+        "Reading the Palantir board...\n"
         "[NEW] Palantir: Administrative Business Partner https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd\n"
         "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
 

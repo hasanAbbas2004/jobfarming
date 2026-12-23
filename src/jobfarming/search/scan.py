@@ -303,7 +303,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
          today: date | None = None, reading: Callable[[str], None] | None = None) -> ScanReport:
     """Read every tracked company's board and add the postings not seen before to the pipeline. A posting found
     earlier and still listed is checked again with the search filters as they are now. Then the tracked job feeds are read
-    the same way. `reading` is told what is read next ("Acme's board", "Remotive"), since a scan of large boards can take minutes."""
+    the same way. `reading` is told what is read next ("the Acme board", "Remotive"), since a scan of large boards can take minutes."""
     from jobfarming.profile import load_profile
 
     report = ScanReport()
@@ -433,7 +433,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 report.failed.append((name, step))
                 continue
             if reading:
-                reading(via or f"{name}'s board")
+                reading(via or f"the {name} board")
             board = _answer(boards[step])
             boards[step] = None  # its postings are taken next: then they can go
             if isinstance(board, BoardFailure):
