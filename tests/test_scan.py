@@ -1376,3 +1376,21 @@ def test_a_key_written_twice_in_an_entry_is_reported(tmp_path):
 
     with pytest.raises(ScanError, match="data/pipeline.yaml"):
         scan(root, answering(globex_board()), wait=lambda s: None, today=TODAY)
+
+
+def test_a_read_only_pipeline_is_refused_at_once_and_left_as_it_was(tmp_path):
+    import stat
+    import time
+    root = tracked(tmp_path, GLOBEX)
+    path = root / "data" / "pipeline.yaml"
+    path.write_text(open_entry(5), encoding="utf-8")
+    before = path.read_bytes()
+    path.chmod(stat.S_IREAD)
+    try:
+        start = time.monotonic()
+        with pytest.raises(PermissionError, match="read-only"):
+            scan(root, answering(globex_board((1, "Backend Engineer", "Lisbon"))), wait=lambda s: None, today=TODAY)
+        assert time.monotonic() - start < 1.5  # not tried again as a file another program holds would be
+        assert path.read_bytes() == before
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
