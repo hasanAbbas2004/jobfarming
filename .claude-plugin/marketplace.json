@@ -1,0 +1,20 @@
+{
+  "name": "jobfarming",
+  "owner": {
+    "name": "hasanAbbas2004",
+    "url": "https://github.com/hasanAbbas2004"
+  },
+  "metadata": {
+    "description": "A whole job search inside Claude Code: tailored CVs, cover letters, application answers, outreach and follow-ups, interview prep for every stage and offers, from one traced career profile. Every fact in them comes from your profile.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "jobfarming",
+      "source": "./",
+      "description": "A whole job search inside Claude Code: tailored CVs, cover letters, application answers, outreach and follow-ups, interview prep for every stage and offers, from one traced career profile. Every fact in them comes from your profile.",
+      "category": "productivity",
+      "version": "0.1.0"
+    }
+  ]
+}

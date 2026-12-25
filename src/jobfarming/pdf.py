@@ -6,7 +6,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-SETUP = "Run `uv run jobfarming setup`"
+SETUP = "Run `jobfarming setup`"
 
 
 class PdfError(Exception):

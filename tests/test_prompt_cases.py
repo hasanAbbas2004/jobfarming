@@ -28,7 +28,7 @@ def test_a_started_case_is_a_working_copy_with_a_valid_profile(tmp_path, case):
 
     assert code == 0, out
     assert validate(folder) == []
-    assert (folder / ".claude" / "skills" / "jobfarming" / "SKILL.md").is_file()
+    assert (folder / "skills" / "jobfarming" / "SKILL.md").is_file()
     assert not (folder / "data" / "jobs").exists() or not any(p.is_dir() for p in (folder / "data" / "jobs").iterdir())
 
     code, out = run("start", case, "--folder", folder)
@@ -141,3 +141,11 @@ def test_check_finds_a_word_a_writing_rule_forbids_in_a_document_but_not_in_the_
 
     assert code == 1 and "cover.json breaks a writing rule: `passionate` is in it" in out, out
     assert "fit.json breaks" not in out
+
+
+def test_check_finds_a_word_never_to_use_in_a_document_through_its_trace_check(tmp_path):
+    letter = json.dumps({"paragraphs": [{"text": "I kept Bluth Company through two price rises.", "cites": ["acme-bluth"]}]})
+
+    code, out = check_job(tmp_path, "account-executive", "Hooli", "Account Executive", fit(), **{"cover.json": letter})
+
+    assert code == 1 and "uses `Bluth`" in out, out

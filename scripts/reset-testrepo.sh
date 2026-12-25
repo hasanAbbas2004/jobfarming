@@ -37,11 +37,11 @@ for name in "$@"; do
     mv "$folder/data" "$backup"
   fi
   ready=yes
-  (cd "$folder" && uv run -q jobfarming setup >/dev/null) || ready=no
+  (cd "$folder" && JOBFARMING_HOME="$folder" uv run -q python -m jobfarming setup >/dev/null) || ready=no
   if [ -n "$backup" ] && [ -d "$backup/inbox" ]; then  # even if a check failed, such as Chromium's download
     mkdir -p "$folder/data/inbox"
     cp -R "$backup/inbox/." "$folder/data/inbox/"
   fi
-  [ "$ready" = yes ] || fail "Setup failed in \`$name\`. Its old data is safe in ${backup:-data/}. See why: cd $name && uv run jobfarming setup"
+  [ "$ready" = yes ] || fail "Setup failed in \`$name\`. Its old data is safe in ${backup:-data/}. See why: cd $name && JOBFARMING_HOME=. uv run python -m jobfarming setup"
   echo "$name is fresh, at $(git -C "$folder" log --oneline -1)${backup:+. Old data: ${backup#"$root"/}}"
 done

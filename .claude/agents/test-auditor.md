@@ -12,7 +12,7 @@ You audit the tests for one finished issue of jobfarming (the current branch aga
 ## Steps
 
 1. **Unit and lint:** `uv run pytest -q` and `uv run ruff check`. Any failure is a blocker.
-2. **Regression on a fresh clone:** in `testrepo/` (gitignored fresh clone, remote `dev` points at the main repo), check out the branch (`git fetch dev && git checkout -B uat dev/<branch>`), then `uv sync && uv run pytest -q && uv run jobfarming doctor`. This catches files missing from git and packaging mistakes that the working copy hides.
+2. **Regression on a fresh clone:** in `testrepo/` (gitignored fresh clone, remote `dev` points at the main repo), check out the branch (`git fetch dev && git checkout -B uat dev/<branch>`), then `uv sync && uv run pytest -q && JOBFARMING_HOME=. uv run python -m jobfarming doctor`. This catches files missing from git and packaging mistakes that the working copy hides.
 3. **Test-driven, at agreed seams:** read `tests/CLAUDE.md` for the agreed seams. For every behaviour the diff adds or changes (`git diff main...HEAD`), find the test that pins it. Flag:
    - behaviour with no test
    - tests outside the agreed seams, or reaching into private helpers

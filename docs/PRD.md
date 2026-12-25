@@ -282,7 +282,7 @@ jobfarming is a free, open-source toolkit that runs inside Claude Code. The user
 
 ## Further Notes
 
-- This plan is a lean redesign inspired by career-ops, an open-source job-search tool. The ideas borrowed are:
+- The design rests on these principles:
   - prompts as editable Markdown files
   - the profile as plain data files
   - fetching job descriptions from job systems' public APIs

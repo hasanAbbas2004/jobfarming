@@ -1,0 +1,132 @@
+"""The profile's commands: validate, log, thin and check-import."""
+
+from pathlib import Path
+
+from jobfarming.basics import one_line
+from jobfarming.documents import check_source
+from jobfarming.output import cant, fail, json_object, place, print_problems, user_path
+from jobfarming.profile import (
+    LOGGED_PREFERENCES,
+    NO_PROFILE,
+    AlreadyThere,
+    ProfileInvalid,
+    add_bullet,
+    add_entry,
+    entry_yaml,
+    has_profile,
+    load_profile,
+    problems_found,
+    profile_folder,
+    validate,
+)
+from jobfarming.thin import thin_entries
+
+
+def _validate(root: Path) -> int:
+    try:
+        profile = load_profile(root)
+    except ProfileInvalid as e:
+        print_problems(e.problems)
+        return fail(f"{len(e.problems)} problem(s) in {profile_folder(root)}.")
+    count = sum(len(entries) for entries in profile.sections.values())
+    print(f"Profile is valid ({count} entries).")
+    return 0
+
+
+def _check_import(root: Path) -> int:
+    source = profile_folder(root) / "source"
+    files = sorted(source.glob("*.txt"))  # every imported CV: cv.txt, cv-2.txt, ...
+    if not files:
+        return fail(f"[FAIL] No saved CV text in {source}. Run `/jobfarming import` again, or save your CV's text there as cv.txt.")
+    try:
+        profile = load_profile(root)
+        text = "\n".join(f.read_text(encoding="utf-8-sig") for f in files)  # -sig: Windows tools often add a BOM
+    except ProfileInvalid as e:
+        return fail(f"[FAIL] {e}")
+    except (OSError, UnicodeDecodeError) as e:
+        return fail(cant("read", e, f"A file in {source}"))
+    if not text.strip():
+        return fail(f"[FAIL] The saved CV text in {source} is empty. Run `/jobfarming import` again, or paste your CV's text into cv.txt.")
+    unsupported = check_source(profile, text)
+    for u in unsupported:
+        print(f"[??]   {place(u)}: `{u.fact}` is not in your CV.")
+    if unsupported:
+        return fail(f"{len(unsupported)} fact(s) not found in your imported CV text ({source}). Fix any the import got wrong; ones you added yourself are fine.")
+    print("Every fact in the profile is in your CV.")
+    return 0
+
+
+LOG_SHAPE = ('a JSON object: {"under": the ID of a role, project or education entry, "entry": {"id": ..., "text": ...}} for a bullet, or '
+             '{"section": "stories", "entry": {...}} for an entry of its own, with its fields as docs/profile-format.md shows, '
+             'or {"writing_rule": "one line"} for a rule every CV, cover letter and answer follows, '
+             'or {"never_use": "a word or phrase"} for one no CV, cover letter or answer may use')
+
+
+def _log(root: Path, file: str) -> int:
+    path = user_path(root, file)
+    try:
+        save = _saving(root, json_object(path.read_bytes()))
+    except OSError as e:
+        return fail(f"[FAIL] Can't read {file} ({e.strerror}). Write the entry to a file first, as {LOG_SHAPE}.")
+    if save is None:
+        return fail(f"[FAIL] {file} should hold {LOG_SHAPE}.")
+    try:
+        print(save(), end="")
+    except ProfileInvalid as e:
+        print_problems(e.problems)
+        return fail("Nothing was saved.")
+    except AlreadyThere as e:
+        print(f"[OK] {e} Nothing was added.")
+    except ValueError as e:
+        return fail(f"[FAIL] {e} Nothing was saved.")
+    except OSError as e:
+        return fail(cant("write", e, "the profile"))
+    return 0
+
+
+def _saving(root: Path, logged: dict | None):
+    """What saves the log file's entry, bullet or preference and returns what to say about it, or None if it holds none."""
+    if not logged:
+        return None
+    if key := next((k for k in LOGGED_PREFERENCES if k in logged), None):
+        if len(logged) != 1 or not isinstance(logged[key], str):
+            return None
+        field, add, effect = LOGGED_PREFERENCES[key]
+        return lambda: f"[OK] Saved in preferences.yaml, under `{field}`: {one_line(add(root, logged[key]))}\n{effect}\n"
+    place = [logged[key] for key in ("under", "section") if key in logged]
+    if len(place) != 1 or not isinstance(place[0], str) or not isinstance(logged.get("entry"), dict):
+        return None
+    under = "under" in logged
+
+    def save() -> str:
+        section = (add_bullet if under else add_entry)(root, place[0], logged["entry"])
+        where = f"{section}.yaml, under `{place[0]}`" if under else f"{section}.yaml"
+        problems = validate(root)
+        before = f"[NOTE] {problems_found(len(problems))} They were there before this entry.\n" if problems else ""
+        return f"[OK] Saved in {where}:\n{entry_yaml(logged['entry'])}{before}"
+    return save
+
+
+def _thin(root: Path) -> int:
+    try:
+        found = thin_entries(load_profile(root))
+    except ProfileInvalid as e:
+        return fail(f"[FAIL] {e}")
+    for thin in found:
+        about = f" ({', '.join(thin.entries)})" if thin.entries else ""
+        print(f"[THIN] {thin.file}: {thin.message}{about}")
+    print(f"{len(found)} thing(s) worth adding. None of them is an error." if found else "[OK] No thin entries.")
+    return 0
+
+
+def _with_profile(command):
+    """A command that reads the profile, which says there's none yet instead of failing."""
+    return lambda root, args: command(root) if has_profile(root) else print(NO_PROFILE) or 0
+
+
+COMMANDS = {
+    "validate": _with_profile(_validate),
+    "log": lambda root, args: _log(root, args.file),
+    "thin": _with_profile(_thin),
+    "check-import": _with_profile(_check_import),
+}

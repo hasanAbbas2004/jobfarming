@@ -11,11 +11,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from pypdf import PdfReader
 
-from jobfarming.health import health_check
+from jobfarming.documents.render import render_cover_letter, render_cv
 from jobfarming.pdf import PdfError, install_chromium, print_pdf
 from jobfarming.profile import Contact
-from jobfarming.render import render_cover_letter, render_cv
-from jobfarming.setup import run_setup
+from jobfarming.setup import health_check, run_setup
 
 pytestmark = pytest.mark.chromium
 CONTACT = Contact(name="Maya Lin", email="maya@example.com")
@@ -79,15 +78,35 @@ def test_a_long_cv_breaks_between_bullets_never_after_a_heading_or_inside_a_bull
     assert split  # a long role is not pushed whole to the next page, leaving the first half empty
 
 
+def test_a_short_role_at_the_foot_of_a_page_splits_after_its_first_bullet_instead_of_moving_whole():
+    short = {"title": line("Automation Engineer, Independent"), "meta": line("Remote"),
+             "bullets": [line(f"Short {n}: {BULLET}") for n in range(3)]}
+    split = False
+    for before in range(22, 34):  # moves the role down the first page and past its foot, whatever font the system has
+        html = render_cv({"sections": [
+            {"heading": "Summary", "items": [{"text": line(f"Filler {n}")} for n in range(before)]},
+            {"heading": "Experience", "items": [short]},
+        ]}, CONTACT)
+
+        found = pages(print_pdf(html))
+
+        if len(found) == 2:
+            first, second = found
+            assert not re.search(r"(Independent|Remote)$", first), (before, first[-60:])  # the heading stays with a bullet
+            assert not re.match(r"Short 0:", second), (before, second[:60])
+            split = split or second.startswith("Short")
+    assert split  # a short role is not pushed whole to the next page either
+
+
 def test_without_chromium_printing_and_the_health_check_say_how_to_get_it(tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "none"))
     run_setup(tmp_path)
 
-    with pytest.raises(PdfError, match="uv run jobfarming setup"):
+    with pytest.raises(PdfError, match="jobfarming setup"):
         print_pdf("<p>Hello</p>")
     [failed] = [c for c in health_check(tmp_path) if not c.ok]
     assert failed.name == "Chromium (prints PDFs)"
-    assert "uv run jobfarming setup" in failed.fix
+    assert "jobfarming setup" in failed.fix
 
 
 def test_a_chromium_that_is_still_broken_after_the_download_is_downloaded_again_by_force(tmp_path, monkeypatch):

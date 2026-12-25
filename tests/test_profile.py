@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_writing_rule, load_profile, validate
+from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_never_use, add_writing_rule, load_profile, validate
 
 EXPERIENCE = """\
 - id: saynt
@@ -384,8 +384,27 @@ def test_search_filters_in_preferences_load_and_a_wrong_one_is_reported(tmp_path
     assert "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`." in problems[1].message
 
 
+def test_where_a_job_can_be_done_from_posting_age_and_blocked_title_words_load(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="""\
+        remote_regions: [Worldwide, Pakistan]
+        blocked_locations: [United States, San Francisco]
+        blocked_location_phrases: [US only, must be based in the US]
+        blocked_title_words: [Senior, "word: Lead"]
+        max_posting_age_days: 45
+        """)
+
+    preferences = load_profile(tmp_path).preferences
+    assert (preferences.blocked_locations, preferences.blocked_location_phrases) == (
+        ["United States", "San Francisco"], ["US only", "must be based in the US"])
+    assert (preferences.blocked_title_words, preferences.max_posting_age_days) == (["Senior", "word: Lead"], 45)
+
+
 WRITING_RULE = "write each rule as one line of text of up to 500 characters, like `- Keep the summary to two or three sentences`."
+NEVER_USE = "write each word or phrase as one line of up to 100 characters, like `- Co-Founder`."
 YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3`."
+AGE = "write a whole number of days from 1 to 3650, like `max_posting_age_days: 45`."
+TITLE_WORD = "write each as a word or words from a job title, like `- Senior`, or `- \"word: Lead\"` to match the whole word only."
 
 
 @pytest.mark.parametrize("preferences, message", [
@@ -398,9 +417,23 @@ YEARS = "write a whole number of years from 0 to 50, like `max_years_required: 3
     ("remote_regions: EMEA\n", "write a list, like `remote_regions: [first, second]`."),
     ("blocked_companies:\n  - {name: Initech}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
     ("blocked_companies:\n  - {name: '', reason: x}\n", "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."),
+    ("max_posting_age_days: 0\n", AGE),
+    ("max_posting_age_days: 3651\n", AGE),
+    ("max_posting_age_days: 6 weeks\n", AGE),
+    ("blocked_locations: United States\n", "write a list, like `blocked_locations: [first, second]`."),
+    ("blocked_locations: ['  ']\n", "write each place as text, like `- United States`."),
+    ("blocked_location_phrases: ['']\n", "write each phrase as text, like `- US only`."),
+    ("blocked_title_words: [' ']\n", TITLE_WORD),
+    ("blocked_title_words: ['word:']\n", TITLE_WORD),
+    ("blocked_title_words:\n  - {word: Lead}\n", TITLE_WORD),
     ("writing_rules: Keep it short\n", "write a list, like `writing_rules: [first, second]`."),
     ("writing_rules:\n  - {short: yes}\n", WRITING_RULE),
     ("writing_rules:\n  - ''\n", WRITING_RULE),
+    ("never_use: Initech\n", "write a list, like `never_use: [first, second]`."),
+    ("never_use:\n  - ''\n", NEVER_USE),
+    ("never_use:\n  - '--'\n", NEVER_USE),
+    ("never_use:\n  - {Initech: client}\n", NEVER_USE),
+    ("never_use:\n  - " + "x" * 101 + "\n", NEVER_USE),
 ])
 def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, message):
     valid_profile(tmp_path)
@@ -541,7 +574,7 @@ def test_an_entry_that_cannot_be_added_to_a_valid_file_says_to_add_it_by_hand(tm
 def test_a_refused_entry_is_never_written_even_for_a_moment(tmp_path, monkeypatch, add):
     valid_profile(tmp_path)
     # Another program can lock the file between two writes, so a bad entry must not need a second one to be taken out.
-    monkeypatch.setattr("jobfarming.profile.os.replace", lambda *_: pytest.fail("the file was replaced"))
+    monkeypatch.setattr("jobfarming.basics.os.replace", lambda *_: pytest.fail("the file was replaced"))
 
     with pytest.raises(ProfileInvalid):
         add(tmp_path)
@@ -757,3 +790,106 @@ def test_a_writing_rule_longer_than_the_profile_check_allows_is_refused_and_noth
 
     assert e.value.problems[0].message.endswith(WRITING_RULE)
     assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+def test_a_never_use_phrase_is_added_after_the_others_and_every_other_character_is_kept(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path) / "preferences.yaml"
+    path.write_bytes(PREFERENCES.replace("\n", "\r\n").encode("utf-8"))
+
+    add_never_use(tmp_path, "Co-Founder")
+
+    assert path.read_bytes().decode("utf-8") == (PREFERENCES + 'never_use:\n  - "Co-Founder"\n').replace("\n", "\r\n")
+    assert load_profile(tmp_path).preferences.never_use == ["Co-Founder"]
+
+
+@pytest.mark.parametrize("phrase", ["", "  ", "two\nlines"])
+def test_an_empty_or_multi_line_never_use_phrase_is_refused_and_nothing_is_written(tmp_path, phrase):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="one word or phrase on one line"):
+        add_never_use(tmp_path, phrase)
+
+    assert path.read_text(encoding="utf-8") == PREFERENCES
+
+
+@pytest.mark.parametrize("add, rule", [(add_writing_rule, "Keep the summary short"), (add_writing_rule, "keep the SUMMARY short  "),
+                                       (add_never_use, "co-founder")])
+def test_a_rule_or_word_already_in_preferences_is_refused_and_nothing_is_written(tmp_path, add, rule):
+    valid_profile(tmp_path)
+    text = PREFERENCES + "never_use: [Co-Founder]\n"
+    path = write_profile(tmp_path, preferences=text) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match="is already in preferences.yaml"):
+        add(tmp_path, rule)
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("phrase", ["co founder", "Cofounder", "CO-FOUNDERS", "co-founded", "Ｃｏ－Ｆｏｕｎｄｅｒ"])
+def test_a_never_use_phrase_an_existing_one_already_matches_is_refused_naming_it(tmp_path, phrase):
+    valid_profile(tmp_path)
+    text = PREFERENCES + "never_use: [Initech, Co-Founder]\n"
+    path = write_profile(tmp_path, preferences=text) / "preferences.yaml"
+
+    with pytest.raises(ValueError, match=r"^`Co-Founder` is already in preferences.yaml, under `never_use`, and it already matches `"):
+        add_never_use(tmp_path, phrase)
+
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_never_use_phrase_is_saved_without_the_spaces_around_it(tmp_path):
+    valid_profile(tmp_path)
+    path = write_profile(tmp_path, preferences=PREFERENCES) / "preferences.yaml"
+
+    assert add_never_use(tmp_path, "  Co-Founder ") == "Co-Founder"
+
+    assert path.read_text(encoding="utf-8") == PREFERENCES + 'never_use:\n  - "Co-Founder"\n'
+
+
+def test_a_never_use_phrase_of_up_to_100_characters_is_saved_and_a_longer_one_refused(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences=PREFERENCES)
+    add_never_use(tmp_path, "x" * 100)
+
+    with pytest.raises(ProfileInvalid) as e:
+        add_never_use(tmp_path, "y" * 101)
+
+    assert e.value.problems[0].message.endswith(NEVER_USE)
+    assert load_profile(tmp_path).preferences.never_use == ["x" * 100]
+
+
+def test_a_hand_written_rule_with_a_colon_says_to_quote_it_and_counts_its_place_from_one(tmp_path):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, preferences="writing_rules:\n  - Keep it short\n  - Cover letters: three short paragraphs\n")
+
+    assert [p.message for p in validate(tmp_path)] == [
+        "`writing_rules` item 2: YAML read this as a key and its value, since a colon followed by a space starts a key. "
+        'Put the rule in quotes: `- "Cover letters: three short paragraphs"`.']
+
+
+def test_a_problem_inside_an_entry_names_its_place_counted_from_one(tmp_path):
+    write_profile(tmp_path, experience=EXPERIENCE.replace("    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n",
+                                                          "    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n"
+                                                          "    - id: saynt-two\n"))
+
+    assert [p.message for p in validate(tmp_path)] == ["`bullets` item 2, `text`: this field is required."]
+
+@pytest.mark.parametrize("files, message", [
+    ({"preferences": "only_remote_regions: ture\n"}, "`only_remote_regions`: use true or false, like `only_remote_regions: true`."),
+    ({"preferences": "min_salary: {amount: 5, currency: USD, period: week}\n"},
+     "`min_salary.period`: write one of 'year', 'month' or 'hour'."),
+    ({"preferences": "min_salary: 5000\n"},
+     "`min_salary`: write it as fields under it, each `name: value` on its own line, as docs/profile-format.md shows."),
+    ({"preferences": "work_authorization: [a]\n"},
+     "`work_authorization`: write it as one line of text, in quotes if it starts with [ or { or is only a number, like `\"2024\"`."),
+    ({"experience": EXPERIENCE.replace("titles: [Co-Founder, Product Manager, AI Engineer]", "titles: []")},
+     "`titles`: give at least one, like `titles: [first]`."),
+    ({"stories": STORIES.replace("kind: story", "kind: tale")}, "`kind`: write one of 'story' or 'key-decision'."),
+])
+def test_every_problem_pydantic_finds_carries_its_fix(tmp_path, files, message):
+    valid_profile(tmp_path)
+    write_profile(tmp_path, **files)
+
+    assert [p.message for p in validate(tmp_path)] == [message]

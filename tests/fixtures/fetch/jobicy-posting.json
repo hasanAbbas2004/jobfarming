@@ -1,0 +1,20 @@
+{
+  "apiVersion": "2",
+  "friendlyNotice": "Made-up answer for tests, in the shape of Jobicy's API.",
+  "jobCount": 1,
+  "success": true,
+  "jobs": [
+    {
+      "id": 4417,
+      "url": "https://jobicy.com/jobs/4417-product-manager",
+      "jobSlug": "4417-product-manager",
+      "jobTitle": "Product Manager",
+      "companyName": "Stark",
+      "jobGeo": "EMEA",
+      "jobLevel": "Senior",
+      "jobExcerpt": "Own the payments roadmap.",
+      "jobDescription": "<p>Own the payments roadmap.</p>",
+      "pubDate": "2026-12-01 10:00:00"
+    }
+  ]
+}

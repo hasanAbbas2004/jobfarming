@@ -4,6 +4,10 @@ from test_profile import write_profile
 from jobfarming.profile import load_profile
 from jobfarming.thin import thin_entries
 
+FILTERS = ("max_years_required: 3\nblocked_title_words: [Senior]\nremote_regions: [Worldwide]\nblocked_locations: [United States]\n"
+           "blocked_location_phrases: [US only]\nmax_posting_age_days: 45\n")
+UNFILTERED = ("Search filters not set: max_years_required, blocked_title_words, blocked_locations, blocked_location_phrases, "
+              "max_posting_age_days. A scan lets through every posting they would rule out.")
 # A sample profile with nothing thin in it, and the sample files that each bring in one known weakness.
 STRONG = {
     "experience": """\
@@ -20,7 +24,7 @@ STRONG = {
     "skills": "- {id: crm, name: CRM, proof: [acme-renewals]}\n",
     "stories": "- {id: rescue, kind: story, title: A rescue, situation: A client was leaving., action: I called., result: They renewed for 3 years.}\n",
     "preferences": "target_roles: [Account Manager]\nlocations: [Remote]\nmin_salary: {amount: 30000, currency: USD, period: year}\n"
-                   "work_authorization: Citizen of Pakistan\n",
+                   "work_authorization: Citizen of Pakistan\n" + FILTERS,
 }
 
 
@@ -99,6 +103,7 @@ def test_empty_sections_and_missing_preferences_are_listed(tmp_path):
         ("skills.yaml", [], "No skills yet."),
         ("stories.yaml", [], "No stories yet. Interviews and application forms ask for them: what went well, went wrong, or was a hard choice?"),
         ("preferences.yaml", [], "Not set: locations, min_salary, work_authorization. Jobs can't be judged against them."),
+        ("preferences.yaml", [], UNFILTERED),
     ]
 
 
@@ -107,7 +112,7 @@ def test_a_profile_with_no_preferences_file_lists_all_of_them(tmp_path):
     (folder / "preferences.yaml").unlink()
 
     assert [t.message for t in thin_entries(load_profile(tmp_path))] == [
-        "Not set: target_roles, locations, min_salary, work_authorization. Jobs can't be judged against them."]
+        "Not set: target_roles, locations, min_salary, work_authorization. Jobs can't be judged against them.", UNFILTERED]
 
 
 def test_a_story_with_numbers_only_before_its_result_is_thin(tmp_path):
@@ -121,3 +126,14 @@ def test_writing_rules_are_optional_and_never_listed_as_missing(tmp_path):
 
     assert not any("writing_rules" in t.message for t in thin_entries(load_profile(tmp_path)))
     assert all(t.file != "preferences.yaml" for t in found)
+
+
+def test_each_search_filter_not_set_is_suggested_and_blocked_locations_without_your_regions_are_flagged(tmp_path):
+    preferences = STRONG["preferences"].split("max_years_required")[0] + "blocked_locations: [United States]\nmax_posting_age_days: 45\n"
+
+    assert [m for f, _, m in thin(tmp_path, preferences=preferences)] == [
+        "Search filters not set: max_years_required, blocked_title_words, blocked_location_phrases. A scan lets through every "
+        "posting they would rule out.",
+        "Blocked locations but no remote_regions: a posting open both to a blocked place and to where you can work from, such as "
+        "`Remote - US or EMEA`, is skipped unless remote_regions names yours.",
+    ]

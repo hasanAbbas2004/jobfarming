@@ -12,7 +12,7 @@ body {
 main { max-width: 190mm; margin: 0 auto; padding: 10mm 0; }
 @media print { main { padding: 0; max-width: none; } }
 
-header { margin-bottom: 4mm; }
+.header { margin-bottom: 4mm; }  /* not <header>: an ATS often drops that, and the contact details with it */
 h1 { font-size: 22pt; line-height: 1.1; margin: 0 0 1mm; letter-spacing: 0.01em; }
 .headline { font-size: 11.5pt; margin: 0 0 1.2mm; color: #333; }
 .contact { margin: 0; font-size: 9.5pt; color: #444; }
@@ -34,8 +34,7 @@ h3 { font-size: 10.5pt; margin: 0; display: flex; justify-content: space-between
 ul { margin: 1mm 0 0; padding-left: 4.5mm; }
 li { margin: 0 0 0.6mm; }
 
-/* Pages break between bullets: never after a heading, inside a bullet, or with one bullet left alone. */
+/* Pages break between bullets, never after a heading or inside a bullet: a role's heading stays with its first
+   bullet, and the rest may go on the next page, so a role at a page's foot doesn't leave the page part empty. */
 h2, h3, .meta { break-after: avoid; }
 li, .item p { break-inside: avoid; }
-li:first-child { break-after: avoid; }
-li:last-child { break-before: avoid; }

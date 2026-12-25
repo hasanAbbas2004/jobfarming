@@ -1,0 +1,21 @@
+{
+  "name": "jobfarming",
+  "version": "0.1.0",
+  "description": "A whole job search inside Claude Code: tailored CVs, cover letters, application answers, outreach and follow-ups, interview prep for every stage and offers, from one traced career profile. Every fact in them comes from your profile.",
+  "author": {
+    "name": "hasanAbbas2004",
+    "url": "https://github.com/hasanAbbas2004"
+  },
+  "homepage": "https://github.com/hasanAbbas2004/jobfarming",
+  "repository": "https://github.com/hasanAbbas2004/jobfarming",
+  "license": "MIT",
+  "keywords": [
+    "job-search",
+    "career",
+    "cv",
+    "resume",
+    "cover-letter",
+    "interview-prep",
+    "claude-code"
+  ]
+}

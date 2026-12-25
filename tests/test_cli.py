@@ -5,20 +5,42 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.cli import main
-from jobfarming.jobs import load_job
+from jobfarming.jobs import load_job, set_status
 from jobfarming.profile import load_profile
+from jobfarming.search.scan import SEEN_HEADER
+from jobfarming.tools import main
 
 
 def repo(tmp_path, monkeypatch, **profile_files):
-    """A jobfarming checkout in a temp folder, set up, with the given profile files; the cwd is its root."""
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "jobfarming"\n', encoding="utf-8")
+    """A jobfarming home in a temp folder, set up, with the given profile files; the cwd is the home."""
+    monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     assert main(["setup"]) == 0
     for name, text in profile_files.items():
         (tmp_path / "data" / "profile" / f"{name}.yaml").write_text(text, encoding="utf-8")
     return tmp_path
 
+
+
+def test_the_data_lives_in_jobfarming_home_whatever_folder_claude_runs_in(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path / "home"))
+    (tmp_path / "some-project").mkdir()
+    monkeypatch.chdir(tmp_path / "some-project")
+
+    assert main(["setup"]) == 0
+    assert (tmp_path / "home" / "data" / "profile").is_dir()
+    assert list((tmp_path / "some-project").iterdir()) == []
+
+
+def test_with_no_jobfarming_home_the_data_lives_in_a_jobfarming_folder_in_the_users_home(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("JOBFARMING_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["setup"]) == 0
+    assert (tmp_path / "jobfarming" / "data" / "profile").is_dir()
+    assert f"Data area ready at {tmp_path / 'jobfarming' / 'data'}" in capsys.readouterr().out
 
 def test_check_import_fails_and_lists_a_fact_missing_from_a_cv_text_saved_with_a_bom(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, contact="name: Maya Lin\nphone: '+1 555 0199'\n")
@@ -32,12 +54,14 @@ def test_check_import_fails_and_lists_a_fact_missing_from_a_cv_text_saved_with_a
     assert flagged == ["[??]   contact.yaml: `0199` is not in your CV."]
 
 
-def test_doctor_with_no_profile_passes_and_says_how_to_import(tmp_path, monkeypatch, capsys):
+def test_doctor_with_no_profile_passes_says_where_the_files_are_and_how_to_import(tmp_path, monkeypatch, capsys):
     repo(tmp_path, monkeypatch)
     capsys.readouterr()
 
     assert main(["doctor"]) == 0
-    assert "No profile yet. In Claude Code, type `/jobfarming import`" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "No profile yet. In Claude Code, type `/jobfarming import`" in out
+    assert out.splitlines()[0] == f"Your files: {tmp_path}"
 
 
 def test_trace_finds_a_path_given_from_the_repo_root_when_run_from_a_subfolder(tmp_path, monkeypatch, capsys):
@@ -366,8 +390,8 @@ def test_a_document_that_is_not_one_json_object_fails_with_a_message(tmp_path, m
     capsys.readouterr()
 
     assert main(["trace", "cv.json"]) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("[FAIL]") and "one JSON object" in out
+    assert capsys.readouterr().out == ("[FAIL] cv.json isn't one JSON object (it holds a list). Write it again as JSON: one object with "
+                                       "`headline` and `sections` for a CV, `paragraphs` for a cover letter, `answers` for application answers.\n")
 
 
 FETCH_FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures" / "fetch"
@@ -376,7 +400,7 @@ FETCH_FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures" / "fet
 def answer_with(monkeypatch, name, status=200):
     """The job systems' API answers every request with a saved response (the network is the only thing replaced)."""
     body = (FETCH_FIXTURES / name).read_bytes()
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: (status, body))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: (status, body))
 
 
 def test_add_job_from_a_greenhouse_link_saves_the_fetched_posting_and_its_link(tmp_path, monkeypatch, capsys):
@@ -426,7 +450,7 @@ def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_pa
     ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
      "[FALLBACK] Lever's API doesn't list this posting, and Lever hides some live postings from it. Read the web page instead.\n"),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
-     "[FALLBACK] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters and Workday posting links. Read the web page instead.\n"),
+     "[FALLBACK] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem posting links. Read the web page instead.\n"),
 ])
 def test_add_job_from_a_closed_or_unreadable_link_says_so_and_saves_nothing(tmp_path, monkeypatch, capsys, url, fixture, status, expected):
     root = repo(tmp_path, monkeypatch)
@@ -512,7 +536,9 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
 
 
 @pytest.mark.parametrize("url, expected", [
-    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] jobfarming can check only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters and Workday links. "
+    ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] This link isn't on a job system or job feed jobfarming reads: it reads Greenhouse, Ashby, Lever, "
+                                               "Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem posting links, and postings "
+                                               "on the job feeds Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads, Hacker News. "
                                                "Open the link to check by hand. Nothing was changed.\n"),
     (None, "[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: run add-job again with --link. Nothing was changed.\n"),
 ])
@@ -520,7 +546,7 @@ def test_check_open_without_a_checkable_link_says_to_check_by_hand_and_changes_n
     root = repo(tmp_path, monkeypatch)
     folder = saved_job(root, url=url)
     before = (folder / "state.yaml").read_bytes()
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("no request should be sent"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: pytest.fail("no request should be sent"))
     capsys.readouterr()
 
     assert main(["check-open", str(folder)]) == 1
@@ -539,7 +565,7 @@ def test_check_open_on_a_folder_that_is_not_a_job_says_how_to_fix_it(tmp_path, m
 def test_add_job_from_a_pasted_description_keeps_the_link_it_was_read_from(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     (root / "data" / "jobs" / "_pasted.txt").write_text("We need Python.\n", encoding="utf-8")
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("a link given with a description is not fetched"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: pytest.fail("a link given with a description is not fetched"))
 
     assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--company", "Globex", "--role", "Dev",
                  "--link", "careers.globex.com/jobs/42"]) == 0
@@ -561,7 +587,7 @@ ASHBY_LINK = "https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b
 def board_without_the_job(monkeypatch):
     board = json.loads((FETCH_FIXTURES / "ashby-board.json").read_text(encoding="utf-8"))
     board["jobs"] = board["jobs"][1:]
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: (200, json.dumps(board).encode()))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: (200, json.dumps(board).encode()))
 
 
 def test_a_job_added_from_its_link_is_noted_open_and_an_ashby_job_dropped_from_its_board_later_is_closed(tmp_path, monkeypatch, capsys):
@@ -686,13 +712,13 @@ def test_check_open_on_a_broken_or_mistyped_job_says_how_to_fix_it(tmp_path, mon
     assert main(["check-open", str(folder) if state else "data/jobs/canonical-junior-p"]) == 1
     out = capsys.readouterr().out
     assert out.startswith("[FAIL] ") and "Traceback" not in out
-    assert ("date that doesn't exist" if state else "The saved jobs are: canonical-junior-project-manager.") in out
+    assert ("date that doesn't exist" if state else "The closest are:\n  canonical-junior-project-manager") in out
 
 
 def test_add_job_from_the_link_of_a_saved_job_reuses_it_without_asking_for_the_company(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     folder = saved_job(root, url="https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd")
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: pytest.fail("a saved job is not fetched again"))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: pytest.fail("a saved job is not fetched again"))
     capsys.readouterr()
 
     assert main(["add-job", "--url", "jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply"]) == 0
@@ -717,9 +743,18 @@ def test_status_by_job_name_takes_the_note_from_a_file_and_jobs_lists_it(tmp_pat
 
     assert main(["jobs"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["Job", "Company", "Role", "Verdict", "Status", "Changed"]
-    assert lines[1].split()[:3] == ["canonical-junior-project-manager", "Canonical", "Junior"]
-    assert lines[1].split()[-3:-1] == ["-", "Interview"]
+    assert lines[0].split() == ["Verdict", "Status", "Changed", "Job"]
+    assert lines[1].split()[-1] == "canonical-junior-project-manager"
+    assert lines[1].split()[:2] == ["-", "Interview"]
+
+
+def test_status_takes_the_start_of_a_jobs_name(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root)
+    capsys.readouterr()
+
+    assert main(["status", "canonical", "Applied"]) == 0
+    assert "status: Applied" in (folder / "state.yaml").read_text(encoding="utf-8")
 
 
 def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monkeypatch, capsys):
@@ -732,9 +767,9 @@ def test_status_with_an_unknown_status_or_job_fails_with_its_fix(tmp_path, monke
     assert capsys.readouterr().out == ("[FAIL] `Ghosted` isn't a status. Use one of: Evaluated, Applied, Responded, Assessment, Interview, "
                                        "Offer, Hired, Rejected, Discarded.\n")
     assert main(["status", "canonical-pm", "Applied"]) == 1
-    assert capsys.readouterr().out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+    assert capsys.readouterr().out.endswith("The closest are:\n  canonical-junior-project-manager\n")
     assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "nope.txt"]) == 1
-    assert capsys.readouterr().out.startswith("[FAIL] Can't read the note from nope.txt")
+    assert capsys.readouterr().out == "[FAIL] nope.txt doesn't exist. Check the path.\n"
     assert (folder / "state.yaml").read_bytes() == before
 
 
@@ -750,7 +785,7 @@ def test_jobs_says_how_to_start_with_none_and_flags_a_job_it_cant_read(tmp_path,
     (broken / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
     assert main(["jobs"]) == 1
     out = capsys.readouterr().out
-    assert out.splitlines()[1].startswith("canonical-junior-project-manager")
+    assert out.splitlines()[1].endswith("  canonical-junior-project-manager")
     assert "\n[FAIL] umbrella-chemist: " in out
     assert "isn't valid YAML at line" in out and "Your documents in the folder are fine." in out
     assert "delete" not in out.lower()  # the folder holds the CV, the letter and the history
@@ -764,11 +799,11 @@ def test_jobs_shows_the_verdict_as_it_was_checked_by_fit_not_as_fit_json_was_edi
     capsys.readouterr()
 
     assert main(["jobs"]) == 0
-    assert capsys.readouterr().out.splitlines()[1].split()[-3:-1] == ["Maybe", "Evaluated"]
+    assert capsys.readouterr().out.splitlines()[1].split()[:2] == ["Maybe", "Evaluated"]
     assert main(["fit", "data/jobs/globex-backend-engineer"]) == 0
     capsys.readouterr()
     assert main(["jobs"]) == 0
-    assert capsys.readouterr().out.splitlines()[1].split()[-3:-1] == ["Go", "Evaluated"]
+    assert capsys.readouterr().out.splitlines()[1].split()[:2] == ["Go", "Evaluated"]
 
 
 @pytest.mark.parametrize("given", [".", "", "data", "data/jobs/", "..", "elsewhere"])
@@ -785,7 +820,7 @@ def test_a_job_argument_that_names_no_saved_job_lists_the_jobs_and_never_says_to
         out = capsys.readouterr().out
         assert out.startswith(f"[FAIL] There's no saved job in `{given}`. " if given else "[FAIL] No job was named. ")
         assert "delete" not in out
-        assert out.endswith("The saved jobs are: canonical-junior-project-manager.\n")
+        assert out.endswith(":\n  canonical-junior-project-manager\n")  # the only saved job, close or not
     assert (elsewhere / "state.yaml").read_text(encoding="utf-8") == "company: X\nrole: Y\n"
 
 
@@ -819,7 +854,8 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
 
     assert main(["status", "canonical-junior-project-manager", "Applied", "--note-file", "data/jobs/_note.txt"]) == 1
     out = capsys.readouterr().out
-    assert out.startswith("[FAIL] Can't read the note from data/jobs/_note.txt") and out.endswith("Save it as UTF-8 text and give its path.\n")
+    assert out == ("[FAIL] data/jobs/_note.txt isn't saved as UTF-8. Open it in your editor and save it with UTF-8 encoding, "
+                   "then run this again.\n")
 
     state.chmod(stat.S_IREAD)
     try:
@@ -835,6 +871,141 @@ def test_status_with_a_note_file_that_isnt_utf8_or_a_read_only_state_file_fails_
     assert state.read_bytes() == before
 
 
+def test_jobs_shows_career_ops_score_when_there_is_no_fit_report_and_each_job_once_by_its_name(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    job = add_job(root, "Initech", "Developer", "text\n", today=date(2026, 12, 9))
+    (job.folder / "state.yaml").write_text((job.folder / "state.yaml").read_text(encoding="utf-8") + "career_ops_score: 4\n",
+                                           encoding="utf-8")
+    add_job(root, "Globex", "Senior Staff Software Engineer, Payments Infrastructure", "text\n", today=date(2026, 12, 1))
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert capsys.readouterr().out == (
+        "Verdict           Status  Changed     Job\n"
+        "-                 -       2026-12-01  globex-senior-staff-software-engineer-payments-infrastructure\n"
+        "4.0/5 career-ops  -       2026-12-09  initech-developer\n"
+    )
+
+
+def test_jobs_stays_within_100_columns_and_puts_a_name_too_long_for_its_row_on_a_line_of_its_own(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    job = add_job(root, "Initech", "Developer", "text\n", today=date(2026, 12, 9))
+    (job.folder / "state.yaml").write_text((job.folder / "state.yaml").read_text(encoding="utf-8") + "career_ops_score: 4\n",
+                                           encoding="utf-8")
+    long = add_job(root, "Globex Corporation International", "Senior Staff Software Engineer, Payments Platform",
+                   "text\n", today=date(2026, 12, 1))
+    main(["status", long.slug, "Assessment"])
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    today = date.today().isoformat()
+    out = capsys.readouterr().out
+    assert out == (
+        "Verdict           Status      Changed     Job\n"
+        f"-                 Assessment  {today}\n"
+        f"  {long.slug}\n"
+        "4.0/5 career-ops  -           2026-12-09  initech-developer\n"
+    )
+    assert len(long.slug) > 70 and max(len(line) for line in out.splitlines()) <= 100
+
+
+def test_a_jobs_row_of_exactly_100_columns_stays_on_one_line_and_one_of_101_puts_the_name_on_its_own(tmp_path, monkeypatch, capsys):
+    from datetime import date
+
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    fits = add_job(root, "A", "x" * 69, "text\n", today=date(2026, 12, 1)).slug
+    over = add_job(root, "A", "y" * 70, "text\n", today=date(2026, 12, 1)).slug
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+
+    assert lines[1] == f"-        -       2026-12-01  {fits}" and len(lines[1]) == 100
+    assert lines[2:] == ["-        -       2026-12-01", f"  {over}"]
+
+
+def test_jobs_notes_no_duplicate_link_whose_other_job_is_already_discarded(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    link = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+    saved_job(root, url=link)
+    main(["status", "canonical-junior-project-manager", "Applied"])
+    extra = add_job(root, "Canonical", "Junior PM", "text\n").folder
+    (extra / "state.yaml").write_text((extra / "state.yaml").read_text(encoding="utf-8") + f"url: {link}\n", encoding="utf-8")
+    main(["status", "canonical-junior-pm", "Discarded"])
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert not any(line.startswith("[NOTE]") for line in capsys.readouterr().out.splitlines())
+
+
+def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    link = "https://job-boards.greenhouse.io/canonical/jobs/5861481"
+    kept = saved_job(root, url=link)
+    main(["status", "canonical-junior-project-manager", "Applied"])
+    extra = add_job(root, "Canonical", "Junior PM", "text\n").folder  # saved before the fixes, with the same link
+    (extra / "state.yaml").write_text((extra / "state.yaml").read_text(encoding="utf-8") + f"url: {link}?gh_src=x\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()}
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    out = capsys.readouterr().out.splitlines()
+
+    assert out[-1] == (f"[NOTE] {extra.name} has the same link as {kept.name}. If they are one job, set this one aside with "
+                       f"`jobfarming status {extra.name} Discarded`: its files are kept.")
+    assert len(out) == 4
+    assert {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()} == before
+
+
+FOUNDER = "- id: saynt\n  organization: Saynt AI\n  start: 2024-03\n  end: present\n  titles: [Co-Founder]\n"
+
+
+def test_jobs_notes_a_document_that_no_longer_passes_the_trace_check_and_one_that_isnt_json(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
+    assert main(["trace", "data/jobs/globex-backend-engineer/cv.json"]) == 0
+    capsys.readouterr()
+    assert main(["jobs"]) == 0
+    assert "[NOTE]" not in capsys.readouterr().out
+
+    (root / "data" / "profile" / "preferences.yaml").write_text("never_use: [Co-Founder]\n", encoding="utf-8")
+    (folder / "cover.json").write_text("{not json", encoding="utf-8")
+    assert main(["jobs"]) == 0
+    notes = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[NOTE]")]
+
+    assert notes == [
+        '[NOTE] globex-backend-engineer: its CV no longer passes the trace check (it uses "Co-Founder", which is in never_use). '
+        "Rewrite it before you send it: run `jobfarming trace data/jobs/globex-backend-engineer/cv.json` to see the lines.",
+        "[NOTE] globex-backend-engineer: its cover letter can't be checked: cover.json isn't valid JSON. "
+        "Fix it before you send it: run `jobfarming trace data/jobs/globex-backend-engineer/cover.json` to see where.",
+    ]
+
+
+@pytest.mark.parametrize("status, noted", [("Applied", True), ("Rejected", False), ("Discarded", False), ("Hired", False)])
+def test_jobs_notes_no_outdated_document_of_an_application_that_is_over(tmp_path, monkeypatch, capsys, status, noted):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON,
+                preferences="never_use: [Co-Founder]\n")
+    folder = add_globex(root)
+    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+    (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
+    assert main(["status", "globex-backend-engineer", status]) == 0
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert ("[NOTE]" in capsys.readouterr().out) == noted
+
+
 def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_path, monkeypatch, capsys):
     from datetime import date
 
@@ -848,9 +1019,9 @@ def test_jobs_prints_an_aligned_table_with_a_dash_for_what_is_not_known_yet(tmp_
     assert main(["jobs"]) == 0
     today = date.today().isoformat()
     assert capsys.readouterr().out == (
-        "Job                    Company             Role       Verdict  Status   Changed\n"
-        "globex-corporation-qa  Globex Corporation  QA         -        -        2026-12-01\n"
-        f"initech-developer      Initech             Developer  -        Applied  {today}\n"
+        "Verdict  Status   Changed     Job\n"
+        "-        -        2026-12-01  globex-corporation-qa\n"
+        f"-        Applied  {today}  initech-developer\n"
     )
 
 
@@ -870,7 +1041,7 @@ def test_filters_lists_what_the_job_fails_and_fit_insists_on_it_then_shows_the_r
         '{"preference": "blocked_companies", "job_says": "globex corp"}\n'
         "[SKIP] The job asks for 5+ years of experience; your limit is 3. Deal-breaker: "
         '{"preference": "max_years_required", "job_says": "5+ years of experience in payments."}\n'
-        "[WARN] The title has none of your title keywords: product.\n"
+        "[WARN] The title has none of your title keywords.\n"
     )
 
     (folder / "fit.json").write_text(json.dumps(GOOD_REPORT), encoding="utf-8")
@@ -882,10 +1053,23 @@ def test_filters_lists_what_the_job_fails_and_fit_insists_on_it_then_shows_the_r
             {"preference": "max_years_required", "job_says": "5+ years of experience in payments."}]
     (folder / "fit.json").write_text(json.dumps({**GOOD_REPORT, "deal_breakers": hits, "verdict": "Skip"}), encoding="utf-8")
     assert main(["fit", "globex-corp-backend-engineer"]) == 0
-    assert capsys.readouterr().out.startswith("[WARN] The title has none of your title keywords: product.\nVerdict: Skip.")
+    assert capsys.readouterr().out.startswith("[WARN] The title has none of your title keywords.\nVerdict: Skip.")
     html = (folder / "fit.html").read_text(encoding="utf-8")
     assert "Blocked company</strong>: the job says “globex corp” — You blocked globex corp: Rejected me twice." in html
     assert "Years of experience</strong>: the job says “5+ years of experience in payments.” — The job asks for 5+ years" in html
+
+
+def test_filters_warns_of_a_blocked_title_word_or_location_phrase_which_the_fit_report_judges(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, preferences="blocked_title_words: [Senior]\nblocked_location_phrases: [US only]\n")
+    (root / "pasted.txt").write_text("Backend Engineer at Globex. This role is US only.\n", encoding="utf-8")
+    assert main(["add-job", "--company", "Globex", "--role", "Senior Backend Engineer", "--description-file", "pasted.txt"]) == 0
+    capsys.readouterr()
+
+    assert main(["filters", "globex-senior-backend-engineer"]) == 0
+    assert capsys.readouterr().out == (
+        "[WARN] The description says “US only”, one of your blocked location phrases.\n"
+        "[WARN] The title has Senior, one of your blocked title words.\n"
+    )
 
 
 def test_filters_with_none_set_or_none_failed_says_the_job_passes(tmp_path, monkeypatch, capsys):
@@ -913,7 +1097,7 @@ def test_filters_says_what_it_cant_read_and_how_to_fix_it(tmp_path, monkeypatch,
     (root / "data" / "jobs" / "globex-backend-engineer" / "description.txt").unlink()
     assert main(["filters", "globex-backend-engineer"]) == 1
     out = capsys.readouterr().out
-    assert out.startswith("[FAIL] ") and "description.txt doesn't exist. Add the job again with add-job" in out
+    assert out.startswith("[FAIL] ") and "description.txt doesn't exist. Save the job's description there again as text" in out
 
 
 def test_fit_failing_after_a_filter_changed_says_the_old_report_was_removed(tmp_path, monkeypatch, capsys):
@@ -944,9 +1128,21 @@ def boards(monkeypatch, *answers):
         status, name = queue.pop(0)
         return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
 
-    monkeypatch.setattr("jobfarming.fetch._urlopen", opener)
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
     return asked
+
+
+def boards_by_system(monkeypatch, **answers):
+    """Like `boards`, with a queue for each job system (`lever=[...]`), since different systems are read at the same time."""
+    queues = {system: list(queue) for system, queue in answers.items()}
+
+    def opener(url, **limits):
+        status, name = next(queue for system, queue in queues.items() if system in url).pop(0)
+        return status, (SCAN_FIXTURES / name).read_bytes() if name else b""
+
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", opener)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
 
 
 def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypatch, capsys):
@@ -956,14 +1152,14 @@ def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypat
 
     assert main(["add-company", "job-boards.greenhouse.io/canonical/jobs/5861481"]) == 0
     assert capsys.readouterr().out == ("[OK] Tracking Canonical (https://job-boards.greenhouse.io/canonical): 2 open postings right now. "
-                                       "Run `uv run jobfarming scan` to add the new ones to your pipeline.\n")
+                                       "Run `jobfarming scan` to add the new ones to your pipeline.\n")
     assert main(["add-company", "https://jobs.lever.co/palantir", "--name", "Palantir"]) == 0
     capsys.readouterr()
     assert main(["add-company", "https://jobs.lever.co/palantir/"]) == 0
     assert capsys.readouterr().out == "[OK] Palantir is already tracked (https://jobs.lever.co/palantir); nothing was changed.\n"
 
     text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
-    assert text.startswith("# Companies whose job boards `uv run jobfarming scan` reads.")
+    assert text.startswith("# Companies whose job boards `jobfarming scan` reads.")
     assert text.endswith("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n"
                          "- {name: Palantir, board: https://jobs.lever.co/palantir}\n")
 
@@ -973,23 +1169,24 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
     (root / "data" / "companies.yaml").write_text(
         "- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n- {name: Nobody, board: https://jobs.lever.co/nobody}\n",
         encoding="utf-8")
-    boards(monkeypatch, (200, "greenhouse-board.json"), (404, None), (200, "greenhouse-board.json"), (200, "lever-board.json"))
+    boards_by_system(monkeypatch, greenhouse=[(200, "greenhouse-board.json")] * 2, lever=[(404, None), (200, "lever-board.json")])
     capsys.readouterr()
 
     assert main(["scan"]) == 1
     assert capsys.readouterr().out == (
-        "Reading Canonical's board...\n"
-        "Reading Nobody's board...\n"
+        "Reading the Canonical board...\n"
+        "Reading the Nobody board...\n"
         "[NEW] Canonical: Junior Project Manager (Home Based - Americas; Home Based - APAC) "
         "https://job-boards.greenhouse.io/canonical/jobs/5861481\n"
-        "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
-        "and use that link.\n"
         "2 new postings: 1 passed your search filters, and 1 was skipped by them (each with its reason in data/pipeline.yaml).\n"
+        "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
+        "and use that link. If it's a board you track, it is gone: stop tracking it with "
+        "`jobfarming remove-company https://jobs.lever.co/nobody`, or track its new board with `jobfarming add-company <link>`.\n"
     )
 
     (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
     assert main(["scan"]) == 0
-    assert capsys.readouterr().out == "Reading Canonical's board...\nNo new postings since your last scan.\n"
+    assert capsys.readouterr().out == "Reading the Canonical board...\nNo new postings since your last scan.\n"
 
 
 def test_scan_says_which_postings_found_earlier_pass_or_fail_the_filters_now(tmp_path, monkeypatch, capsys):
@@ -1002,7 +1199,7 @@ def test_scan_says_which_postings_found_earlier_pass_or_fail_the_filters_now(tmp
 
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == (
-        "Reading Canonical's board...\n"
+        "Reading the Canonical board...\n"
         "[PASSES NOW] Canonical: Senior Data Engineer (Remote - EMEA) https://job-boards.greenhouse.io/canonical/jobs/5900001\n"
         "No new postings since your last scan.\n"
         "Postings found earlier, checked again with your search filters: 1 passes now, and 1 is skipped now (each with its reason in "
@@ -1014,13 +1211,13 @@ def test_scan_says_which_board_it_didnt_read_whole(tmp_path, monkeypatch, capsys
     (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://globex.wd5.myworkdayjobs.com/Careers}\n", encoding="utf-8")
     page = json.dumps({"total": 40, "jobPostings": [{"title": "Dev", "externalPath": "/job/Lisbon/Dev_JR1"}] * 20}).encode()
     answers = [(200, page), (503, b"")]
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, data, **limits: answers.pop(0))
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, data, **limits: answers.pop(0))
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
     capsys.readouterr()
 
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == (
-        "Reading Globex's board...\n"
+        "Reading the Globex board...\n"
         "[NEW] Globex: Dev https://globex.wd5.myworkdayjobs.com/Careers/job/Lisbon/Dev_JR1\n"
         "[NOTE] Globex: Read the first 20 of at least 40 postings, then: Workday answered HTTP 503 instead of the board. Run this again later.\n"
         "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
@@ -1032,11 +1229,13 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`.\n"
+    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `jobfarming add-company <board link>`, or a job feed with `jobfarming add-feed <name>`.\n"
 
     assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
-                                       "follow it to its list of jobs, and use that link. Nothing was saved.\n")
+                                       "follow it to its list of jobs, and use that link. If it's a board you track, it is gone: stop "
+                                       "tracking it with `jobfarming remove-company https://jobs.ashbyhq.com/nobody`, or track its "
+                                       "new board with `jobfarming add-company <link>`. Nothing was saved.\n")
     assert not (root / "data" / "companies.yaml").exists()
 
 
@@ -1064,7 +1263,7 @@ def test_add_company_says_how_to_fix_a_companies_file_it_cant_read_and_starts_an
 
     assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 1
     assert capsys.readouterr().out == ("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor and save it with UTF-8 "
-                                       "encoding.\n")
+                                       "encoding, then run this again.\n")
 
     path.write_text("[]\n", encoding="utf-8")
     assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
@@ -1088,7 +1287,7 @@ def test_scan_waits_a_second_between_two_boards_on_the_same_job_system(tmp_path,
         encoding="utf-8")
     boards(monkeypatch, (200, "greenhouse-board.json"), (200, "greenhouse-board.json"))
     slept = []
-    monkeypatch.setattr("jobfarming.scan.time.sleep", slept.append)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", slept.append)
 
     assert main(["scan"]) == 0
     assert slept == [1.0]
@@ -1122,13 +1321,13 @@ def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_pa
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.startswith("[FAIL] The profile has 1 problem(s). Run `uv run jobfarming validate`")
+    assert capsys.readouterr().out.startswith("[FAIL] The profile has 1 problem(s). Run `jobfarming validate`")
 
     (root / "data" / "profile" / "preferences.yaml").write_text("", encoding="utf-8")
     companies.write_bytes("- {name: Café, board: https://jobs.lever.co/a}\n".encode("cp1252"))
     assert main(["scan"]) == 1
     assert capsys.readouterr().out == ("[FAIL] data/companies.yaml isn't saved as UTF-8. Open it in your editor "
-                                       "and save it with UTF-8 encoding.\n")
+                                       "and save it with UTF-8 encoding, then run this again.\n")
 
     companies.write_text("- {name: Acme\n", encoding="utf-8")
     assert main(["add-company", "https://jobs.lever.co/palantir"]) == 1
@@ -1142,7 +1341,7 @@ def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_pa
     try:
         assert main(["scan"]) == 1
         out = capsys.readouterr().out
-        assert out.startswith("Reading Palantir's board...\n[FAIL] Can't read or write ") and "pipeline.yaml" in out
+        assert out.startswith("Reading the Palantir board...\n[FAIL] Can't read or write ") and "pipeline.yaml" in out
         assert out.endswith("It may be read-only, or open in another program: make it writable or close it, then run this again.\n")
         assert pipeline.read_text(encoding="utf-8") == "[]\n"
     finally:
@@ -1161,7 +1360,7 @@ def test_scan_counts_one_posting_and_shows_no_location_when_the_board_gives_none
     assert "1 open posting right now." in capsys.readouterr().out
     assert main(["scan"]) == 0
     assert capsys.readouterr().out == (
-        "Reading Palantir's board...\n"
+        "Reading the Palantir board...\n"
         "[NEW] Palantir: Administrative Business Partner https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd\n"
         "1 new posting: 1 passed your search filters, and 0 were skipped by them (each with its reason in data/pipeline.yaml).\n")
 
@@ -1187,7 +1386,8 @@ def test_scan_where_every_board_failed_says_none_was_read_and_an_empty_board_get
         "[OK] Tracking Spotify (https://jobs.lever.co/spotify): 0 open postings right now. If the company is hiring, its jobs may "
         "have moved to another job system: check its careers page, and track that board instead.\n")
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.endswith("\nNo board could be read, so nothing was added.\n")
+    assert capsys.readouterr().out.endswith("\nNo board or feed could be read, so nothing was added.\n"
+                                            "[FAIL] Spotify: Lever answered HTTP 503 instead of the board. Run this again later.\n")
     assert not (root / "data" / "pipeline.yaml").exists()
 
 
@@ -1213,19 +1413,39 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
     assert ("[NOTE] Umbrella: ML Engineer has no posting text: paste it into data/jobs/umbrella-ml-engineer/description.txt "
             "before its fit report.") in out
     assert ("[NOTE] Hooli: Product Manager was `Thinking about it` in career-ops, which jobfarming has no status for, so it "
-            "is Evaluated: set it with `uv run jobfarming status hooli-product-manager <status>`.") in out
+            "is Evaluated: set it with `jobfarming status hooli-product-manager <status>`.") in out
     assert out[-1] == "Imported 5 applications from career-ops."
 
     assert main(["jobs"]) == 0
-    listed = {line.split()[0]: line.split()[-2] for line in capsys.readouterr().out.splitlines()[1:]}
+    listed = {line.split()[-1]: line.split()[-3] for line in capsys.readouterr().out.splitlines()[1:]}
     assert listed == {"acme-backend-engineer": "Applied", "globex-data-engineer": "Discarded",
                       "hooli-product-manager": "Evaluated", "initech-platform-engineer": "Interview",
                       "umbrella-ml-engineer": "Rejected"}
 
+    assert ("[SEEN] 2 postings career-ops' scans had found are in data/seen.txt: a scan won't list them as new.") in out
+
+    set_status(tmp_path / "repo" / "data" / "jobs" / "acme-backend-engineer", "Interview")
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer"
-    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above, each with why)."
+    assert [line for line in out if line.startswith("[SKIP]")] == [
+        "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer, which is Interview here but is Applied in "
+        "career-ops: run `jobfarming status acme-backend-engineer Applied` to match",
+        "[SKIP] 4 rows were already saved as jobs, by an earlier import or by you: each was left as it was."]
+    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above)."
+
+
+def test_import_career_ops_says_how_many_postings_only_career_ops_filters_dropped_it_took_out_of_seen(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True)
+    repo(root, monkeypatch)
+    (root / "data" / "seen.txt").write_text(SEEN_HEADER + "https://jobs.lever.co/vandelay/cccc-0001\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    assert ("[SEEN] 1 posting only career-ops' own search filters had dropped was taken out of data/seen.txt: a scan checks "
+            "it against yours.") in capsys.readouterr().out.splitlines()
 
 
 def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tmp_path, monkeypatch, capsys):
@@ -1401,7 +1621,7 @@ def test_without_chromium_the_html_is_written_the_old_pdf_is_removed_and_the_fix
     from jobfarming.pdf import PdfError
 
     def missing(html):
-        raise PdfError("Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
+        raise PdfError("Chromium isn't installed. Run `jobfarming setup` to download it.")
 
     folder = cv_job(tmp_path, monkeypatch)
     assert main(["render", str(folder / "cv.json")]) == 0
@@ -1412,7 +1632,7 @@ def test_without_chromium_the_html_is_written_the_old_pdf_is_removed_and_the_fix
     assert main(["render", str(folder / "cv.json")]) == 1
     assert capsys.readouterr().out == (
         f"Written to {folder / 'cv.html'}\n"
-        "[FAIL] No PDF was made. Chromium isn't installed. Run `uv run jobfarming setup` to download it. Then render this again.\n")
+        "[FAIL] No PDF was made. Chromium isn't installed. Run `jobfarming setup` to download it. Then render this again.\n")
     assert (folder / "cv.html").exists() and not (folder / "cv.pdf").exists()
 
 
@@ -1439,7 +1659,7 @@ def test_a_cv_or_pdf_the_user_changed_is_kept_when_it_is_rendered_again(tmp_path
     assert (folder / "cv-edited.html").read_text(encoding="utf-8") == "a sentence of my own"
 
     assert main(["render", str(folder / "cv.json")]) == 0  # not changed since: nothing to keep
-    assert sorted(f.name for f in folder.glob("cv*")) == ["cv-edited.html", "cv-edited.pdf", "cv.html", "cv.json", "cv.pdf"]
+    assert sorted(f.name for f in folder.glob("cv*")) == ["cv-edited.html", "cv-edited.pdf", "cv.html", "cv.json", "cv.pdf", "cv.txt"]
 
 
 def locked(file):
@@ -1468,22 +1688,22 @@ def test_an_html_file_that_cant_be_removed_doesnt_save_the_old_pdf(tmp_path, mon
     capsys.readouterr()
 
     assert main(["render", str(folder / "cv.json")]) == 1
-    assert f"[FAIL] Can't remove the old {folder / 'cv.html'} (" in capsys.readouterr().out
+    assert f"[FAIL] Can't remove {folder / 'cv.html'} (" in capsys.readouterr().out
     assert not (folder / "cv.pdf").exists()
 
 
 def test_setup_downloads_chromium_and_without_it_ends_with_the_fix_and_the_data_area_ready(tmp_path, monkeypatch, capsys):
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "jobfarming"\n', encoding="utf-8")
+    monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     downloads = []
     monkeypatch.setattr("jobfarming.pdf.install_chromium", lambda: downloads.append(1) or False)
-    monkeypatch.setattr("jobfarming.pdf.chromium_problem", lambda: "Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
+    monkeypatch.setattr("jobfarming.pdf.chromium_problem", lambda: "Chromium isn't installed. Run `jobfarming setup` to download it.")
 
     assert main(["setup"]) == 1
     out = capsys.readouterr().out
     assert downloads == [1]
     assert (tmp_path / "data" / "jobs").is_dir()
-    assert "[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again." in out
+    assert "[NOTE] Chromium could not be downloaded. Check your internet connection, then run `jobfarming setup` again." in out
     assert "[FAIL] Chromium (prints PDFs): Chromium isn't installed." in out
 
 
@@ -1739,7 +1959,8 @@ def test_log_saves_while_another_file_is_broken_and_says_so(tmp_path, monkeypatc
     capsys.readouterr()
 
     assert log(root, {"under": "acme", "entry": {"id": "acme-signup", "text": "Cut signup time 40%"}}) == 0
-    assert "[NOTE] The profile has 2 problem(s) that were there before" in capsys.readouterr().out
+    assert ("[NOTE] The profile has 2 problem(s). Run `jobfarming validate` to see them. They were there before this entry.\n"
+            in capsys.readouterr().out)
 
 
 def test_log_with_no_file_says_so(tmp_path, monkeypatch, capsys):
@@ -1751,7 +1972,9 @@ def test_log_with_no_file_says_so(tmp_path, monkeypatch, capsys):
 
 
 def test_thin_lists_each_thin_entry_and_says_when_there_are_none(tmp_path, monkeypatch, capsys):
-    full = "target_roles: [Analyst]\nlocations: [Remote]\nmin_salary: {amount: 1, currency: USD, period: year}\nwork_authorization: Any\n"
+    full = ("target_roles: [Analyst]\nlocations: [Remote]\nmin_salary: {amount: 1, currency: USD, period: year}\nwork_authorization: Any\n"
+            "max_years_required: 3\nblocked_title_words: [Senior]\nremote_regions: [Worldwide]\nblocked_locations: [US]\n"
+            "blocked_location_phrases: [US only]\nmax_posting_age_days: 45\n")
     story = "- {id: s, kind: story, title: T, situation: S, action: A, result: Saved 3 days}\n"
     root = repo(tmp_path, monkeypatch, experience=ACME, skills="- {id: excel, name: Excel}\n- {id: sql, name: SQL}\n", stories=story)
     capsys.readouterr()
@@ -1760,7 +1983,9 @@ def test_thin_lists_each_thin_entry_and_says_when_there_are_none(tmp_path, monke
     assert capsys.readouterr().out == (
         "[THIN] skills.yaml: No proof. Which role, bullet or project shows each one? (excel, sql)\n"
         "[THIN] preferences.yaml: Not set: target_roles, locations, min_salary, work_authorization. Jobs can't be judged against them.\n"
-        "2 thing(s) worth adding. None of them is an error.\n")
+        "[THIN] preferences.yaml: Search filters not set: max_years_required, blocked_title_words, blocked_locations, "
+        "blocked_location_phrases, max_posting_age_days. A scan lets through every posting they would rule out.\n"
+        "3 thing(s) worth adding. None of them is an error.\n")
 
     write = root / "data" / "profile"
     (write / "skills.yaml").write_text("- {id: sql, name: SQL, proof: [acme]}\n", encoding="utf-8")
@@ -1980,27 +2205,53 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
     assert "[FAIL]" in out and "JSON" in out, out
 
 
-def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
-    from test_career_ops import with_search
+def test_importing_again_counts_the_companies_already_tracked_instead_of_listing_each(tmp_path, monkeypatch, capsys):
+    from test_career_ops import fake_boards, with_search
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
     with_search(source)
     (tmp_path / "repo").mkdir()
     repo(tmp_path / "repo", monkeypatch)
+    fake_boards(monkeypatch)
+    assert main(["import-career-ops", str(source)]) == 0
     capsys.readouterr()
 
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
+    assert "[NOTE] 2 companies career-ops scans were already tracked." in out
+    assert not any(line.startswith(("[LEFT] Acme:", "[LEFT] Globex:", "[TRACK] Now tracking")) for line in out)
+    assert "[LEFT] Acme again: already tracked as Acme" in out  # another name for the same board, so still said
+
+
+def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
+    from test_career_ops import fake_boards, with_search
+
+    source = tmp_path / "career-ops"
+    shutil.copytree(CAREER_OPS, source)
+    with_search(source)
+    (tmp_path / "repo").mkdir()
+    repo(tmp_path / "repo", monkeypatch)
+    fake_boards(monkeypatch)
+    capsys.readouterr()
+
+    assert main(["import-career-ops", str(source)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ["Reading the Acme board...", "Reading the Globex board..."]  # before tracking them, as add-company does
+    assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `jobfarming scan` reads their boards." in out
     assert "[LEFT] Acme again: the same board as Acme" in out
-    assert ("[LEFT] Initech: its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from "
-            "there to add it") in out
+    assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
+            "Initech (careers.initech.example). Paste a posting from there to add it.") in out
     assert "[NOTE] 1 company turned off in career-ops was left out." in out
+    assert not any("already tracked" in line for line in out)
     assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
             "`/jobfarming scan` shows them.") in out
-    assert ("[NOTE] career-ops' search filters weren't copied, since they're your settings: title keywords: Product Manager, AI; "
-            "titles to leave out: Clinical. Set yours in data/profile/preferences.yaml (title_keywords).") in out
+    at = out.index("[NOTE] career-ops' search filters weren't copied, since they're your settings. Set the ones you want in "
+                   "data/profile/preferences.yaml, in the preference after each:")
+    assert out[at + 1:at + 4] == ["[NOTE]   title keywords (title_keywords): Product Manager, AI",
+                                  "[NOTE]   titles to leave out (blocked_title_words): Clinical",
+                                  "[NOTE]   years of experience (max_years_required): your years (not found in config/profile.yml), "
+                                  "plus 0 to stretch"]
     assert out[-1] == "Imported 5 applications from career-ops."
 
 
@@ -2025,6 +2276,37 @@ def test_log_refuses_a_writing_rule_that_isnt_one_line_of_text(tmp_path, monkeyp
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
 
 
+def test_log_adds_a_word_never_to_use_to_preferences_and_shows_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, {"never_use": "Co-Founder"}) == 0
+    assert capsys.readouterr().out == ("[OK] Saved in preferences.yaml, under `never_use`: Co-Founder\n"
+                                       "No CV, cover letter or application answer may use it from now on: the trace check fails any line that does.\n")
+    assert load_profile(root).preferences.never_use == ["Co-Founder"]
+
+
+@pytest.mark.parametrize("logged", [{"never_use": "--"}, {"never_use": ["Co-Founder"]}, {"never_use": "x", "writing_rule": "y"}])
+def test_log_refuses_a_word_never_to_use_that_isnt_one_word_or_phrase(tmp_path, monkeypatch, capsys, logged):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    capsys.readouterr()
+
+    assert log(root, logged) == 1
+    assert capsys.readouterr().out.startswith("[FAIL]")
+    assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_log_says_a_writing_rule_already_saved_is_there_and_adds_nothing(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=ACME)
+    assert log(root, {"writing_rule": "Never call me a founder"}) == 0
+    before = (root / "data" / "profile" / "preferences.yaml").read_bytes()
+    capsys.readouterr()
+
+    assert log(root, {"writing_rule": "never call me a Founder "}) == 0
+    assert capsys.readouterr().out == "[OK] `Never call me a founder` is already in preferences.yaml, under `writing_rules`. Nothing was added.\n"
+    assert (root / "data" / "profile" / "preferences.yaml").read_bytes() == before
+
+
 def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_left_where_they_are(tmp_path, monkeypatch, capsys):
     from test_career_ops import sent
 
@@ -2046,9 +2328,9 @@ def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_
 
 def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(tmp_path, monkeypatch, capsys):
     repo(tmp_path, monkeypatch)
-    monkeypatch.setattr("jobfarming.fetch._urlopen",
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen",
                         lambda url, *a, **k: (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes()))
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda s: None)
     capsys.readouterr()
 
     assert main(["add-feed", "Remotive"]) == 0
@@ -2067,7 +2349,9 @@ def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(t
 
 
 def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkeypatch, capsys):
-    from test_career_ops import PORTALS, with_search
+    from test_career_ops import PORTALS, fake_boards, with_search
+
+    fake_boards(monkeypatch)
 
     source = tmp_path / "career-ops"
     shutil.copytree(CAREER_OPS, source)
@@ -2079,8 +2363,8 @@ def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkey
 
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `uv run jobfarming scan` reads it after the boards." in out
-    assert "[LEFT] NoDesk: jobfarming can't read that job feed yet" in out
+    assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `jobfarming scan` reads it after the boards." in out
+    assert "[LEFT] 1 job feed career-ops reads is one jobfarming can't read yet: NoDesk." in out
 
 
 def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path, monkeypatch, capsys):
@@ -2089,11 +2373,390 @@ def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path,
     data = _json.loads((Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_text(encoding="utf-8"))
     data["jobs"] = data["jobs"][:1]
     data["jobs"][0]["candidate_required_location"] = ""
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url, *a, **k: (200, _json.dumps(data).encode()))
-    monkeypatch.setattr("jobfarming.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: (200, _json.dumps(data).encode()))
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda s: None)
     assert main(["add-feed", "remotive"]) == 0
     capsys.readouterr()
 
     assert main(["scan"]) == 0
     assert ("[NEW] Globex: Backend Engineer (says Remotive) "
             "https://remotive.com/remote-jobs/software-development/backend-engineer-101") in capsys.readouterr().out.splitlines()
+
+
+def test_scan_with_one_failing_feed_and_one_with_nothing_new_says_no_new_postings(tmp_path, monkeypatch, capsys):
+    remotive = (200, (Path(__file__).parent / "fixtures" / "feeds" / "remotive.json").read_bytes())
+    repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda s: None)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: remotive)
+    assert main(["add-feed", "remotive"]) == 0
+    assert main(["scan"]) == 0
+    assert main(["add-feed", "remoteok"]) == 0
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: (503, b"") if "remoteok" in url else remotive)
+    capsys.readouterr()
+
+    assert main(["scan"]) == 1
+    assert capsys.readouterr().out.endswith("\nNo new postings since your last scan.\n[FAIL] RemoteOK: RemoteOK answered HTTP 503 "
+                                            "instead of its postings. Run this again later.\n")  # failures together, last
+
+
+def test_scan_counts_the_postings_taken_down_and_those_closed_long_ago_it_removed(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    entry = "- url: https://job-boards.greenhouse.io/canonical/jobs/{n}\n  company: Canonical\n  role: Role {n}\n  found: 2000-01-01\n  filter: passed\n"
+    (root / "data" / "pipeline.yaml").write_text(entry.format(n=1) + entry.format(n=2) + "  closed: 2000-02-01\n", encoding="utf-8")
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out.endswith(
+        "1 posting in your pipeline was taken down from its board: it is marked `closed:` in data/pipeline.yaml.\n"
+        "1 posting closed 30 or more days ago was removed from data/pipeline.yaml.\n")
+
+
+def test_scan_counts_the_postings_left_out_for_roles_already_saved(tmp_path, monkeypatch, capsys):
+    from jobfarming.jobs import add_job
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
+    add_job(root, "Canonical", "Senior Data Engineer", "Saved earlier.\n", url="https://job-boards.greenhouse.io/canonical/jobs/1")
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert capsys.readouterr().out.endswith(
+        "1 posting for a role you've already saved was left out: a saved job has the same company and role (`jobfarming jobs`).\n")
+
+
+def test_check_open_asks_jobicy_about_a_posting_saved_from_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://jobicy.com/jobs/301-backend-engineer")
+    asked = []
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: asked.append(url) or (410, b""))
+    capsys.readouterr()
+
+    assert main(["check-open", str(folder)]) == 0
+    assert capsys.readouterr().out == "[CLOSED] Jobicy no longer lists this posting: it expired or was taken down.\n"
+    assert asked == ["https://jobicy.com/api/jobs?jobId=301"]
+    assert load_job(folder)["open"] is False
+
+
+def test_remove_company_stops_tracking_a_board_and_keeps_the_rest_of_the_file(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# my companies\n- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n# gone?\n"
+                    "- {name: Nobody, board: https://jobs.lever.co/nobody}\n- {name: Palantir, board: https://jobs.lever.co/palantir}\n",
+                    encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["remove-company", "https://jobs.lever.co/nobody/"]) == 0
+    assert capsys.readouterr().out == ("[OK] Stopped tracking Nobody (https://jobs.lever.co/nobody). Its postings stay in "
+                                       "data/pipeline.yaml.\n")
+    assert path.read_text(encoding="utf-8") == ("# my companies\n- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n"
+                                                "# gone?\n- {name: Palantir, board: https://jobs.lever.co/palantir}\n")
+
+    assert main(["remove-company", "palantir"]) == 0
+    assert "Palantir" not in path.read_text(encoding="utf-8")
+
+    assert main(["remove-company", "Initech"]) == 1
+    assert capsys.readouterr().out.endswith("[FAIL] No tracked company is called Initech or has that board: the closest names tracked "
+                                            "are Canonical. Nothing was changed.\n")
+
+
+REMOVE_PALANTIR = "- name: Palantir Technologies\n  board: https://jobs.lever.co/palantir\n"
+
+
+def test_remove_company_takes_out_a_block_entry_and_keeps_every_comment(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# boards\n- name: Nobody  # dead?\n  board: https://jobs.lever.co/nobody\n# next\n" + REMOVE_PALANTIR, encoding="utf-8")
+
+    assert main(["remove-company", "NOBODY"]) == 0
+    assert path.read_text(encoding="utf-8") == "# boards\n# next\n" + REMOVE_PALANTIR
+
+
+def test_remove_company_refuses_a_name_two_companies_have(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text(REMOVE_PALANTIR + REMOVE_PALANTIR.replace("palantir", "palantir2"), encoding="utf-8")
+    before = path.read_bytes()
+    capsys.readouterr()
+
+    assert main(["remove-company", "Palantir Technologies"]) == 1
+    assert "[FAIL] Two tracked companies are called Palantir Technologies: give the board link instead" in capsys.readouterr().out
+    assert path.read_bytes() == before
+
+
+def test_remove_company_can_remove_the_last_company_keeping_its_comments(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# my boards\n" + REMOVE_PALANTIR, encoding="utf-8")
+
+    assert main(["remove-company", "Palantir Technologies"]) == 0
+    assert path.read_text(encoding="utf-8") == "# my boards\n"
+
+
+@pytest.mark.parametrize("text", [
+    REMOVE_PALANTIR + "- name: Other\n  board: !foo https://jobs.lever.co/other\n",  # a tag
+    "- &a {name: Palantir Technologies, board: https://jobs.lever.co/palantir}\n- *a\n",  # an anchor and its alias
+])
+def test_remove_company_refuses_a_file_whose_entries_it_cant_tell_apart_and_leaves_it(tmp_path, monkeypatch, capsys, text):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text(text, encoding="utf-8")
+    before = path.read_bytes()
+    capsys.readouterr()
+
+    assert main(["remove-company", "https://jobs.lever.co/palantir"]) == 1
+    assert "isn't one company a line or block" in capsys.readouterr().out and path.read_bytes() == before
+
+
+def test_remove_company_refuses_a_read_only_file_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text(REMOVE_PALANTIR, encoding="utf-8")
+    path.chmod(stat.S_IREAD)
+    capsys.readouterr()
+    try:
+        assert main(["remove-company", "Palantir Technologies"]) == 1
+        out = capsys.readouterr().out
+        assert out.startswith("[FAIL]") and "read-only" in out and "companies.yaml" in out
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert path.read_text(encoding="utf-8") == REMOVE_PALANTIR
+
+
+def test_remove_company_keeps_the_files_crlf_line_endings(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_bytes(("# boards\n" + REMOVE_PALANTIR + "- {name: Nobody, board: https://jobs.lever.co/nobody}\n").replace("\n", "\r\n").encode())
+
+    assert main(["remove-company", "Nobody"]) == 0
+    assert path.read_bytes() == ("# boards\n" + REMOVE_PALANTIR).replace("\n", "\r\n").encode()
+
+
+def greenhouse_of(count: int) -> bytes:
+    return json.dumps({"jobs": [{"id": n, "title": f"Engineer {n}", "location": {"name": "Lisbon"}, "content": "Python."}
+                                for n in range(1, count + 1)]}).encode()
+
+
+@pytest.mark.parametrize("count, lines", [(1500, ["  1,000 of 1,500 postings checked"]), (2000, ["  1,000 of 2,000 postings checked"])])
+def test_scan_prints_progress_for_a_large_board(tmp_path, monkeypatch, capsys, count, lines):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text("- {name: Globex, board: https://job-boards.greenhouse.io/globex}\n", encoding="utf-8")
+    body = greenhouse_of(count)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: (200, body))
+    monkeypatch.setattr("jobfarming.search.scan.time.sleep", lambda seconds: None)
+    capsys.readouterr()
+
+    assert main(["scan"]) == 0
+    assert [line for line in capsys.readouterr().out.splitlines() if "postings checked" in line] == lines
+
+
+@pytest.mark.parametrize("which", ["", "   "])
+def test_remove_company_with_no_name_says_how_to_name_one(tmp_path, monkeypatch, capsys, which):
+    root = repo(tmp_path, monkeypatch)
+    (root / "data" / "companies.yaml").write_text(REMOVE_PALANTIR, encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["remove-company", which]) == 1
+    assert capsys.readouterr().out == ("[FAIL] Name the company or paste its board link, like `jobfarming remove-company Acme`. "
+                                       "The tracked companies are in data/companies.yaml.\n")
+
+
+def test_remove_company_names_at_most_five_close_companies(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    names = ["Globex", "Globe Inc", "Globo", "Glob", "Global Ltd", "Glow", "Acme", "Initech", "Hooli", "Umbrella"]
+    (root / "data" / "companies.yaml").write_text(
+        "".join(f"- {{name: {n}, board: https://jobs.lever.co/{n.lower().replace(' ', '')}}}\n" for n in names), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["remove-company", "Globx"]) == 1
+    out = capsys.readouterr().out
+    listed = out.split("the closest names tracked are ")[1].split(". Nothing")[0].split(", ")
+    assert len(listed) == 5 and listed[0] == "Globex" and "Umbrella" not in listed
+
+
+def test_a_himalayas_posting_is_added_from_its_link_through_himalayas_api(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    asked = []
+    body = (FETCH_FIXTURES / "himalayas-posting.json").read_bytes()
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: asked.append(url) or (200, body))
+
+    assert main(["add-job", "--url", "https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac"]) == 0
+
+    folder = root / "data" / "jobs" / "hooli-photonics-program-manager-apac"
+    assert asked == ["https://himalayas.app/jobs/api/companies/hooli-photonics/jobs/program-manager-apac"]
+    assert load_job(folder)["url"] == "https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac"
+    assert "This position is based in Perth, Australia" in (folder / "description.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_add_company_writes_companies_yaml_with_the_files_own_line_endings(tmp_path, monkeypatch, newline):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_bytes(("# my boards\n" + REMOVE_PALANTIR).replace("\n", newline).encode())
+    boards(monkeypatch, (200, "greenhouse-board.json"))
+
+    assert main(["add-company", "https://job-boards.greenhouse.io/canonical"]) == 0
+
+    written = path.read_bytes().decode()
+    assert "Canonical" in written and written.count(newline) == written.count("\n") == 4
+    assert ("\r\n" in written) == (newline == "\r\n")  # on every system: the file's endings, not the system's
+
+
+BAD_LINKS = ["https://[bad", "https://himalayas.app:99999/companies/x/jobs/y"]
+
+
+@pytest.mark.parametrize("link", BAD_LINKS)
+def test_add_job_with_a_link_that_isnt_one_falls_back_with_its_fix(tmp_path, monkeypatch, capsys, link):
+    repo(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: pytest.fail("nothing is asked"))
+    capsys.readouterr()
+
+    main(["add-job", "--url", link])
+
+    assert capsys.readouterr().out.startswith("[FALLBACK]")
+
+
+@pytest.mark.parametrize("link", BAD_LINKS)
+def test_check_open_with_a_hand_edited_link_that_isnt_one_says_so(tmp_path, monkeypatch, capsys, link):
+    root = repo(tmp_path, monkeypatch)
+    folder = saved_job(root, url="https://job-boards.greenhouse.io/canonical/jobs/5861481")
+    state = folder / "state.yaml"
+    state.write_text(state.read_text(encoding="utf-8").replace("https://job-boards.greenhouse.io/canonical/jobs/5861481", link),
+                     encoding="utf-8")
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url, *a, **k: pytest.fail("nothing is asked"))
+    capsys.readouterr()
+
+    main(["check-open", str(folder)])
+    assert capsys.readouterr().out.startswith("[UNKNOWN]")  # no traceback
+
+
+def test_remove_company_is_not_put_off_by_words_like_an_alias_in_a_comment(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    path = root / "data" / "companies.yaml"
+    path.write_text("# *all* remote, & more\n" + REMOVE_PALANTIR + "- name: Nobody  # *maybe* gone\n  board: https://jobs.lever.co/nobody\n",
+                    encoding="utf-8")
+
+    assert main(["remove-company", "Nobody"]) == 0
+    assert path.read_text(encoding="utf-8") == "# *all* remote, & more\n" + REMOVE_PALANTIR
+
+
+FOUNDER_CV = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+
+
+def notes_of(capsys) -> list[str]:
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("[NOTE]")]
+
+
+def test_jobs_with_an_invalid_profile_notes_only_that_the_documents_werent_checked(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8")
+    (root / "data" / "profile" / "skills.yaml").write_text("- {id: python}\n", encoding="utf-8")  # no name
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    notes = notes_of(capsys)
+    assert len(notes) == 1 and "profile has problems" in notes[0] and "validate" in notes[0]
+
+
+def test_jobs_with_a_broken_state_file_beside_a_cv_lists_the_job_with_its_fix(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8")
+    (folder / "state.yaml").write_text("company: [unclosed\n", encoding="utf-8")
+    capsys.readouterr()
+
+    main(["jobs"])
+    out = capsys.readouterr().out
+    assert "globex-backend-engineer" in out and "state.yaml" in out and "Traceback" not in out
+
+
+@pytest.mark.parametrize("cv", ["[]", '{"sections": 5}'])
+def test_jobs_notes_a_cv_of_the_wrong_shape(tmp_path, monkeypatch, capsys, cv):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(cv, encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert any("its CV can't be checked: cv.json isn't the shape of one" in note for note in notes_of(capsys))
+
+
+def test_jobs_notes_application_answers_that_no_longer_pass(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "answers.json").write_text(answers({"text": "I built Hooli's payments at Initech.", "cites": ["saynt"]}), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    notes = notes_of(capsys)
+    assert len(notes) == 1 and "its application answers no longer pass" in notes[0] and "Rewrite them before you send them" in notes[0]
+
+
+def test_jobs_notes_a_check_that_fails_and_still_notes_the_other_documents(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON, preferences="never_use: [Co-Founder]\n")
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8")
+    (folder / "answers.json").write_text(answers({"text": "Globex builds tools.", "cites": ["job"]}), encoding="utf-8")
+    (folder / "description.txt").unlink()
+    (folder / "description.txt").mkdir()  # can't be read as a file
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    notes = notes_of(capsys)
+    assert any("its application answers can't be checked: checking it failed (" in n for n in notes)
+    assert any("its CV no longer passes the trace check" in n for n in notes)
+
+
+@pytest.mark.parametrize("command", ["trace", "render"])
+def test_answers_whose_description_cant_be_read_are_refused_naming_it(tmp_path, monkeypatch, capsys, command):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "answers.json").write_text(answers({"text": "Globex builds tools.", "cites": ["job"]}), encoding="utf-8")
+    (folder / "description.txt").unlink()
+    (folder / "description.txt").mkdir()
+    capsys.readouterr()
+
+    assert main([command, "data/jobs/globex-backend-engineer/answers.json"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("[FAIL]") and "description.txt" in out
+
+
+def test_jobs_notes_nothing_for_a_cv_written_with_a_byte_order_mark_that_passes(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(FOUNDER_CV), encoding="utf-8-sig")  # as Windows Notepad saves it
+    assert main(["trace", "data/jobs/globex-backend-engineer/cv.json"]) == 0
+    capsys.readouterr()
+
+    assert main(["jobs"]) == 0
+    assert notes_of(capsys) == []
+
+
+
+def test_a_cv_also_comes_out_as_plain_text_for_a_forms_text_box(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\nemail: maya@example.com\n")
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+
+    assert main(["render", str(folder / "cv.json")]) == 0
+    text = (folder / "cv.txt").read_text(encoding="utf-8")
+    assert text.startswith("Maya Lin\nmaya@example.com\n\nSKILLS\n\nPython")
+    (folder / "cv.json").write_text(json.dumps({"sections": [{"heading": "Skills", "items": [{"text": {"text": "I led 12 engineers.", "cites": ["python"]}}]}]}), encoding="utf-8")
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert not (folder / "cv.txt").exists()
+
+
+def test_a_cv_whose_text_copy_cant_be_written_leaves_no_old_pdf_to_send(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+    assert main(["render", str(folder / "cv.json")]) == 0
+    (folder / ".cv.txt.rendered").unlink()
+    (folder / ".cv.txt.rendered").mkdir()  # the last text copy can't be read back, so the new one can't be written
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert not (folder / "cv.pdf").exists()
+    assert "cv.txt" in capsys.readouterr().out

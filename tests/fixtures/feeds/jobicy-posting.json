@@ -1,0 +1,26 @@
+{
+  "apiVersion": "2",
+  "friendlyNotice": "Made-up answer for tests, in the shape of Jobicy's API.",
+  "jobCount": 1,
+  "success": true,
+  "jobs": [
+    {
+      "id": 301,
+      "url": "https://jobicy.com/jobs/301-backend-engineer",
+      "jobSlug": "301-backend-engineer",
+      "jobTitle": "Backend Engineer",
+      "companyName": "Stark",
+      "jobIndustry": [
+        "Engineering"
+      ],
+      "jobType": [
+        "full-time"
+      ],
+      "jobGeo": "EMEA",
+      "jobLevel": "Senior",
+      "jobExcerpt": "Build the payments API.",
+      "jobDescription": "<p>Build the payments API in Go.</p>",
+      "pubDate": "2026-12-01 10:00:00"
+    }
+  ]
+}

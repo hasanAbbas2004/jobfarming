@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.fetch import (
+from jobfarming.jobs import posting_key
+from jobfarming.search.fetch import (
     BoardFailure,
     Closed,
     Fetched,
@@ -21,9 +22,8 @@ from jobfarming.fetch import (
     open_board,
     read_board,
 )
-from jobfarming.filters import over_limit, years_required
-from jobfarming.jobs import posting_key
-from jobfarming.scan import add_company, scan
+from jobfarming.search.filters import over_limit, years_required
+from jobfarming.search.scan import add_company, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "systems"
 
@@ -384,7 +384,7 @@ def test_a_large_smartrecruiters_board_is_read_up_to_fifty_pages(tmp_path):
 
     def opener(url):
         offset = int(url.rpartition("=")[2])
-        return 200, json.dumps({"totalFound": 9000, "content": [{"id": str(n), "name": "Dev"} for n in range(offset, offset + 100)]}).encode()
+        return 200, json.dumps({"totalFound": 9000, "content": [{"id": str(n), "name": f"Dev {n}"} for n in range(offset, offset + 100)]}).encode()
 
     report = scan(tmp_path, opener, waits.append)
     assert (len(report.added), waits) == (5000, [1.0] * 49)
@@ -484,9 +484,9 @@ def test_a_scan_asks_again_after_a_pause_when_a_job_system_says_it_is_asked_too_
 def test_one_posting_is_asked_for_again_after_a_pause_when_its_system_is_busy(monkeypatch):
     """Workday refuses a request that comes right after another, such as adding a job just after a scan."""
     waits, url = [], f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
-    monkeypatch.setattr("jobfarming.fetch.time.sleep", waits.append)
+    monkeypatch.setattr("jobfarming.search.fetch.time.sleep", waits.append)
     answers = [(429, b""), saved("workday-posting.json")]
-    monkeypatch.setattr("jobfarming.fetch._urlopen", lambda url: answers.pop(0))
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda url: answers.pop(0))
 
     assert check_open(url) == Open()
     assert waits == [10.0]
@@ -520,3 +520,163 @@ def test_a_workday_error_that_isnt_its_word_for_gone_is_unreadable(status, code)
     url = f"{WORKDAY}/Careers/job/Portugal-Lisbon/Backend-Engineer_JR100"
 
     assert isinstance(check_open(url, answering((status, body)), was_listed=True), Unreadable)
+
+
+# Breezy HR and Gem (#56).
+
+BREEZY_JOB = "https://globex.breezy.hr/p/5a1b2c3d4e5f-backend-engineer"
+
+
+def test_a_breezy_posting_is_read_from_its_page():
+    opener = answering((200, (FIXTURES / "breezy-posting.html").read_bytes()))
+
+    job = fetch_job(f"{BREEZY_JOB}/apply?source=x", opener)
+
+    assert opener.asked == ["https://globex.breezy.hr/p/5a1b2c3d4e5f"]  # its id alone: no other text from the link is sent
+    assert (job.title, job.company, job.source) == ("Backend Engineer", "Globex", "Breezy HR")
+    assert job.text.startswith("Location: Lisbon, Portugal\nTeam: Engineering\nType: Full-Time\nWork model: Remote (within locations)\n\n")
+    for line in ("About us", "Globex moves parcels.", "Nested block.", "- 5+ years of experience with Python", "- Clear writing"):
+        assert line in job.text.splitlines()
+    assert "not this" not in job.text and "Apply" not in job.text
+
+
+def breezy_page(banner: str, description: str, og_title: str) -> tuple[int, bytes]:
+    return 200, (f'<html><head><meta property="og:title" content="{og_title}"></head><body><div class="banner">{banner}</div>'
+                 f'<div class="description">{description}</div></body></html>').encode()
+
+
+def test_a_breezy_page_keeps_every_character_of_its_title_facts_and_text():
+    banner = ('<h1>R&D Engineer</h1><ul class="meta"><li class="department"><span>R&amp;D</span></li></ul><ul class="meta">'
+              '<li class="location"><i></i><span>S&atilde;o Paulo, BR</span><span class="spacer"> - </span><span>Remote OK</span></li></ul>')
+    text = ('<p>Join our R&D team at AT&T. Under &lt;2 years is fine.</p><p>Write to <a href="mailto:jobs@acme.example">us</a>.</p>'
+            '<noscript>hidden</noscript><template>hidden</template>')
+
+    job = fetch_job(BREEZY_JOB, answering(breezy_page(banner, text, "R&amp;D Engineer at Acme &amp; Sons")))
+
+    assert (job.title, job.company) == ("R&D Engineer", "Acme & Sons")
+    assert job.text.startswith("Location: São Paulo, BR\nTeam: R&D\nWork model: Remote OK\n\n")
+    assert "Join our R&D team at AT&T. Under <2 years is fine." in job.text
+    assert "Write to us (jobs@acme.example)." in job.text
+    assert "hidden" not in job.text
+
+
+def test_a_breezy_posting_is_closed_only_when_breezy_no_longer_has_it():
+    assert check_open(BREEZY_JOB, answering((200, (FIXTURES / "breezy-posting.html").read_bytes()))) == Open()
+    assert isinstance(check_open(BREEZY_JOB, answering((404, b"Not Found"))), Closed)
+    assert isinstance(check_open(BREEZY_JOB, answering((302, b"Found. Redirecting to /"))), Unreadable)
+    assert isinstance(check_open(BREEZY_JOB, answering((200, b"<html><body><h1>Jobs at Globex</h1></body></html>"))), Unreadable)
+
+
+def test_a_breezy_board():
+    opener = answering(saved("breezy-board.json"))
+
+    board = read_board("https://globex.breezy.hr/", opener)
+
+    assert opener.asked == ["https://globex.breezy.hr/json"]
+    assert (board.link, board.name) == ("https://globex.breezy.hr", "globex")
+    assert rows(board) == [
+        (BREEZY_JOB, "Backend Engineer", "Globex", "Lisbon, Portugal"),
+        ("https://globex.breezy.hr/p/6b2c3d4e5f6a-designer", "Designer", "Globex", "Porto, Portugal"),
+    ]
+
+
+GEM_JOB = "https://jobs.gem.com/globex/4003629005"
+
+
+def test_a_gem_posting():
+    opener = answering(saved("gem-posting.json"))
+
+    job = fetch_job(f"{GEM_JOB}?src=x", opener)
+
+    assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/4003629005"]
+    assert (job.title, job.company, job.source) == ("Backend Engineer", None, "Gem")
+    assert job.text.startswith("Location: Lisbon, Portugal\nTeam: Engineering\nWork model: Remote\n\n")
+    assert "Globex moves parcels." in job.text and "- 5+ years of experience with Python" in job.text
+
+
+def test_a_gem_posting_is_closed_only_when_gem_no_longer_has_it():
+    assert check_open(GEM_JOB, answering(saved("gem-posting.json"))) == Open()
+    assert isinstance(check_open(GEM_JOB, answering((404, b'{"message":"Job post with ID 4003629005 not found"}'))), Closed)
+    assert isinstance(check_open(GEM_JOB, answering((500, b""))), Unreadable)
+
+
+def test_a_gem_board():
+    opener = answering(saved("gem-board.json"))
+
+    board = read_board("https://jobs.gem.com/globex", opener)
+
+    assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/"]
+    assert (board.link, board.name) == ("https://jobs.gem.com/globex", "globex")
+    assert rows(board) == [
+        (GEM_JOB, "Backend Engineer", None, "Lisbon, Portugal"),
+        ("https://jobs.gem.com/globex/am9icG9zdDpAbC_dEf-Gh1", "Designer", None, "Porto, Portugal"),  # Gem has ids of both kinds
+    ]
+
+
+@pytest.mark.parametrize("links", [
+    (BREEZY_JOB, "http://Globex.breezy.hr/p/5a1b2c3d4e5f-backend-engineer/apply", "https://globex.breezy.hr/p/5a1b2c3d4e5f"),
+    (GEM_JOB, "https://jobs.gem.com/Globex/4003629005/", "https://jobs.gem.com/globex/4003629005?utm_source=x"),
+])
+def test_a_breezy_or_gem_posting_has_one_key_however_its_link_is_written(links):
+    assert len({posting_key(link) for link in links}) == 1
+
+
+def test_gem_ids_that_differ_only_in_case_are_different_postings():
+    assert posting_key("https://jobs.gem.com/globex/am9icG9zdDpAbC") != posting_key("https://jobs.gem.com/globex/am9icG9zdDpabc")
+    opener = answering(saved("gem-posting.json"))
+    fetch_job("https://jobs.gem.com/globex/am9icG9zdDpAbC", opener)
+    assert opener.asked == ["https://api.gem.com/job_board/v0/globex/job_posts/am9icG9zdDpAbC"]
+
+
+def test_a_gem_posting_on_a_board_gem_no_longer_has_is_not_called_closed():
+    renamed = (404, b'{"message":"Job board with vanity URL path globex not found"}')
+    assert isinstance(check_open(GEM_JOB, answering(renamed)), Unreadable)
+    assert isinstance(check_open(GEM_JOB, answering((404, b'{"message":"Job post with ID 4003629005 not found"}'))), Closed)
+
+
+def test_a_breezy_board_posting_with_an_odd_slug_is_linked_by_its_id_and_one_without_an_id_is_left_out():
+    board = json.loads((FIXTURES / "breezy-board.json").read_text(encoding="utf-8"))
+    board[0]["friendly_id"] = "5a1b2c3d4e5f-ingénieur backend"
+    board[1]["id"] = ""
+    board[1]["friendly_id"] = "anything-at-all"
+
+    found = read_board("https://globex.breezy.hr", answering((200, json.dumps(board).encode())))
+
+    assert [p.url for p in found.postings] == ["https://globex.breezy.hr/p/5a1b2c3d4e5f"]
+    assert "Work model: Remote" in found.postings[0].description
+
+
+@pytest.mark.parametrize("link", [
+    "https://breezy.hr.evil.example/p/5a1b2c3d4e5f-x", "https://www.breezy.hr/p/5a1b2c3d4e5f-x", "https://a.b.breezy.hr/p/5a1b2c3d4e5f",
+    "https://globex.breezy.hr/p/..%2Fadmin", "https://globex.breezy.hr/p/5a1b2c3d4e5f/../../x",
+    "https://jobs.gem.com.evil.example/globex/1", "https://jobs.gem.com/globex/..%2F1", "https://jobs.gem.com/a%2Fb/1",
+    "https://api.gem.com/job_board/v0/globex/job_posts/1",
+])
+def test_a_link_that_only_looks_like_breezy_or_gem_sends_nothing(link):
+    opener = answering((200, b"{}"))
+    assert isinstance(fetch_job(link, opener), NotSupported)
+    assert opener.asked == []
+
+
+def test_each_board_gives_the_day_a_posting_was_posted_where_its_job_system_says():
+    from datetime import UTC, datetime
+    now = datetime(2026, 12, 22, 12, tzinfo=UTC)
+    empty_feed = (200, b'<?xml version="1.0"?><rss version="2.0"><channel><title>Globex</title></channel></rss>')
+    smart = json.loads((FIXTURES / "smartrecruiters-board.json").read_text(encoding="utf-8"))
+    smart["content"][0]["releasedDate"] = "2026-12-05T10:00:00.000Z"
+    workday = json.loads((FIXTURES / "workday-board.json").read_text(encoding="utf-8"))
+    workday["jobPostings"][0]["postedOn"] = "Posted 3 Days Ago"
+    workday["jobPostings"][1]["postedOn"] = "Posted 30+ Days Ago"  # no telling how long ago
+    days = {
+        "https://globex.recruitee.com/": [answering(saved("recruitee-board.json")), ["2026-12-10"] * 2],
+        "https://globex.teamtailor.com/jobs": [answering(saved("teamtailor-feed.xml"), empty_feed), ["2026-12-18", None]],  # the second gives no date
+        "https://apply.workable.com/globex/": [answering(saved("workable-board.json")), ["2026-12-01"] * 2],
+        "https://careers.smartrecruiters.com/Globex1": [answering((200, json.dumps(smart).encode())), ["2026-12-05", None]],
+        f"{WORKDAY}/Careers": [answering((200, json.dumps(workday).encode()), (200, json.dumps({"total": 0, "jobPostings": []}).encode())),
+                               ["2026-12-19", None]],
+        "https://globex.breezy.hr/": [answering(saved("breezy-board.json")), ["2026-12-03", "2026-12-01"]],
+        "https://jobs.gem.com/globex": [answering(saved("gem-board.json")), ["2026-03-25", None]],  # created is not posted
+    }
+
+    for link, (opener, posted) in days.items():
+        assert [p.posted for p in read_board(link, opener, now=now).postings] == posted, link

@@ -1,4 +1,4 @@
-import errno
+import difflib
 import io
 import json
 import os
@@ -15,7 +15,7 @@ from ruamel.yaml.error import CommentMark, YAMLError
 from ruamel.yaml.scalarstring import LiteralScalarString
 from ruamel.yaml.tokens import CommentToken
 
-from jobfarming.job_systems import find_posting, greenhouse_key
+from jobfarming.basics import NO_JOBS, at_line, file_trouble, is_number, write_atomic
 
 
 class JobError(Exception):
@@ -41,10 +41,14 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
-            fill_link: bool = True) -> Job:
+            links: dict | None = None, link_guessed: bool = False) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
-    overwritten, except that one saved without a link gains the link given (unless `fill_link` is False). It is already there if a saved job's link names the same posting, or if one has the same company and
-    role, unless both have links naming different postings (one company can post one title twice, in two cities).
+    overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link
+    names the same posting, or if one has the same company and role, unless both have links naming different postings
+    (one company can post one title twice, in two cities). `links`, from link_index, saves reading every job's state to
+    find one by its link, and is kept up to date. A `link_guessed` (found for the company and role elsewhere, not given
+    with the posting) can't tell two postings apart, so it never makes a second job: a saved job with the same company
+    and role is the one, and gains the link only if it has none.
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -53,7 +57,10 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if not slug_for(name, ""):
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     key = posting_key(url)
-    saved_job = find_by_link(root, url)
+    if links is None:
+        saved_job = find_by_link(root, url)
+    else:
+        saved_job = Job(links[key].name, links[key], created=False) if key in links else None
     if saved_job:
         return saved_job
     slug = slug_for(company, role)
@@ -63,10 +70,12 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if (folder / "state.yaml").exists():
             state = load_job(folder)
             saved = posting_key(state.get("url"))
-            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
-                if fill_link and key and not (isinstance(state.get("url"), str) and state["url"].strip()):
+            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved and not link_guessed):
+                if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
                     state["url"] = url
                     _write_state(folder, state)
+                    if links is not None:
+                        links[key] = folder
                     return Job(slug, folder, created=False, link_added=True)
                 return Job(slug, folder, created=False)
         elif _free_or_interrupted_save(folder, description):
@@ -79,6 +88,8 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     if url:
         state["url"] = url
     _write_state(folder, state)
+    if links is not None and key:
+        links[key] = folder
     return Job(slug, folder, created=True)
 
 
@@ -86,7 +97,7 @@ def find_by_link(root: Path, url) -> Job | None:
     """The saved job whose link names the same posting as `url`, if there is one."""
     key = posting_key(url)
     if key:
-        for state in sorted(jobs_folder(root).glob("*/state.yaml")):
+        for state in _state_files(root):
             if posting_key(_saved_url(state.parent)) == key:
                 return Job(state.parent.name, state.parent, created=False)
     return None
@@ -94,15 +105,53 @@ def find_by_link(root: Path, url) -> Job | None:
 
 def saved_links(root: Path) -> list:
     """The link of every saved job that has one, as saved."""
-    return [link for state in sorted(jobs_folder(root).glob("*/state.yaml")) if (link := _saved_url(state.parent))]
+    return [state["url"] for state in saved_states(root) if state.get("url")]
+
+
+def saved_states(root: Path) -> list[dict]:
+    """The state of every saved job whose state file can be read, by folder name."""
+    states = []
+    for path in _state_files(root):
+        try:
+            states.append(load_job(path.parent))
+        except JobError:
+            continue
+    return states
+
+
+def saved_jobs(root: Path) -> list[tuple[Path, dict]]:
+    """The folder and state of every saved job whose state file can be read, by folder name (`jobs` lists the others)."""
+    found = []
+    for path in _state_files(root):
+        try:
+            found.append((path.parent, load_job(path.parent)))
+        except JobError:
+            continue
+    return found
+
+
+def link_index(root: Path) -> dict:
+    """Each posting the saved jobs' links name (see posting_key), with the folder of the first job that names it: what
+    find_by_link would find, for `add_job` to keep up to date while it saves many jobs."""
+    index = {}
+    for path in _state_files(root):
+        if key := posting_key(_saved_url(path.parent)):
+            index.setdefault(key, path.parent)
+    return index
 
 
 def find_job(root: Path, job: str) -> Path:
-    """A saved job's folder from its name (`globex-backend-engineer`) or its folder (`data/jobs/globex-backend-engineer`).
-    Anything else, such as `.`, `data/jobs` or a folder outside it, raises JobError listing the saved jobs."""
+    """A saved job's folder from its name (`globex-backend-engineer`), the start of its name or its words when only one
+    job has them (`globex`, `globex backend`), or its folder (`data/jobs/globex-backend-engineer`). Anything else, such as
+    `.`, `data/jobs` or a folder outside it, raises JobError naming the closest saved jobs, or every job that matched."""
     name = job.strip().rstrip("/\\")
     if name and not re.search(r"[/\\]", name) and name not in (".", ".."):
         folder = jobs_folder(root) / name
+        if not (folder / "state.yaml").is_file() and (matches := _jobs_named(root, name)):
+            if len(matches) > 1:
+                raise JobError(f"`{name}` could be {len(matches)} saved jobs. Give the whole name of the one you mean:\n"
+                               + "\n".join(f"  {m}" for m in matches))
+            folder = jobs_folder(root) / matches[0]
     else:
         folder = Path(job.strip() or ".")
         if not folder.is_absolute() and not folder.exists() and (Path(root) / folder).exists():
@@ -112,11 +161,56 @@ def find_job(root: Path, job: str) -> Path:
     return folder
 
 
+def _state_files(root: Path) -> list[Path]:
+    """The state file of every saved job, in order."""
+    return sorted(jobs_folder(root).glob("*/state.yaml"))
+
+
+def _saved_names(root: Path) -> list[str]:
+    return sorted(p.parent.name for p in _state_files(root))
+
+
+def _words_of(name: str) -> list[str]:
+    return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
+
+
+def _jobs_named(root: Path, given: str) -> list[str]:
+    """The saved jobs whose name starts with the given words (`globex backend`), or holds every one of them as a word."""
+    words = _words_of(given)
+    if not words:
+        return []
+    return [saved for saved in _saved_names(root)
+            if _words_of(saved)[:len(words)] == words or set(words) <= set(_words_of(saved))]
+
+
+CLOSEST = 3  # how many saved jobs a name that matches none is shown next to
+
+
+def _closest(given: str, saved: list[str]) -> list[str]:
+    """The few saved jobs whose name, or the start of it, is spelled most like `given`."""
+    key = "-".join(_words_of(given))
+    if not key:
+        return []
+
+    def likeness(name: str) -> float:
+        return max(difflib.SequenceMatcher(None, key, part).ratio() for part in (name, name[:len(key)], *_words_of(name)))
+
+    scored = sorted(((likeness(name), name) for name in saved), key=lambda pair: -pair[0])
+    return [name for score, name in scored[:CLOSEST] if score >= 0.6]
+
+
 def _no_job(given, root: Path) -> JobError:
-    saved = sorted(p.parent.name for p in jobs_folder(root).glob("*/state.yaml"))
-    listing = f"The saved jobs are: {', '.join(saved)}." if saved else "No job is saved yet: add one with add-job."
+    saved = _saved_names(root)
     where = f"There's no saved job in `{given}`." if str(given).strip() else "No job was named."
-    return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>. {listing}")
+    if not saved:
+        listing = f" {NO_JOBS}"
+    elif closest := _closest(Path(str(given)).name, saved):
+        listing = " The closest are:\n" + "\n".join(f"  {name}" for name in closest)
+    elif len(saved) <= CLOSEST:
+        listing = " The saved jobs are:\n" + "\n".join(f"  {name}" for name in saved)
+    else:
+        listing = f" None is close: `jobfarming jobs` lists all {len(saved)}."
+    return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>.{listing}")
 
 
 def _repo_of(folder: Path) -> Path:
@@ -138,7 +232,8 @@ _TRACKING = re.compile(r"utm_.*|gh_src|lever-(source|origin)|trk|trackingid", re
 _MAYBE_TRACKING = re.compile(r"ref|source|src", re.IGNORECASE)  # `ref=linkedin` is tracking, `ref=101` names the job
 
 
-def _tells_jobs_apart(key: str, value: str) -> bool:
+def tells_jobs_apart(key: str, value: str) -> bool:
+    """Whether a link's query parameter names the job, rather than where the link was found (`utm_source`)."""
     return not _TRACKING.fullmatch(key) and not (_MAYBE_TRACKING.fullmatch(key) and not re.search(r"\d", value))
 
 
@@ -157,13 +252,15 @@ def posting_key(url) -> str:
     host = (parts.hostname or "").lower().removeprefix("www.")
     if parts.scheme.lower() not in ("http", "https") or not host:
         return ""
+    from jobfarming.search import find_posting, greenhouse_key  # here: the search package uses the job store
+
     path = parts.path.rstrip("/")
     if found := find_posting(f"https://{host}{path}"):
         return found[1].key
     gh_jid = dict(query).get("gh_jid", "")
     if re.fullmatch(r"[0-9]+", gh_jid):
         return greenhouse_key(gh_jid)
-    kept = sorted((k, v) for k, v in query if _tells_jobs_apart(k, v))
+    kept = sorted((k, v) for k, v in query if tells_jobs_apart(k, v))
     route = f"#{parts.fragment}" if parts.fragment.startswith(("/", "!")) else ""  # a one-page site's address for the job
     return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "") + route
 
@@ -192,14 +289,12 @@ def load_job(folder: Path) -> dict:
     try:
         state = YAML().load(path.read_text(encoding="utf-8"))
     except OSError as e:
-        raise JobError(f"Can't read {path} ({e.strerror}). Close it if it's open in another program, then run this again.") from e
+        raise JobError(file_trouble("read", path, e)) from e
     except YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" at line {mark.line + 1}" if mark else ""
-        raise JobError(f"{path} isn't valid YAML{where}. Undo your last change to it: look there and at the lines above for a quote or bracket "
+        raise JobError(f"{path} isn't valid YAML{at_line(e)}. Undo your last change to it: look there and at the lines above for a quote or bracket "
                        "left open, or text with a colon that needs quotes around it. Your documents in the folder are fine.") from e
     except ValueError as e:  # ruamel reads `2026-13-45` as a date that can't be built
-        raise JobError(f"{path} has a date that doesn't exist ({e}). Write dates as 2026-12-15, then run this again.") from e
+        raise JobError(bad_date(path, e)) from e
     if not isinstance(state, dict):
         raise JobError(f"{path} isn't a job's state file: it should hold lines such as `company: ...` and `role: ...`. Write those two back. "
                        "Your documents in the folder are fine.")
@@ -253,23 +348,32 @@ def _iso_date(value) -> str | None:
         return None
 
 
+def bad_date(file, error: ValueError) -> str:
+    """ruamel reads `2026-13-45` as a date that can't be built."""
+    return f"{file} has a date that doesn't exist ({error}). Write dates as 2026-12-15, then run this again."
+
+
 def _write_state(folder: Path, state: dict) -> None:
     write_yaml(Path(folder) / "state.yaml", state)
 
 
 def write_yaml(path: Path, data) -> None:
-    """Write a YAML file whole or not at all: a crash or a full disk mid-write leaves the old file as it was."""
-    out = io.StringIO()
-    YAML().dump(data, out)
-    if path.exists() and not os.access(path, os.W_OK):  # replacing would get round a read-only file
-        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
-    temp = path.with_name(f".{path.name}.tmp")
+    """Write a YAML file whole or not at all: a crash or a full disk mid-write leaves the old file as it was. A file
+    already there keeps its own line endings; a new one gets the system's."""
+    out, yaml = io.StringIO(), YAML()
+    yaml.width = 1 << 30  # never fold a long value, such as a link, onto the next line
+    yaml.dump(data, out)
+    write_atomic(path, out.getvalue().replace("\n", line_ending(path)).encode("utf-8"))
+
+
+def line_ending(path: Path) -> str:
+    """The line ending a file already uses (its first line's), or the system's for a new or one-line file."""
     try:
-        temp.write_text(out.getvalue(), encoding="utf-8")
-        os.replace(temp, path)
+        with open(path, "rb") as file:
+            first = file.readline()
     except OSError:
-        temp.unlink(missing_ok=True)
-        raise
+        return os.linesep
+    return "\r\n" if first.endswith(b"\r\n") else "\n" if first.endswith(b"\n") else os.linesep
 
 
 def record_output(folder: Path, name: str, done: bool = True, verdict: str | None = None) -> None:
@@ -303,7 +407,32 @@ def record_check(folder: Path, is_open: bool, today: date | None = None) -> None
     _write_state(Path(folder), state)
 
 
+def fill_description(folder: Path, text: str) -> bool:
+    """Give a job saved with no posting text (an empty or blank description.txt) the text given. Text already there is
+    never replaced. Returns whether it was written."""
+    path = Path(folder) / "description.txt"
+    try:
+        if not text.strip() or path.read_bytes().decode("utf-8").strip():
+            return False
+    except FileNotFoundError:
+        pass
+    except UnicodeDecodeError:  # text, in another encoding
+        return False
+    write_atomic(path, text.encode("utf-8"))
+    return True
+
+
+def fill_state(folder: Path, key: str, value) -> None:
+    """Add a line the job's state file doesn't have yet (such as `career_ops_score`); one already there stays as it is.
+    Every other line, comments included, stays as it was."""
+    state = load_job(folder)
+    if state.get(key) is None:
+        state[key] = value
+        _write_state(Path(folder), state)
+
+
 FIT_REPORT = "fit-report"
+CAREER_OPS_SCORE = "career_ops_score"  # the score out of 5 career-ops gave a job imported from there
 
 
 def fit_status(folder: Path) -> str:
@@ -351,6 +480,8 @@ class JobSummary:
     status: str | None  # where the application stands; Evaluated for a job saved before statuses with a fit report
     changed: str | None  # the day the status last changed, or the job was added
     problem: str | None = None  # why the job's state file can't be read, with the fix
+    score: float | None = None  # the score out of 5 career-ops gave it, for a job imported from there
+    url: str | None = None  # the link to its posting, as saved
 
 
 def _move_trailing_comment(old, new: CommentedMap) -> None:
@@ -379,7 +510,7 @@ def shown_status(state: dict) -> str | None:
 def list_jobs(root: Path) -> list[JobSummary]:
     """Every saved job, by folder name. Reads only: a status worked out for an old job is shown, never written."""
     rows = []
-    for path in sorted(jobs_folder(root).glob("*/state.yaml")):
+    for path in _state_files(root):
         folder = path.parent
         try:
             state = load_job(folder)
@@ -392,7 +523,10 @@ def list_jobs(root: Path) -> list[JobSummary]:
         status = shown_status(state)
         set_on = [e["date"] for e in state.get("history") or [] if _status_name(e["status"]) == status]
         changed = _iso_date(set_on[-1]) if set_on else _iso_date(state.get("added"))
-        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed))
+        score = state.get(CAREER_OPS_SCORE)
+        score = float(score) if is_number(score) else None
+        url = state["url"] if isinstance(state.get("url"), str) and state["url"].strip() else None
+        rows.append(JobSummary(folder.name, state["company"], state["role"], verdict, status, changed, score=score, url=url))
     return rows
 
 

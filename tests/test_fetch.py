@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.fetch import Closed, Fetched, NotSupported, Unreadable, fetch_job
+from jobfarming.search.fetch import Closed, Fetched, NotSupported, Unreadable, fetch_job
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fetch"
 
@@ -340,4 +340,72 @@ def test_a_title_and_company_are_one_plain_line():
 
 
 def test_a_link_whose_address_cannot_exist_is_unreadable():
-    assert isinstance(fetch_job(f"https://{'a' * 70}.recruitee.com/o/dev"), Unreadable)  # refused before any connection
+    assert isinstance(fetch_job(f"https://{'a' * 70}.recruitee.com/o/dev"), Unreadable)  # a host name part over 63 characters can't be looked up
+
+
+@pytest.mark.parametrize("url, fixture, asked, title, company, says", [
+    ("https://himalayas.app/companies/hooli-photonics/jobs/program-manager-apac", "himalayas-posting.json",
+     "https://himalayas.app/jobs/api/companies/hooli-photonics/jobs/program-manager-apac", "Program Manager (APAC)", "Hooli Photonics",
+     "Location (as Himalayas gives it, often too broad): Australia"),
+    ("https://jobicy.com/jobs/4417-product-manager", "jobicy-posting.json", "https://jobicy.com/api/jobs?jobId=4417",
+     "Product Manager", "Stark", "Location (as Jobicy gives it, often too broad): EMEA"),
+])
+def test_a_posting_on_a_job_feed_is_read_through_its_api(url, fixture, asked, title, company, says):
+    opener = saved(fixture)
+
+    job = fetch_job(url, opener)
+
+    assert opener.asked == [asked]
+    assert isinstance(job, Fetched) and (job.title, job.company) == (title, company)
+    assert job.source == ("Himalayas" if "himalayas" in url else "Jobicy")
+    assert job.text.startswith(says + "\n\n")
+
+
+def test_a_feed_answer_that_is_another_posting_is_not_saved():
+    job = fetch_job("https://jobicy.com/jobs/9999-other", saved("jobicy-posting.json"))
+
+    assert isinstance(job, Unreadable) and "paste" in job.reason.lower()
+
+
+def test_a_remotive_posting_is_not_read_since_its_reads_are_kept_for_scans():
+    opener = saved("jobicy-posting.json")
+
+    job = fetch_job("https://remotive.com/remote-jobs/software-dev/backend-engineer-123", opener)
+
+    assert isinstance(job, NotSupported) and "Remotive" in job.reason and opener.asked == []
+
+
+def failing(error: BaseException):
+    asked = []
+
+    def opener(url: str) -> tuple[int, bytes]:
+        asked.append(url)
+        raise error
+
+    opener.asked = asked
+    return opener
+
+
+JOBICY = "https://jobicy.com/jobs/4417-product-manager"
+
+
+@pytest.mark.parametrize("opener, kind, says", [
+    (answering(410, b""), Closed, ["no longer lists this posting"]),
+    (answering(503, b""), Unreadable, ["HTTP 503", "Paste"]),
+    (failing(OSError("down")), Unreadable, ["Couldn't reach Jobicy (down)", "Paste"]),
+    (edited("jobicy-posting.json", jobs=[{**json.loads((FIXTURES / "jobicy-posting.json").read_text(encoding="utf-8"))["jobs"][0],
+                                          "jobDescription": ""}]), Unreadable, ["doesn't hold this posting", "Paste"]),
+])
+def test_a_feed_posting_that_cant_be_read_says_why_with_its_fix(opener, kind, says):
+    job = fetch_job(JOBICY, opener)
+
+    assert isinstance(job, kind) and all(words in job.reason for words in says)
+
+
+def test_a_himalayas_link_to_no_one_posting_is_not_asked_about():
+    opener = saved("himalayas-posting.json")
+
+    job = fetch_job("https://himalayas.app/companies/hooli", opener)
+
+    assert isinstance(job, Unreadable) and "isn't a link to one Himalayas posting" in job.reason and opener.asked == []
+

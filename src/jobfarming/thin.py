@@ -2,10 +2,12 @@
 
 from dataclasses import dataclass, field
 
+from jobfarming.documents import has_count
 from jobfarming.profile import Entry, Preferences, Profile
-from jobfarming.trace import has_count
 
 JUDGED_BY = ("target_roles", "locations", "min_salary", "work_authorization")  # what a job is compared with
+# The search filters a scan applies on its own: title_keywords and blocked_companies are for some users only.
+SCAN_FILTERS = ("max_years_required", "blocked_title_words", "blocked_locations", "blocked_location_phrases", "max_posting_age_days")
 
 
 @dataclass(frozen=True)
@@ -52,4 +54,10 @@ def thin_entries(profile: Profile) -> list[Thin]:
     unset = [name for name in JUDGED_BY if not getattr(preferences, name)]
     if unset:
         flag("preferences", [], f"Not set: {', '.join(unset)}. Jobs can't be judged against them.")
+    no_filter = [name for name in SCAN_FILTERS if getattr(preferences, name) in (None, [])]
+    if no_filter:
+        flag("preferences", [], f"Search filters not set: {', '.join(no_filter)}. A scan lets through every posting they would rule out.")
+    if preferences.blocked_locations and not preferences.remote_regions:
+        flag("preferences", [], "Blocked locations but no remote_regions: a posting open both to a blocked place and to where you can "
+             "work from, such as `Remote - US or EMEA`, is skipped unless remote_regions names yours.")
     return found

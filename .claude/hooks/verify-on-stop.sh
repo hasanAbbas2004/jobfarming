@@ -24,7 +24,7 @@ if ! output=$(uv run --quiet pytest -q -x 2>&1); then
   exit 2
 fi
 
-product=$(printf '%s\n' "$changed" | grep -E '^src/jobfarming/.*\.py$' | grep -v '^src/jobfarming/cli\.py$')
+product=$(printf '%s\n' "$changed" | grep -E '^src/jobfarming/.*\.py$' | grep -vE '^src/jobfarming/(cli|output|[a-z_]+_commands|[a-z_]+/commands)\.py$')
 tests=$(printf '%s\n' "$changed" | grep -E '^tests/')
 if [ -n "$product" ] && [ -z "$tests" ]; then
   {

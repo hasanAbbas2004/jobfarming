@@ -1,7 +1,6 @@
 import pytest
 
-from jobfarming.health import health_check
-from jobfarming.setup import SetupError, run_setup
+from jobfarming.setup import SetupError, health_check, run_setup
 
 
 def failures(checks):

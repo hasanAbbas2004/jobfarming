@@ -4,12 +4,13 @@ The career-ops folder is a made-up sample (tests/fixtures/career-ops/), copied i
 
 import os
 import shutil
+import stat
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from jobfarming.career_ops import CareerOpsError, import_career_ops
+from jobfarming.career_ops import FILTER_FIELDS, CareerOpsError, import_career_ops
 from jobfarming.jobs import add_job, jobs_folder, load_job, set_status
 
 SAMPLE = Path(__file__).parent / "fixtures" / "career-ops"
@@ -21,6 +22,28 @@ def career_ops(tmp_path) -> Path:
     folder = tmp_path / "career-ops"
     shutil.copytree(SAMPLE, folder)
     return folder
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+BOARDS = {"ashbyhq": "scan/ashby-board.json", "greenhouse": "scan/greenhouse-board.json", "lever": "scan/lever-board.json",
+          "gem.com": "systems/gem-board.json", "breezy": "systems/breezy-board.json"}
+
+
+def answer_boards(url, *data, **limits):
+    """A saved answer for each job system's board: the import reads a board before it tracks it."""
+    name = next(name for host, name in BOARDS.items() if host in url)
+    return 200, (FIXTURES / name).read_bytes()
+
+
+def fake_boards(monkeypatch) -> None:
+    """The network boundary: every board read by the import gets a saved answer, and nothing waits."""
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", answer_boards)
+    monkeypatch.setattr("jobfarming.career_ops.time.sleep", lambda seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def boards(monkeypatch):
+    fake_boards(monkeypatch)
 
 
 @pytest.fixture
@@ -100,6 +123,48 @@ def test_a_row_without_posting_text_is_imported_with_an_empty_description_and_a_
     assert missing == {"umbrella-ml-engineer", "hooli-product-manager"}
 
 
+UMBRELLA_JD = "ML Engineer at Umbrella\n\nTrain the models.\n"
+
+
+def test_a_row_without_a_report_takes_its_posting_text_from_the_jds_file_its_notes_name(root, career_ops):
+    (career_ops / "jds" / "umbrella-ml-engineer.txt").write_text(UMBRELLA_JD, encoding="utf-8")
+    set_cell(career_ops, "| Backfilled rejection |", "| Remote; JD in jds/umbrella-ml-engineer.txt; applied with the general CV |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "umbrella-ml-engineer") == UMBRELLA_JD
+    assert {job.slug for job in report.imported if job.no_text} == {"hooli-product-manager"}
+
+
+def test_a_reimport_fills_an_empty_description_from_the_jds_file_and_never_replaces_text(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+    (jobs_folder(root) / "hooli-product-manager" / "description.txt").write_text("Pasted by me.\n", encoding="utf-8")
+    (career_ops / "jds" / "umbrella-ml-engineer.txt").write_text(UMBRELLA_JD, encoding="utf-8")
+    (career_ops / "jds" / "hooli.md").write_text("Another text.\n", encoding="utf-8")
+    set_cell(career_ops, "| Backfilled rejection |", "| JD in jds/umbrella-ml-engineer.txt |")
+    set_cell(career_ops, "| Thinking about it | ❌ | — |  |", "| Thinking about it | ❌ | — | JD in jds/hooli.md |")
+    before = (jobs_folder(root) / "umbrella-ml-engineer" / "state.yaml").read_bytes()
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "umbrella-ml-engineer") == UMBRELLA_JD
+    assert description(root, "hooli-product-manager") == "Pasted by me.\n"
+    assert report.texts_added == ["umbrella-ml-engineer"]
+    assert (jobs_folder(root) / "umbrella-ml-engineer" / "state.yaml").read_bytes() == before
+
+
+@pytest.mark.parametrize("notes", ["JD in jds/a.txt and jds/b.txt", "JD in jds/umbrella.pdf", "JD in jds/../../secret.txt"])
+def test_notes_naming_two_jds_files_a_pdf_or_a_file_outside_career_ops_give_no_posting_text(root, career_ops, tmp_path, notes):
+    for name in ("a.txt", "b.txt", "umbrella.pdf"):  # the PDF is text, so only its suffix rules it out
+        (career_ops / "jds" / name).write_text("%PDF-1.4 A posting.\n" if name.endswith(".pdf") else "A posting.\n", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("secret\n", encoding="utf-8")
+    set_cell(career_ops, "| Backfilled rejection |", f"| {notes} |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert description(root, "umbrella-ml-engineer") == ""
+
+
 def test_a_status_career_ops_does_not_have_is_imported_as_evaluated_and_kept_in_the_note(root, career_ops):
     report = import_career_ops(root, career_ops, today=TODAY)
 
@@ -138,9 +203,12 @@ def test_a_job_the_user_already_saved_keeps_its_own_files_as_they_are(root, care
 
     assert [(job.row, job.reason) for job in report.skipped] == [(
         "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
-             "run `uv run jobfarming status acme-backend-engineer Applied` to match")]
+             "run `jobfarming status acme-backend-engineer Applied` to match")]
     after = {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name}
-    assert {path: after.get(path) for path in before} == before  # only career-ops' files are added: the report and what was sent
+    link = f"url: https://job-boards.greenhouse.io/acme/jobs/1001{os.linesep}career_ops_score: 4.2{os.linesep}".encode()  # it had
+    # neither: the only change to it
+    assert {path: after.get(path) for path in before} == {path: data + (link if path.name == "state.yaml" else b"")
+                                                         for path, data in before.items()}  # career-ops' files are added
     assert {path.name for path in after.keys() - before.keys()} == {"career-ops-report.md"}
 
 
@@ -148,7 +216,7 @@ def test_a_job_keeps_the_posting_link_its_report_names(root, career_ops):
     import_career_ops(root, career_ops, today=TODAY)
 
     assert state(root, "acme-backend-engineer")["url"] == "https://job-boards.greenhouse.io/acme/jobs/1001"
-    assert "url" not in state(root, "globex-data-engineer")  # its report says (pasted)
+    assert state(root, "initech-platform-engineer")["url"] == "https://jobs.lever.co/initech/3c1e2f4a-0000-4000-8000-000000000003"
 
 
 def test_a_job_saved_from_the_same_posting_under_other_names_counts_as_already_saved(root, career_ops):
@@ -156,7 +224,7 @@ def test_a_job_saved_from_the_same_posting_under_other_names_counts_as_already_s
 
     report = import_career_ops(root, career_ops, today=TODAY)
 
-    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `uv run jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
+    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
     assert not (jobs_folder(root) / "acme-backend-engineer").exists()
 
 
@@ -460,7 +528,7 @@ def test_a_job_saved_with_another_status_says_how_to_match_career_ops(root, care
 
     assert [row.reason for row in report.skipped] == [
         "already saved as globex-data-engineer, which is Applied here but is Discarded in career-ops: "
-        "run `uv run jobfarming status globex-data-engineer Discarded` to match"]
+        "run `jobfarming status globex-data-engineer Discarded` to match"]
 
 
 def test_log_lines_with_a_status_career_ops_doesnt_have_are_left_out_before_its_undo_and_corrections(root, career_ops):
@@ -506,8 +574,38 @@ def test_a_job_the_tracker_lists_twice_is_imported_once_and_the_second_row_says_
 
     assert [(row.row, row.reason) for row in report.skipped] == [(
         "7", "the same job as row 1 (the same company and role), imported as acme-backend-engineer. It is Interview in "
-             "this row: if that is where it stands now, run `uv run jobfarming status acme-backend-engineer Interview`")]
+             "this row: if that is where it stands now, run `jobfarming status acme-backend-engineer Interview`")]
     assert state(root, "acme-backend-engineer")["status"] == "Applied"
+
+
+def test_two_rows_naming_one_posting_under_different_names_are_one_job_and_the_second_says_so(root, career_ops):
+    add_report(career_ops, "006-vandelay.md", "https://job-boards.greenhouse.io/vandelay/jobs/777")
+    add_report(career_ops, "007-vandelay.md", "https://boards.greenhouse.io/vandelay/jobs/777?gh_src=x")
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay | Importer | 4.0/5 | Evaluated | ❌ | [006](../reports/006-vandelay.md) |  |")
+    add_row(career_ops, "| 7 | 2026-11-07 | Vandelay Industries | Latex Importer | 4.0/5 | Evaluated | ❌ | [007](../reports/007-vandelay.md) |  |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert [job.slug for job in report.imported if job.slug.startswith("vandelay")] == ["vandelay-importer"]
+    assert not (jobs_folder(root) / "vandelay-industries-latex-importer").exists()
+    assert [(row.row, row.reason) for row in report.skipped] == [
+        ("7", "the same job as row 6 (the same posting), imported as vandelay-importer")]
+
+
+@pytest.mark.parametrize("cell, report_line, score", [
+    ("**5/5**", "", 5.0),
+    ("N/A", "**Score:** 3.6/5\n", 3.6),
+    ("6/5", "", None),
+    ("4.5 / 5", "", 4.5),
+])
+def test_career_ops_scores_are_read_as_it_writes_them_and_one_over_5_is_none(root, career_ops, cell, report_line, score):
+    (career_ops / "reports" / "006-vandelay.md").write_text(f"# Evaluation\n\n{report_line}\n## Job Description\n\nText.\n",
+                                                            encoding="utf-8")
+    add_row(career_ops, f"| 6 | 2026-11-06 | Vandelay | Importer | {cell} | Evaluated | ❌ | [006](../reports/006-vandelay.md) |  |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "vandelay-importer").get("career_ops_score") == score
 
 
 def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_it(root, career_ops):
@@ -519,7 +617,7 @@ def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_
 
     assert [row.reason for row in report.skipped] == [
         "already saved as acme-backend-engineer, which is Evaluated here but is Applied in career-ops: "
-        "run `uv run jobfarming status acme-backend-engineer Applied` to match"]
+        "run `jobfarming status acme-backend-engineer Applied` to match"]
 
 
 PORTALS = """\
@@ -578,11 +676,34 @@ def test_companies_career_ops_tracks_on_a_job_system_jobfarming_reads_are_tracke
         {"name": "Globex", "board": "https://job-boards.greenhouse.io/globex"},
     ]
     assert report.companies_tracked == ["Acme", "Globex"]
-    assert report.companies_left == [
-        ("Acme again", "the same board as Acme"),
-        ("Initech", "its jobs are on careers.initech.example, which jobfarming can't read yet: paste a posting from there to add it"),
-    ]
+    assert report.companies_left == [("Acme again", "the same board as Acme")]
+    assert report.companies_unreadable == [("Initech", "careers.initech.example")]  # said in one line with the rest
     assert report.companies_disabled == 1
+
+
+def test_a_board_that_cant_be_read_is_left_with_why_and_the_others_are_read_once_before_they_are_tracked(root, career_ops):
+    asked, read = [], []
+
+    def opener(url, *data):
+        asked.append(url)
+        return (404, b"") if "greenhouse" in url else answer_boards(url)
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY, opener=opener, reading=read.append)
+
+    assert yaml_file(root, "companies.yaml") == [{"name": "Acme", "board": "https://jobs.ashbyhq.com/acme"}]
+    assert read == ["the Acme board", "the Globex board"]  # Acme again is the Acme board: read once
+    assert len(asked) == 2
+    [(name, why)] = [left for left in report.companies_left if left[0] == "Globex"]
+    assert why == ("its board couldn't be read, so it isn't tracked: Greenhouse has no board called `globex` (HTTP 404). Open the "
+                   "company's careers page, follow it to its list of jobs, and track it with `jobfarming add-company <that link>`.")
+
+
+def test_a_reimport_reads_no_board_already_tracked(root, career_ops):
+    import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY, opener=lambda url, *data: pytest.fail(f"{url} was read again"))
+
+    assert report.companies_already_tracked == 2
 
 
 def test_a_company_already_tracked_is_left_as_it_is_and_the_file_keeps_its_comments(root, career_ops):
@@ -594,7 +715,17 @@ def test_a_company_already_tracked_is_left_as_it_is_and_the_file_keeps_its_comme
     text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
     assert text.startswith("# my list\n- {name: ACME Inc, board: https://jobs.ashbyhq.com/ACME}\n")
     assert report.companies_tracked == ["Globex"]
-    assert ("Acme", "already tracked as ACME Inc") in report.companies_left
+    assert ("Acme", "already tracked as ACME Inc") in report.companies_left  # under another name, so still said
+
+
+def test_a_company_already_tracked_under_the_same_name_is_only_counted(root, career_ops):
+    import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert report.companies_tracked == []
+    assert report.companies_already_tracked == 2
+    assert not any(name in ("Acme", "Globex") for name, _ in report.companies_left)
 
 
 def test_postings_waiting_in_career_ops_inbox_go_to_the_pipeline_checked_by_the_search_filters(root, career_ops):
@@ -626,8 +757,79 @@ def test_a_second_import_adds_no_company_or_posting_and_leaves_both_files_as_the
 def test_career_ops_search_filters_are_reported_for_the_user_to_set_not_copied(root, career_ops):
     report = import_career_ops(root, with_search(career_ops), today=TODAY)
 
-    assert report.career_ops_filters == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"]}
+    assert _by_name(report) == {"title keywords": ["Product Manager", "AI"], "titles to leave out": ["Clinical"],
+                                         "years of experience": ["your years (not found in config/profile.yml), plus 0 to stretch"]}
     assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_each_of_career_ops_search_filters_is_reported_with_the_preference_it_would_set(root, career_ops):
+    filters = """\
+location_filter:
+  always_allow: [Worldwide, Pakistan]
+  allow: [Remote, EMEA]
+  block: [United States, "EU -"]
+  block_hard: [India]
+country_eligibility_filter:
+  exclusionary: [must be based in the us]
+  inclusive: [work from anywhere]
+max_posting_age_days: 45
+experience_filter: {enabled: true, stretch_years: 0, action: drop}
+"""
+    (career_ops / "config").mkdir(exist_ok=True)
+    (career_ops / "config" / "profile.yml").write_text("candidate:\n  years_of_experience: 2.5\nlocation:\n  country: Pakistan\n", encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops, portals=PORTALS.replace("experience_filter: {enabled: true, stretch_years: 0, action: drop}\n", "") + filters), today=TODAY)
+
+    assert _by_name(report) == {
+        "title keywords": ["Product Manager", "AI"],
+        "titles to leave out": ["Clinical"],
+        "locations always allowed": ["Worldwide", "Pakistan"],
+        "your country": ["Pakistan"],
+        "locations allowed": ["Remote", "EMEA"],
+        "locations blocked": ["United States", "EU -", "India"],
+        "eligibility phrases that rule a posting out": ["must be based in the us"],
+        "eligibility phrases that keep one": ["work from anywhere"],
+        "oldest posting, in days": ["45"],
+        "years of experience": ["2.5, plus 0 to stretch"],
+    }
+    assert all(preference == FILTER_FIELDS[name] for name, preference, _ in report.career_ops_filters)
+    assert not (root / "data" / "profile" / "preferences.yaml").exists()
+
+
+def test_a_career_ops_filter_is_reported_only_while_its_preference_isnt_set(root, career_ops):
+    (root / "data" / "profile").mkdir(parents=True)
+    (root / "data" / "profile" / "preferences.yaml").write_text("title_keywords: [Product]\nmax_years_required: 3\nblocked_title_words: []\n",
+                                                              encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops), today=TODAY)
+
+    assert _by_name(report) == {"titles to leave out": ["Clinical"]}  # an empty list isn't set
+
+
+@pytest.mark.parametrize("portals, reported", [
+    ("max_posting_age_days: 0\n", {}),
+    ("experience_filter: {enabled: true}\n", {"years of experience": ["4, plus 1 to stretch"]}),  # career-ops' default stretch
+])
+def test_a_posting_age_of_0_is_not_reported_and_experience_without_a_stretch_has_career_ops_default(root, career_ops, portals, reported):
+    (career_ops / "config").mkdir(exist_ok=True)
+    (career_ops / "config" / "profile.yml").write_text("candidate:\n  years_of_experience: 4\n", encoding="utf-8")
+
+    report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
+
+    assert _by_name(report) == reported
+
+
+def test_an_experience_filter_turned_off_is_not_reported(root, career_ops):
+    portals = PORTALS.replace("enabled: true, stretch_years: 0", "enabled: false, stretch_years: 0")
+
+    report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
+
+    assert "years of experience" not in _by_name(report)
+
+
+def _by_name(report) -> dict:
+    """career-ops' search filters the import reports, each by what it is, as its own words."""
+    return {name: words for name, _, words in report.career_ops_filters}
 
 
 def test_a_career_ops_without_portals_or_an_inbox_imports_its_tracker_as_before(root, career_ops):
@@ -652,6 +854,8 @@ tracked_companies:
   - {name: Euro, careers_url: https://euro.example/jobs, api: https://boards-api.eu.greenhouse.io/v1/boards/euro/jobs}
   - {name: Asher, careers_url: https://asher.example, api: https://api.ashbyhq.com/posting-api/job-board/asher}
   - {name: Leverly, careers_url: https://leverly.example, api: https://api.lever.co/v0/postings/leverly?mode=json}
+  - {name: Gemmy, careers_url: https://gemmy.example/careers, api: https://api.gem.com/job_board/v0/gemmy/job_posts/}
+  - {name: Breezer, careers_url: https://breezer.breezy.hr}
   - {name: Nobody, careers_url: https://jobs.lever.co/}
 """
     report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
@@ -661,9 +865,11 @@ tracked_companies:
         {"name": "Euro", "board": "https://job-boards.eu.greenhouse.io/euro"},
         {"name": "Asher", "board": "https://jobs.ashbyhq.com/asher"},
         {"name": "Leverly", "board": "https://jobs.lever.co/leverly"},
+        {"name": "Gemmy", "board": "https://jobs.gem.com/gemmy"},
+        {"name": "Breezer", "board": "https://breezer.breezy.hr"},
     ]
     assert report.companies_left == [("Nobody", "its link, https://jobs.lever.co/, doesn't name a company's board: track it with "
-                                                "`uv run jobfarming add-company <board link>`")]
+                                                "`jobfarming add-company <board link>`")]
 
 
 def test_a_waiting_posting_without_a_company_or_role_is_listed_not_lost(root, career_ops):
@@ -676,12 +882,14 @@ def test_a_waiting_posting_without_a_company_or_role_is_listed_not_lost(root, ca
 
 
 def test_a_companies_or_pipeline_file_that_cant_be_written_is_noted_and_the_imported_jobs_are_still_reported(root, career_ops, monkeypatch):
-    import jobfarming.scan
+    replace = os.replace
 
-    def locked(path, data):
-        raise PermissionError(13, "Permission denied", str(path))
+    def locked(source, target):  # the disk refuses the two files, as a locked or read-only file would
+        if Path(target).name in ("companies.yaml", "pipeline.yaml"):
+            raise PermissionError(13, "Permission denied", str(target))
+        replace(source, target)
 
-    monkeypatch.setattr(jobfarming.scan, "write_yaml", locked)
+    monkeypatch.setattr("jobfarming.basics.os.replace", locked)
 
     report = import_career_ops(root, with_search(career_ops), today=TODAY)
 
@@ -893,12 +1101,205 @@ job_boards:
   - {name: We Work Remotely, provider: We_Work_Remotely, enabled: true}
   - {name: RemoteOK, provider: remoteok, enabled: false}
   - {name: HN Who's Hiring, provider: hackernews, enabled: true}
+  - {name: Startup Jobs, provider: startupjobs, enabled: true}
 """
     report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
 
-    assert report.feeds_tracked == ["Remotive", "We Work Remotely"]
-    assert report.feeds_left == [("HN Who's Hiring", "jobfarming can't read that job feed yet")]
-    assert (root / "data" / "feeds.yaml").read_text(encoding="utf-8").endswith("- remotive\n- weworkremotely\n")
+    assert report.feeds_tracked == ["Remotive", "We Work Remotely", "Hacker News"]
+    assert report.feeds_left == ["Startup Jobs"]
+    assert (root / "data" / "feeds.yaml").read_text(encoding="utf-8").endswith("- remotive\n- weworkremotely\n- hackernews\n")
 
     again = import_career_ops(root, career_ops, today=TODAY)
     assert again.feeds_tracked == []
+
+
+# Links from career-ops' inbox, and the postings its scans had found (#69).
+
+def test_a_job_without_a_link_takes_the_one_career_ops_inbox_gives_its_company_and_role(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "globex-data-engineer")["url"] == "https://job-boards.greenhouse.io/globex/jobs/2102"
+    assert state(root, "hooli-product-manager")["url"] == "https://jobs.ashbyhq.com/hooli/bbbb-0001"  # Hooli Inc., in lower case
+    assert "url" not in state(root, "umbrella-ml-engineer")  # two postings for it: which one is left to the user
+    assert state(root, "acme-backend-engineer")["url"] == "https://job-boards.greenhouse.io/acme/jobs/1001"  # its report's, kept
+
+
+def test_a_job_saved_earlier_without_a_link_gains_it_and_nothing_else_changes(root, career_ops):
+    (career_ops / "data" / "pipeline.md").unlink()
+    import_career_ops(root, career_ops, today=TODAY)
+    before = (jobs_folder(root) / "globex-data-engineer" / "state.yaml").read_text(encoding="utf-8")
+    shutil.copy(SAMPLE / "data" / "pipeline.md", career_ops / "data" / "pipeline.md")
+
+    report = import_career_ops(root, career_ops, today=date(2026, 12, 18))
+
+    after = (jobs_folder(root) / "globex-data-engineer" / "state.yaml").read_text(encoding="utf-8")
+    assert after == before + "url: https://job-boards.greenhouse.io/globex/jobs/2102\n"
+    assert report.links_added == ["globex-data-engineer", "hooli-product-manager"]
+
+
+def test_two_rows_for_one_company_and_role_take_no_link_from_the_inbox(root, career_ops):
+    tracker = career_ops / "data" / "applications.md"
+    tracker.write_text(tracker.read_text(encoding="utf-8") + "| 6 | 2026-11-06 | Globex | Data Engineer | 3.0/5 | Evaluated | ❌ | — |  |\n",
+                       encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert "url" not in state(root, "globex-data-engineer")
+
+
+def test_a_job_career_ops_found_in_a_scan_takes_the_link_its_scan_history_gives(root, career_ops):
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay Industries | Latex Importer | 3.0/5 | Evaluated | ❌ | — |  |")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "vandelay-industries-latex-importer")["url"] == "https://job-boards.greenhouse.io/vandelay/jobs/501"
+
+
+def test_a_guessed_link_never_makes_a_second_job_for_a_company_and_role_already_saved_with_another_link(root, career_ops):
+    saved = add_job(root, "Vandelay Industries", "Latex Importer", "Saved from its board.\n",
+                    url="https://job-boards.greenhouse.io/vandelay/jobs/999")
+    before = (saved.folder / "state.yaml").read_bytes()
+    add_row(career_ops, "| 6 | 2026-11-06 | Vandelay Industries | Latex Importer | 3.0/5 | Evaluated | ❌ | — |  |")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert not (jobs_folder(root) / "vandelay-industries-latex-importer-2").exists()
+    assert [(row.row, row.reason.split(",")[0]) for row in report.skipped] == [("6", "already saved as vandelay-industries-latex-importer")]
+    assert (saved.folder / "state.yaml").read_bytes().startswith(before)  # its link kept; only its score added
+
+
+def test_the_postings_career_ops_scans_had_found_are_kept_as_seen_unless_only_its_own_filters_dropped_them(root, career_ops):
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if not line.startswith("#")] == [  # added, and expired; not skipped_title or skipped_experience
+        "https://job-boards.greenhouse.io/vandelay/jobs/501", "https://jobs.lever.co/vandelay/cccc-0002"]
+    assert report.seen == 2
+    assert import_career_ops(root, career_ops, today=TODAY).seen == 0
+    assert (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines() == lines
+
+
+# career-ops' scores (#70).
+
+def test_each_job_keeps_career_ops_score(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert state(root, "acme-backend-engineer")["career_ops_score"] == 4.2
+    assert state(root, "hooli-product-manager")["career_ops_score"] == 2.0
+    assert "career_ops_score" not in state(root, "umbrella-ml-engineer")  # N/A
+
+
+def test_a_job_imported_before_scores_were_kept_gains_its_score_and_one_already_there_stays(root, career_ops):
+    import_career_ops(root, career_ops, today=TODAY)
+    path = jobs_folder(root) / "acme-backend-engineer" / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("career_ops_score: 4.2\n", ""), encoding="utf-8")
+    globex = jobs_folder(root) / "globex-data-engineer" / "state.yaml"
+    globex.write_text(globex.read_text(encoding="utf-8").replace("career_ops_score: 3.1", "career_ops_score: 3.5  # mine"), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    assert path.read_text(encoding="utf-8") == before + "career_ops_score: 4.2\n"
+    assert "career_ops_score: 3.5  # mine" in globex.read_text(encoding="utf-8")
+
+
+SEEN_BY_AN_OLD_IMPORT = (
+    "# Postings found before by career-ops' scans, one link a line: `jobfarming scan` never lists them as new.\n"
+    "# Delete a line to see that posting again.\n"
+    "https://job-boards.greenhouse.io/vandelay/jobs/501\n"
+    "https://jobs.lever.co/vandelay/cccc-0001\n"
+    "# mine\n"
+    "https://example.com/jobs/7\n"
+)
+
+
+def test_a_reimport_takes_out_of_seen_only_the_postings_career_ops_own_filters_dropped_and_keeps_the_users_lines(root, career_ops):
+    (root / "data").mkdir()
+    (root / "data" / "seen.txt").write_bytes(SEEN_BY_AN_OLD_IMPORT.replace("\n", "\r\n").encode("utf-8"))
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert (root / "data" / "seen.txt").read_bytes().decode("utf-8").splitlines() == [
+        *SEEN_BY_AN_OLD_IMPORT.replace("https://jobs.lever.co/vandelay/cccc-0001\n", "").splitlines(),
+        "https://jobs.lever.co/vandelay/cccc-0002"]
+    assert (report.seen, report.seen_dropped) == (1, 1)
+    assert import_career_ops(root, career_ops, today=TODAY).seen_dropped == 0
+
+
+@pytest.mark.parametrize("history", [
+    "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\n{added}\t2026-11-16\tlever-api\tA\tB\tadded\n"
+    "{dropped}\t2026-11-16\tlever-api\tC\tB\tskipped_title\n",
+    "url\tstatus\tfirst_seen\tportal\ttitle\tcompany\n{added}\tadded\t2026-11-16\tlever-api\tA\tB\n"
+    "{dropped}\tskipped_title\t2026-11-16\tlever-api\tC\tB\n",
+])
+def test_the_status_is_read_from_the_column_its_header_names(root, career_ops, history):
+    added, dropped = "https://jobs.lever.co/b/aaaa-0001", "https://jobs.lever.co/b/aaaa-0002"
+    (career_ops / "data" / "scan-history.tsv").write_text(history.format(added=added, dropped=dropped), encoding="utf-8")
+
+    import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert added in lines and dropped not in lines
+
+
+def test_a_posting_career_ops_filters_dropped_and_later_added_under_another_link_stays_seen(root, career_ops):
+    (root / "data").mkdir()
+    (root / "data" / "seen.txt").write_text(SEEN_BY_AN_OLD_IMPORT, encoding="utf-8")
+    history = career_ops / "data" / "scan-history.tsv"
+    history.write_bytes(history.read_bytes() + b"https://jobs.lever.co/vandelay/cccc-0001?gh_src=feed\t2026-11-18\tlever-api\t"
+                                               b"Sales Lead\tVandelay Industries\tadded\tNew York\t0a1b2c3d\r\n")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert "https://jobs.lever.co/vandelay/cccc-0001" in (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert report.seen_dropped == 0
+
+
+def test_a_reimport_keeps_the_users_own_line_naming_a_posting_only_career_ops_filters_dropped(root, career_ops):
+    (root / "data").mkdir()
+    old = SEEN_BY_AN_OLD_IMPORT + "https://jobs.lever.co/vandelay/cccc-0001/apply\n"  # the user's, written another way
+    (root / "data" / "seen.txt").write_text(old, encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    lines = (root / "data" / "seen.txt").read_text(encoding="utf-8").splitlines()
+    assert "https://jobs.lever.co/vandelay/cccc-0001" not in lines  # the import's own line
+    assert "https://jobs.lever.co/vandelay/cccc-0001/apply" in lines
+    assert report.seen_dropped == 1
+
+
+def test_a_read_only_seen_file_is_never_replaced_and_the_rest_imports(root, career_ops):
+    (root / "data").mkdir()
+    seen = root / "data" / "seen.txt"
+    seen.write_text(SEEN_BY_AN_OLD_IMPORT, encoding="utf-8")
+    seen.chmod(stat.S_IREAD)
+    try:
+        report = import_career_ops(root, career_ops, today=TODAY)
+
+        assert seen.read_text(encoding="utf-8") == SEEN_BY_AN_OLD_IMPORT
+        assert len(report.imported) == 5 and report.seen_dropped == 0
+        assert len(report.notes) == 1 and "(the file is read-only)" in report.notes[0]
+    finally:
+        seen.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_seen_file_without_the_imports_header_keeps_every_line(root, career_ops):
+    (root / "data").mkdir()
+    mine = SEEN_BY_AN_OLD_IMPORT.split("\n", 2)[2]
+    (root / "data" / "seen.txt").write_text(mine, encoding="utf-8")
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert (root / "data" / "seen.txt").read_text(encoding="utf-8") == mine + "https://jobs.lever.co/vandelay/cccc-0002\n"
+    assert report.seen_dropped == 0
+
+
+def test_a_scan_history_that_isnt_utf8_is_noted_and_the_rest_imports(root, career_ops):
+    (career_ops / "data" / "scan-history.tsv").write_bytes("url\tfirst_seen\nhttps://x.example/caf\xe9\t2026-11-16\n".encode("latin-1"))
+
+    report = import_career_ops(root, career_ops, today=TODAY)
+
+    assert len(report.imported) == 5 and report.seen == 0
+    assert report.notes == ["career-ops' data/scan-history.tsv isn't saved as UTF-8, so the postings its scans had found may come "
+                            "back as new: save it as UTF-8, then import again."]
+    assert not (root / "data" / "seen.txt").exists()

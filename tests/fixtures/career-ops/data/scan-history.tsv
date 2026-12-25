@@ -1,0 +1,7 @@
+url	first_seen	portal	title	company	status	location	fingerprint
+https://job-boards.greenhouse.io/vandelay/jobs/501	2026-11-16	greenhouse-api	Latex Importer	Vandelay Industries	added	Remote	0a1b2c3d
+https://jobs.lever.co/vandelay/cccc-0001	2026-11-16	lever-api	Sales Lead	Vandelay Industries	skipped_title	New York	0a1b2c3d
+https://job-boards.greenhouse.io/vandelay/jobs/501?gh_src=feed	2026-11-16	greenhouse-api	Latex Importer	Vandelay Industries	added	Remote	0a1b2c3d
+not a link	2026-11-16	jobicy-api	Writer	Pendant Publishing	skipped_location		0a1b2c3d
+https://jobs.lever.co/vandelay/cccc-0002	2026-11-17	lever-api	Box Designer	Vandelay Industries	skipped_expired	Remote	0a1b2c3e
+https://job-boards.greenhouse.io/vandelay/jobs/777	2026-11-17	greenhouse-api	Latex Director	Vandelay Industries	skipped_experience	Remote	0a1b2c3f
