@@ -14,7 +14,7 @@ Follow the checklists in these files (read them; they are the definition of each
 1. **Back: tests.** `.claude/agents/test-auditor.md`: unit and lint, regression on the fresh clone in `testrepo/`, the TDD-at-agreed-seams audit, and the mutation probe.
 2. **Centre: code.** `.claude/agents/code-reviewer.md`: the `code-review` skill at medium, `security-review` where it applies, and the project's hard rules.
 3. **Front: the user's view.** `.claude/agents/uat-tester.md`: use the product in `testrepo/` with the maintainer's real CV as a user would, through the skill's tasks, including the mistakes real users make.
-4. **The issue itself:** walk every acceptance criterion in the issue (`gh issue view <n>`; `gh` is at `/c/Program Files/GitHub CLI/gh.exe`) and mark each met or not, with evidence.
+4. **The issue itself:** walk every acceptance criterion in the issue (`gh issue view <n>`) and mark each met or not, with evidence.
 
 ## Reporting to fde
 
