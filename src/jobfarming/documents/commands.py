@@ -7,13 +7,16 @@ from pathlib import Path
 
 from jobfarming import pdf
 from jobfarming.basics import one_line
+from jobfarming.contacts import contact_names
 from jobfarming.documents.coaching import check_mock, check_prep
 from jobfarming.documents.fit import check_fit, check_requirements, unlisted_deal_breakers
 from jobfarming.documents.render import (
     render_answers,
     render_cover_letter,
     render_cv,
+    render_cv_text,
     render_fit_report,
+    render_message,
     render_mock,
     render_prep,
 )
@@ -57,11 +60,12 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
         job = load_job(path.parent) if (path.parent / "state.yaml").exists() else None
     except (JobError, ProfileInvalid) as e:
         return refuse(f"[FAIL] {e}")
-    kind = path.stem.lower()
+    kind = kind_of(path)
     if job is not None and MOCK_FILE.fullmatch(path.name):
         return refuse(f"[FAIL] {path} has its own check: run `jobfarming mock data/jobs/{path.resolve().parent.name}/{path.name}`.")
-    if job is not None and kind in ("fit", "prep"):
-        return refuse(f"[FAIL] {path} has its own check: run `jobfarming {kind} {path.resolve().parent.name}`.")
+    if job is not None and (kind in ("fit", "prep") or kind.startswith("prep-")):
+        stage = f" --stage {kind.removeprefix('prep-')}" if kind.startswith("prep-") else ""
+        return refuse(f"[FAIL] {path} has its own check: run `jobfarming {kind[:4] if stage else kind} {path.resolve().parent.name}{stage}`.")
     problem = _shape_problem(document, kind, job)
     if problem:
         return refuse(f"[FAIL] {path} {problem}", broken=True)
@@ -77,34 +81,48 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
 def _check(document: dict, profile, job, kind: str, path: Path) -> list:
     """The trace results of a document of a kind whose shape was checked. Raises OSError or UnicodeDecodeError when the
     job's description.txt, which application answers may cite, can't be read."""
-    sources = {"job": f"{job['company']}\n{job['role']}"} if kind in ("cover", "answers") else {}
+    sources = {"job": f"{job['company']}\n{job['role']}"} if kind in ("cover", "answers", "message") else {}
+    if kind in ("cover", "message"):  # a letter or a message may also name the people saved as the job's contacts
+        sources["job"] += f"\n{contact_names(job)}"
     if kind == "answers":
         description = path.parent / "description.txt"
         sources["job-description"] = description.read_text(encoding="utf-8-sig") if description.exists() else ""
-        if profile.preferences is not None:
-            sources["preferences"] = _asked_on_forms(profile.preferences)
-    return check_document(document, profile, sources, letter=kind == "cover", apart=("job-description", "preferences") if kind == "answers" else ())
+    if kind in ("answers", "message") and profile.preferences is not None:  # a message may say "I'd need sponsorship"
+        sources["preferences"] = _asked_on_forms(profile.preferences)
+    apart = {"answers": ("job-description", "preferences"), "message": ("preferences",)}.get(kind, ())
+    return check_document(document, profile, sources, letter=kind in ("cover", "message"), apart=apart)
 
 
 # A job's documents, by kind, as `jobs` names them.
 DOCUMENTS = {"cv": "its CV", "cover": "its cover letter", "answers": "its application answers"}
+MESSAGE = re.compile(r"message-[a-z0-9]+(?:-[a-z0-9]+)*")  # message-referral.json, message-follow-up-2.json
+
+
+def kind_of(path: Path) -> str:
+    """A document's kind from its file name: `cv`, `cover`, `answers`, `message` (message-<what>.json), or the name."""
+    stem = Path(path).stem.lower()
+    return "message" if MESSAGE.fullmatch(stem) else stem
+
+
+def _documents(folder: Path) -> list[tuple[Path, str, str]]:
+    """Each document in a job's folder: its file, its kind and what `jobs` calls it."""
+    found = [(Path(folder) / f"{kind}.json", kind, what) for kind, what in DOCUMENTS.items()]
+    found += [(p, "message", f"its message {p.name}") for p in sorted(Path(folder).glob("message-*.json")) if kind_of(p) == "message"]
+    return [d for d in found if d[0].is_file()]
 
 
 def has_documents(folder: Path) -> bool:
-    return any((Path(folder) / f"{kind}.json").is_file() for kind in DOCUMENTS)
+    return bool(_documents(folder))
 
 
-_LIST = {"cv": "sections", "cover": "paragraphs", "answers": "answers"}  # each kind's list of what it says
+_LIST = {"cv": "sections", "cover": "paragraphs", "answers": "answers", "message": "paragraphs"}  # each kind's list of what it says
 
 
 def document_notes(folder: Path, job: dict, profile) -> list[str]:
     """One line for each document in a job's folder that no longer passes its trace check, as after a word was added to
     never_use, or that can't be checked: so an old CV isn't sent. A document that is broken never stops the others."""
     folder, notes = Path(folder), []
-    for kind, what in DOCUMENTS.items():
-        path = folder / f"{kind}.json"
-        if not path.is_file():
-            continue
+    for path, kind, what in _documents(folder):
         run = f"`jobfarming trace data/jobs/{folder.name}/{path.name}`"
         try:
             document = parse_json(path.read_bytes().decode("utf-8-sig"))
@@ -153,6 +171,8 @@ OUTPUTS = {"cv": ("cv", ".html"), "cover": ("cover-letter", ".html"), "answers":
 
 def _output(path: Path) -> tuple[str, Path]:
     """What a job's state file calls the document in `path`, and the file rendered from it. Any other name is a CV."""
+    if kind_of(path) == "message":
+        return path.stem.lower(), path.with_suffix(".txt")
     name, suffix = OUTPUTS.get(path.stem.lower(), OUTPUTS["cv"])
     return name, path.with_suffix(suffix)
 
@@ -160,9 +180,9 @@ def _output(path: Path) -> tuple[str, Path]:
 def _discard_outputs(root: Path, path: Path) -> None:
     """Remove what was rendered from a document that no longer passes, and its done mark: it would show the old
     version. Only for the documents jobfarming renders (see OUTPUTS) in `data/`; any other file is the user's."""
-    if path.stem.lower() == "answers" and not (path.parent / "state.yaml").exists():
-        return  # jobfarming writes answers only in a job's folder
-    if path.stem.lower() not in OUTPUTS or not path.resolve().is_relative_to((root / "data").resolve()):
+    if kind_of(path) in ("answers", "message") and not (path.parent / "state.yaml").exists():
+        return  # jobfarming writes answers and messages only in a job's folder
+    if kind_of(path) not in (*OUTPUTS, "message") or not path.resolve().is_relative_to((root / "data").resolve()):
         return
     name, out = _output(path)
     try:
@@ -172,7 +192,10 @@ def _discard_outputs(root: Path, path: Path) -> None:
         print(f"[FAIL] {e}")
     except OSError as e:
         print(cant("write", e, path.parent / "state.yaml"))
-    for old in [out.with_suffix(".pdf"), out] if out.suffix == ".html" else [out]:
+    olds = [out.with_suffix(".pdf"), out] if out.suffix == ".html" else [out]
+    if name == "cv":
+        olds.append(out.with_suffix(".txt"))
+    for old in olds:
         try:
             _clear(old)
         except OSError as e:  # the other file still goes
@@ -215,8 +238,17 @@ def _clear(out: Path) -> None:
 def _shape_problem(document: dict, name: str, job) -> str | None:
     """Why a document can't be checked as the kind its file name says, or None. cover.json is a letter, answers.json
     application answers; any other name is a CV."""
-    if job is not None and name not in OUTPUTS:
-        return "is in a job's folder, where the CV is `cv.json` and the cover letter `cover.json`, and the application answers `answers.json`. Rename it to one of those."
+    if job is not None and name not in (*OUTPUTS, "message"):
+        return ("is in a job's folder, where the CV is `cv.json` and the cover letter `cover.json`, the application answers "
+                "`answers.json`, and each message `message-<what>.json`. Rename it to one of those.")
+    if name == "message":
+        if job is None:
+            return "is a message, so it belongs in a job's folder (`data/jobs/<job>/message-<what>.json`), where it can name the job and its contacts."
+        if set(document) - {"subject", "paragraphs"}:
+            return "is a message: it holds only `subject` and `paragraphs`, a line and a list of lines."
+        if not document.get("paragraphs"):
+            return "has no paragraphs. Write the message's paragraphs as lines in `paragraphs`."
+        return None
     if name == "answers":
         if job is None:
             return "holds application answers, so they belong in a job's folder (`data/jobs/<job>/answers.json`), where they can name the job."
@@ -296,22 +328,29 @@ def _render(root: Path, file: str) -> int:
     try:
         if kind == "answers":
             rendered = render_answers(document)
+        elif kind == "message":
+            rendered = render_message(document, profile.contact)
         elif kind == "cover":
             rendered = render_cover_letter(document, profile.contact, job["company"], job["role"])
         else:
             rendered = render_cv(document, profile.contact)
-        if kind != "answers":
+        if kind not in ("answers", "message"):
             _clear(out.with_suffix(".pdf"))  # first, so that whatever fails next, no outdated PDF is left to send
         _publish(out, rendered)
+        if kind == "cv":
+            _publish(out.with_suffix(".txt"), render_cv_text(document, profile.contact))  # for a form's "paste your resume" box
         if job:
             record_output(out.parent, name)
-        if kind != "answers":
+        if kind not in ("answers", "message"):
             return _print_pdf(rendered, out)
     except OSError as e:
-        return fail(cant("write", e, out))
+        return fail(cant("write", e, Path(e.filename) if e.filename else out))
     print(f"Written to {out}")
     if kind == "answers":
         _print_lengths(document)
+    if kind == "message":
+        body = "\n\n".join(line["text"] for line in document["paragraphs"])
+        print(f"  {len(body.split())} words, {len(body)} characters")
     return 0
 
 
@@ -364,13 +403,21 @@ def _fit(root: Path, job: str) -> int:
     return 0
 
 
-def _prep(root: Path, job: str) -> int:
+STAGES = {"technical": "technical stage", "hr": "recruiter screen", "hiring-manager": "hiring manager stage",
+          "behavioural": "behavioural stage", "final": "final stage"}  # the usual interview stages after the technical one
+
+
+def _prep(root: Path, job: str, stage: str = "technical") -> int:
+    stage = (stage or "technical").strip().lower()
+    if stage not in STAGES:
+        return fail(f"[FAIL] `{stage}` isn't an interview stage. Use one of: {', '.join(STAGES)}.")
+    name = "prep" if stage == "technical" else f"prep-{stage}"
     opened = open_job(root, job, lambda folder: (load_job(folder), load_profile(root), read_description(folder),
-                                                  bytes_if_there(folder / "fit.json"), bytes_if_there(folder / "prep.json")))
+                                                  bytes_if_there(folder / "fit.json"), bytes_if_there(folder / f"{name}.json")))
     if opened is None:
         return 1
     folder, state, profile, description, report_bytes, prep_bytes = opened
-    out, document = folder / "prep.html", None
+    out, document = folder / f"{name}.html", None
     report = json_object(report_bytes)
     if report_bytes is None:
         print("[FAIL] This job has no fit report yet, and the prep document is built on its gaps. Write its fit.json, and check it with "
@@ -380,14 +427,14 @@ def _prep(root: Path, job: str) -> int:
         print(f"[FAIL] This job's fit report doesn't pass its check, so its gaps can't be relied on. Run `jobfarming fit {folder.name}`, "
               "fix what it lists, then run this again.")
     elif prep_bytes is None:
-        print(f"[FAIL] {folder / 'prep.json'} doesn't exist. In Claude Code, type `/jobfarming prep {folder.name}` to have it written.")
+        print(f"[FAIL] {folder / (name + '.json')} doesn't exist. In Claude Code, ask for interview prep for {folder.name} to have it written.")
     else:
-        document = _passing(prep_bytes, folder / "prep.json", "guidelines, prepare, revise, learn and questions",
-                            lambda d: check_prep(d, report, profile))
+        document = _passing(prep_bytes, folder / f"{name}.json", "guidelines, prepare, revise, learn and questions",
+                            lambda d: check_prep(d, report, profile, every_gap=stage == "technical"))
     passed = document is not None
     try:  # an old page may no longer match the profile, the fit report or prep.json
-        _publish(out, render_prep(document, state["company"], state["role"]) if passed else None)
-        record_output(folder, "prep", done=passed)
+        _publish(out, render_prep(document, state["company"], state["role"], STAGES[stage]) if passed else None)
+        record_output(folder, name, done=passed)
     except OSError as e:
         return fail(cant("write", e, out))
     if passed:
@@ -432,10 +479,58 @@ def _mock(root: Path, file: str) -> int:
     return 0
 
 
+def _cited_text(root: Path):
+    """The text of the profile entries a list of IDs names, or nothing while the profile can't be read."""
+    from jobfarming.documents.trace import _source_text
+
+    try:
+        profile = load_profile(root)
+    except (ProfileInvalid, OSError):
+        return lambda cites: ""
+    return lambda cites: "\n".join(_source_text(e) for e in (profile.get(i) for i in cites) if e is not None)
+
+
+def _ats(root: Path, target: str) -> int:
+    from jobfarming.documents.ats import PASS_SCORE, check_page, missing_backed
+
+    given = user_path(root, target)
+    folder = None
+    if given.suffix.lower() in (".html", ".htm"):
+        page = given
+    else:
+        try:
+            folder = find_job(root, target)
+        except JobError as e:
+            return fail(f"[FAIL] {e}")
+        edited = sorted(folder.glob("cv-edited*.html"))
+        page = folder / "cv.html" if (folder / "cv.html").exists() else (edited[-1] if edited else folder / "cv.html")
+        if not page.exists():
+            return fail(f"[FAIL] {folder.name} has no rendered CV yet. Write its cv.json and render it, then run this again.")
+    try:
+        html = page.read_text(encoding="utf-8-sig", errors="replace")
+        profile = load_profile(root)
+    except OSError as e:
+        return fail(cant("read", e, page))
+    except ProfileInvalid as e:
+        return fail(f"[FAIL] {e}")
+    email = profile.contact.email if profile.contact else None
+    result = check_page(html, email)
+    print(f"ATS score: {result.score}/100 ({result.grade}) for {page}")
+    for level, why in result.issues:
+        print(f"[{level}] {why}")
+    report = json_object(bytes_if_there(folder / "fit.json")) if folder else None
+    for term in missing_backed(report or {}, result.text, _cited_text(root) if report else lambda cites: ""):
+        print(f"[ADD] {term}: the job asks for it and your profile backs it, but the CV never says it. Name it where its evidence is.")
+    if not result.issues:
+        print("[OK] An ATS will read it as it is meant.")
+    return 0 if result.score >= PASS_SCORE and not any(level == "FAIL" for level, _ in result.issues) else 1
+
+
 COMMANDS = {
+    "ats": lambda root, args: _ats(root, args.target),
     "trace": lambda root, args: _trace(root, args.file),
     "render": lambda root, args: _render(root, args.file),
     "fit": lambda root, args: _fit(root, args.job),
-    "prep": lambda root, args: _prep(root, args.job),
+    "prep": lambda root, args: _prep(root, args.job, args.stage),
     "mock": lambda root, args: _mock(root, args.file),
 }

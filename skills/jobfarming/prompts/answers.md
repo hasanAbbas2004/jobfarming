@@ -24,6 +24,7 @@ Every file in `data/profile/` (stories are often the best source for "describe a
 
 - **Always answer these three:** `Why this company?`, `Why this role?` and `Describe a relevant achievement.` If the user pasted a question that asks the same thing, answer theirs instead.
 - **Every question the user pasted,** in their order after the common ones, copied word for word, with any limit it states ("max 200 words").
+- **The form's own questions.** If the job's link is on Greenhouse and the user hasn't pasted the questions, run `jobfarming form <folder>`: it saves them in `form.json` and prints them. Answer each from there word for word, leaving out what the user fills in themselves (name, email, phone, links, file uploads) and what this section says to leave to them. For a choice, answer with one of its `options` exactly. For any other job system it prints `[FALLBACK]`: ask the user to paste the questions.
 - **Keep what is there.** If `answers.json` exists, keep its questions and answers and add the new ones; rewrite an existing answer only if the user asks. If `answers.txt` says something else than `answers.json`, the user edited it: ask whether to bring their changes into `answers.json` (rendering keeps their version as `answers-edited.txt`).
 
 Leave these out, and tell the user to answer them themselves: questions about health, disability, ethnicity, gender, religion, age, criminal record or anything similar; legal declarations and consent boxes; and any question the profile can't answer (section 6).

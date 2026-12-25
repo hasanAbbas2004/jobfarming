@@ -140,7 +140,7 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
 
 def check_open(url: str, opener: Opener | None = None, now: datetime | None = None,
                was_listed: bool = False) -> Open | Closed | NotSupported | Unreadable:
-    """Whether a saved job is still open, by career-ops' rules: taken down or past its deadline is closed, and so is a job
+    """Whether a saved job is still open: taken down or past its deadline is closed, and so is a job
     its Ashby board no longer lists, if an earlier answer (`was_listed`) found it listed. Never seen listed, it may be
     unlisted but open by its link, or the link may be wrong: no verdict, as is anything else the job system can't answer
     for certain. A job the system still serves is open, even with no description. A posting on a job feed is checked as

@@ -62,9 +62,10 @@ class CoachingCheck:
 PREP_SECTIONS = ("guidelines", "prepare", "revise", "learn", "questions")
 
 
-def check_prep(document: dict, fit_report: dict, profile: Profile) -> list[tuple[str, Result]]:
+def check_prep(document: dict, fit_report: dict, profile: Profile, every_gap: bool = True) -> list[tuple[str, Result]]:
     """Every checked line and every problem in a prep document, as (place in the document, result), in the same form
-    as `check_document`. `fit_report` is the job's, already checked. A document that passes is safe to render."""
+    as `check_document`. `fit_report` is the job's, already checked. A document that passes is safe to render. The
+    technical stage lists `every_gap` of the fit report; another stage may leave them out, but lists only real ones."""
     check = CoachingCheck(profile)
     check.unknown_fields(document, PREP_SECTIONS)
     for section in ("guidelines", "prepare"):
@@ -86,7 +87,7 @@ def check_prep(document: dict, fit_report: dict, profile: Profile) -> list[tuple
         listed.append(gap)
         check.plain(f"{where}.advice", item.get("advice"))
     for gap in dict.fromkeys(to_learn):
-        if gap not in listed and isinstance(document.get("learn"), list):
+        if every_gap and gap not in listed and isinstance(document.get("learn"), list):
             check.fail("learn", gap, f"leaves out a gap of the fit report: `{gap}`. Add it, with advice.")
 
     for where, item in check.items("questions", document.get("questions"), '{"question": ..., "good_answer": [...], "evidence": [...]}', ("question", "good_answer", "evidence")):

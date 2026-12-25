@@ -1101,12 +1101,13 @@ job_boards:
   - {name: We Work Remotely, provider: We_Work_Remotely, enabled: true}
   - {name: RemoteOK, provider: remoteok, enabled: false}
   - {name: HN Who's Hiring, provider: hackernews, enabled: true}
+  - {name: Startup Jobs, provider: startupjobs, enabled: true}
 """
     report = import_career_ops(root, with_search(career_ops, portals=portals), today=TODAY)
 
-    assert report.feeds_tracked == ["Remotive", "We Work Remotely"]
-    assert report.feeds_left == ["HN Who's Hiring"]
-    assert (root / "data" / "feeds.yaml").read_text(encoding="utf-8").endswith("- remotive\n- weworkremotely\n")
+    assert report.feeds_tracked == ["Remotive", "We Work Remotely", "Hacker News"]
+    assert report.feeds_left == ["Startup Jobs"]
+    assert (root / "data" / "feeds.yaml").read_text(encoding="utf-8").endswith("- remotive\n- weworkremotely\n- hackernews\n")
 
     again = import_career_ops(root, career_ops, today=TODAY)
     assert again.feeds_tracked == []

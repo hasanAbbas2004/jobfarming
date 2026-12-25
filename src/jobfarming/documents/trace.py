@@ -389,7 +389,7 @@ def _layout_problems(document: dict) -> list[tuple[str, str]]:
     """Every place where the document isn't laid out the way the renderer prints it, with the fix.
 
     A CV is an optional `headline` line and `sections`, each a `heading` and a list of `items`. A letter is
-    `paragraphs`, a list of lines. Application answers are `answers`, each a `question` and its `answer`, a list of
+    `paragraphs`, a list of lines, and a message may also have a `subject` line. Application answers are `answers`, each a `question` and its `answer`, a list of
     lines. A field by any other name would be dropped from the page without a word."""
     problems: list[tuple[str, str]] = []
 
@@ -408,8 +408,10 @@ def _layout_problems(document: dict) -> list[tuple[str, str]]:
             for key in node if key not in allowed
         )
 
-    if "paragraphs" in document:
-        unknown_fields(document, ("paragraphs",), "")
+    if "paragraphs" in document:  # a cover letter, or a message, which may have a subject line
+        unknown_fields(document, ("subject", "paragraphs") if "subject" in document else ("paragraphs",), "")
+        if "subject" in document and not is_line(document["subject"]):
+            problems.append(("subject", 'must be one line: {"text": ..., "cites": [...]}.'))
         lines(document["paragraphs"], "paragraphs")
         return problems
     if "answers" in document:

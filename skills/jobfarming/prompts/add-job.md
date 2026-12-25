@@ -95,5 +95,9 @@ Run `jobfarming fit data/jobs/<folder>`. For each `[FAIL]`:
 - Any deal-breakers, quoting the job, and any `[WARN]` from step 4.
 - How many requirements have evidence and which are gaps (list the gaps, and say which are skills they list without proof).
 - The path to `fit.html` to read the full report.
+- Any sign the posting may not be a real or open job, as `prompts/apply.md` step 1 lists them, if you saw one.
+- A closing date, if the posting states one (`followups` lists it until they apply).
+- For a job in the UK when the user's `work_authorization` says they need sponsorship: offer to check the employer on the sponsor register (write the company's name as the only line of `data/_company.txt` with the Write tool, then run `jobfarming sponsor --company-file data/_company.txt`: a name from a posting never goes on a command line).
+- The next step: for a Go or a Maybe, offer the whole application pack (`prompts/apply.md`), or just the CV.
 
 jobfarming never applies or sends anything: the user decides what to do next.

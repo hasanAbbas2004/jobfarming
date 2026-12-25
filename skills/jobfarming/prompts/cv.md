@@ -44,10 +44,15 @@ Run `jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of `promp
 
 Run `jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.pdf` and `cv.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
+## 6b. Read it as the hiring manager and as an ATS
+
+- Run `jobfarming ats <folder>`. For each `[ADD]` line (a requirement the profile backs that the CV never names in the job's words), reword a line that already carries that evidence to use the job's wording, then render and check again. Explain any `[FAIL]` or `[WARN]`.
+- Then read the CV as this job's hiring manager would, in the six seconds of a first look: is the most relevant evidence in the top third? Does each bullet say what changed, not just what was done? Is anything vague, repeated or off-target for this role? Fix what you can from the profile (the same rules: no new facts), and tell the user what only they can fix.
+
 ## 7. Hand over
 
 Tell the user, briefly:
-- where the CV is: `data/jobs/<folder>/cv.pdf`, ready to upload, and `cv.html` next to it
+- where the CV is: `data/jobs/<folder>/cv.pdf`, ready to upload, `cv.html` next to it, and `cv.txt`, the same CV as plain text for a form that asks to paste it
 - what was put first for this job, and which title was used if it isn't the role's first
 - any skill on the CV that this job asks for and the fit report marks as a gap: the profile lists it without proof, so they may be asked about it
 - that they should read it before sending: the check covers numbers, dates and names, not ordinary wording

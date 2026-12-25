@@ -153,7 +153,7 @@ def test_an_unknown_feed_names_the_ones_there_are(tmp_path):
     with pytest.raises(FeedError) as e:
         add_feed(tmp_path, "LinkedIn")
 
-    assert "Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads" in str(e.value)
+    assert "Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads, Hacker News" in str(e.value)
     assert not feeds_file(tmp_path).exists()
 
 
@@ -384,3 +384,25 @@ def test_a_feed_posting_labelled_anywhere_whose_text_says_where_it_is_based_is_s
     tyrell = pipeline(tmp_path)[0]
     assert (tyrell["company"], tyrell["filter"], tyrell["reason"]) == (
         "Tyrell", "skipped", "The description says “Remote, Germany”, naming none of your remote regions.")
+
+
+def test_hacker_news_who_is_hiring_reads_the_newest_thread_one_posting_per_top_comment():
+    opener = answering(saved("hn-search.json"), saved("hn-thread.json"))
+
+    board = read_feed("hackernews", opener)
+
+    assert opener.asked == ["https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=10",
+                            "https://hn.algolia.com/api/v1/items/46000000"]
+    assert rows(board) == [
+        ("https://news.ycombinator.com/item?id=46000101", "Globex", "Senior Backend Engineer", "Berlin or REMOTE (EU)"),
+        ("https://news.ycombinator.com/item?id=46000103", "Initech (YC W24)", "Product Manager", "Remote (US)"),
+    ]
+    assert "We build payments in Python." in board.postings[0].description
+
+
+def test_hacker_news_can_be_tracked_by_any_of_its_names(tmp_path):
+    (tmp_path / "data").mkdir()
+    for name in ("Hacker News", "HN who is hiring", "hackernews"):
+        add_feed(tmp_path, name)
+
+    assert (tmp_path / "data" / "feeds.yaml").read_text(encoding="utf-8").count("hackernews") == 1

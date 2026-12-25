@@ -55,6 +55,28 @@ def _item(item: dict) -> str:
     return '<div class="item">\n' + "\n".join(html) + "\n</div>"
 
 
+def render_cv_text(document: dict, contact: Contact | None) -> str:
+    """The CV as plain text, for a form's "paste your resume" box: the same lines in the same order, headings in capitals."""
+    def plain(line) -> str:
+        return str(line.get("text", "") if isinstance(line, dict) else line or "")
+
+    head = [contact.name, *(p for p in (contact.email, contact.phone, contact.location) if p), *(link.url for link in contact.links)] if contact else []
+    blocks = ["\n".join(head)] if head else []
+    if document.get("headline"):
+        blocks.append(plain(document["headline"]))
+    for section in document.get("sections", []):
+        blocks.append(plain(section.get("heading")).upper())
+        for item in section.get("items", []):
+            if set(item) == {"title", "text"}:
+                blocks.append(f"{plain(item['title'])}: {plain(item['text'])}")
+                continue
+            lines = [" | ".join(p for p in (plain(item.get("title")), plain(item.get("dates"))) if p)] if item.get("title") or item.get("dates") else []
+            lines += [plain(item[k]) for k in ("meta", "text") if item.get(k)]
+            lines += [f"- {plain(b)}" for b in item.get("bullets") or []]
+            blocks.append("\n".join(lines))
+    return "\n\n".join(b for b in blocks if b) + "\n"
+
+
 def render_cv(document: dict, contact: Contact | None) -> str:
     """The CV as one HTML page: single column, standard headings, no tables or images."""
     name = escape(contact.name) if contact else "CV"
@@ -74,11 +96,11 @@ def render_cv(document: dict, contact: Contact | None) -> str:
 </head>
 <body>
 <main>
-<header>
+<div class="header">
 <h1>{name}</h1>
 {headline}
 {_contact(contact)}
-</header>
+</div>
 {sections}
 </main>
 </body>
@@ -101,10 +123,10 @@ def render_cover_letter(letter: dict, contact: Contact | None, company: str, rol
 </head>
 <body>
 <main class="letter">
-<header>
+<div class="header">
 <h1>{name}</h1>
 {_contact(contact)}
-</header>
+</div>
 <p class="meta">{escape(role)} at {escape(company)}</p>
 <p>Dear {escape(company)} hiring team,</p>
 {body}
@@ -119,6 +141,13 @@ def render_answers(document: dict) -> str:
     """Application answers as plain text to copy into a form: each question word for word, its answer under it."""
     blocks = ["\n\n".join([item["question"].strip(), *(line["text"] for line in item["answer"])]) for item in document["answers"]]
     return f"\n\n{'-' * 40}\n\n".join(blocks) + "\n"
+
+
+def render_message(document: dict, contact) -> str:
+    """A message as plain text to paste into an email or a message box: its subject, its paragraphs, the user's name."""
+    subject = [f"Subject: {document['subject']['text']}"] if document.get("subject") else []
+    name = [contact.name] if contact is not None and getattr(contact, "name", None) else []
+    return "\n\n".join([*subject, *(line["text"] for line in document["paragraphs"]), *name]) + "\n"
 
 
 PREFERENCE_NAMES = {
@@ -235,7 +264,7 @@ def _coaching_page(name: str, kicker: str, title: str, summary: list[str], secti
 """
 
 
-def render_prep(document: dict, company: str, role: str) -> str:
+def render_prep(document: dict, company: str, role: str, stage: str = "technical stage") -> str:
     """A checked prep document as one HTML page to read in a browser. Lines from the profile are marked; the rest is
     advice nothing was checked against, and the page says so."""
     revise = _cards([f'{_from_profile(i["evidence"])}\n<p><strong>Expect:</strong> {escape(i["expect"])}</p>' for i in document["revise"]])
@@ -246,7 +275,7 @@ def render_prep(document: dict, company: str, role: str) -> str:
         + "".join(f"\n{_from_profile(line)}" for line in q.get("evidence", []))
         for q in document["questions"]
     ])
-    return _coaching_page("Interview prep", "Interview prep: technical stage", f"{escape(role)} at {escape(company)}", [
+    return _coaching_page("Interview prep", f"Interview prep: {escape(stage)}", f"{escape(role)} at {escape(company)}", [
         "Lines marked “From your profile” are about you, but only their numbers, dates and names were checked against it.\n"
         "A claim in ordinary words can still be wrong. Read those lines yourself, and drop any you couldn’t defend.",
         "The rest is general advice that nothing was checked against: look up anything you would repeat as a fact.",

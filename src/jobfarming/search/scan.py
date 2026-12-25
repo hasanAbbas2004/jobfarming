@@ -1,7 +1,6 @@
 """Discovery scan: read the job boards of the companies the user tracks, and list the new postings in the pipeline.
 
-Each board is read through its job system's public API, the way career-ops'
-scanner does (MIT, see THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
+Each board is read through its job system's public API (credits in THIRD_PARTY_NOTICES.md). Nothing becomes a job until the user picks it from the pipeline.
 """
 
 import difflib
@@ -972,16 +971,38 @@ def untracked(link: str) -> str:
     return parts._replace(query="&".join(kept)).geturl()
 
 
-def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
-    """Add postings found elsewhere to the pipeline, leaving out those already in it or saved as jobs. Returns those added."""
+def alert_link(link: str) -> str:
+    """A LinkedIn or Indeed link from a job alert, cut to the posting it names (`linkedin.com/jobs/view/<id>`, Indeed's
+    `viewjob?jk=<id>`): an alert's links carry one-time sign-in tokens that must never be saved. Any other link as given."""
+    try:
+        parts = urlsplit(link)
+    except ValueError:
+        return link
+    host = (parts.hostname or "").lower()
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        job = re.search(r"/jobs/view/(?:[^/?#]*-)?(\d+)", parts.path)
+        return f"https://www.linkedin.com/jobs/view/{job[1]}" if job else link
+    if re.fullmatch(r"(?:[a-z]{2}\.|www\.)?indeed\.[a-z.]+", host):
+        jk = next((value for key, _, value in (piece.partition("=") for piece in parts.query.split("&")) if key == "jk"), "")
+        return f"https://{host}/viewjob?jk={jk}" if re.fullmatch(r"[A-Za-z0-9]+", jk) else link
+    return link
+
+
+def add_to_pipeline(root: Path, postings: list[Found], as_scan: bool = False) -> list[Found]:
+    """Add postings found elsewhere to the pipeline, leaving out those already in it or saved as jobs. `as_scan` also
+    leaves out, as a scan does, a posting with a saved job's company and role and one in data/seen.txt. Returns those added."""
     path = pipeline_file(root)
     pipe = _load_pipeline(path)
     entries = pipe.entries
     seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)} | {posting_key(link) for link in saved_links(root)}
+    saved_names = set()
+    if as_scan:
+        seen |= {posting_key(link) for link in _seen_links(root)}
+        saved_names = {same_job(state["company"], state["role"]) for state in saved_states(root)}
     added = []
     for posting in postings:
         key = posting_key(posting.url)
-        if not key or key in seen:
+        if not key or key in seen or same_job(posting.company, posting.role) in saved_names:
             continue
         seen.add(key)
         posting = replace(posting, url=untracked(posting.url))

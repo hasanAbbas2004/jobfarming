@@ -1,7 +1,7 @@
 [project]
 name = "jobfarming"
 version = "0.1.0"
-description = "Tailored CVs, cover letters and interview prep from one traced career profile, run inside Claude Code."
+description = "A whole job search inside Claude Code, from one traced career profile."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

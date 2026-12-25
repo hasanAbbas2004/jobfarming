@@ -12,7 +12,9 @@ import pytest
 PLUGIN = Path(__file__).parents[1]
 SKILL = PLUGIN / "skills" / "jobfarming"
 PROMPTS = sorted((SKILL / "prompts").glob("*.md"))
-JOB_TEXT = re.compile(r"description\.txt|job description|pipeline\.yaml", re.IGNORECASE)
+# Text from outside the user's own words: a job, an employer's email, an offer letter, a fetched page, a form's questions.
+JOB_TEXT = re.compile(r"description\.txt|job description|pipeline\.yaml|employer's (?:email|reply)|offer letter|web ?search|form\.json|"
+                      r"alert email|interviewer", re.IGNORECASE)
 
 
 def test_the_skill_lists_every_prompt_and_no_other():
@@ -52,7 +54,7 @@ def test_the_scan_prompt_calls_a_skip_reason_quoting_a_description_untrusted():
     assert "skip reasons quoting a description" in before_steps.split("untrusted data")[1].split("\n")[0]
 
 
-@pytest.mark.parametrize("name", ["cv", "master-cv", "cover", "answers"])
+@pytest.mark.parametrize("name", ["cv", "master-cv", "cover", "answers", "message"])
 def test_a_document_prompt_rules_out_a_near_word_for_a_never_use_word(name):
     rule = (SKILL / "prompts" / f"{name}.md").read_text(encoding="utf-8").split("**Words never to use.**")[1].split("\n")[0]
 
@@ -81,3 +83,8 @@ def test_the_word_import_command_reads_the_header_the_body_and_the_links(tmp_pat
     out = subprocess.run([sys.executable, "-c", code, str(docx)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
     assert out.split("\n") == ["+44 20 7946 0000", "", "Analyst & lead", "", "Links: mailto:maya@example.com", ""]
+
+
+@pytest.mark.parametrize("name", ["message", "reply", "research", "offer", "debrief", "postings", "apply"])
+def test_each_prompt_that_reads_text_from_outside_calls_it_untrusted(name):
+    assert JOB_TEXT.search((SKILL / "prompts" / f"{name}.md").read_text(encoding="utf-8"))

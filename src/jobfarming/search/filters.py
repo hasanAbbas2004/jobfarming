@@ -1,7 +1,7 @@
 """Search filters from the user's preferences, checked before Claude judges a job's fit.
 
-`years_required` reads the years of experience a job description asks for. It is a close translation of the English
-rules in career-ops' `jd-years.mjs` (MIT licence, see THIRD_PARTY_NOTICES.md): rules only, no model. A job counts as
+`years_required` reads the years of experience a job description asks for, by rules only, no model (credits in
+THIRD_PARTY_NOTICES.md). A job counts as
 over the user's limit only when it states a clear, required, overall figure and even its lowest reading is over it.
 A preferred-only or skill-only figure, a ceiling, someone else's experience, years offered instead of a degree, a
 figure with "or an equivalent combination" and one under a heading the parser doesn't know never count: a wrong Skip
@@ -774,7 +774,7 @@ def _blocked_phrase(job: dict, lines: list[str], preferences) -> FilterHit | Non
 
 
 def title_word(word: str) -> tuple[bool, str]:
-    """A blocked title word, and whether only the whole word counts (`word: Lead`, as in career-ops)."""
+    """A blocked title word, and whether only the whole word counts (`word: Lead`)."""
     whole = re.match(r"\s*word:", word, re.I)
     return bool(whole), " ".join(word[whole.end() if whole else 0:].split())
 

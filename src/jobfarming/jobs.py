@@ -119,6 +119,17 @@ def saved_states(root: Path) -> list[dict]:
     return states
 
 
+def saved_jobs(root: Path) -> list[tuple[Path, dict]]:
+    """The folder and state of every saved job whose state file can be read, by folder name (`jobs` lists the others)."""
+    found = []
+    for path in _state_files(root):
+        try:
+            found.append((path.parent, load_job(path.parent)))
+        except JobError:
+            continue
+    return found
+
+
 def link_index(root: Path) -> dict:
     """Each posting the saved jobs' links name (see posting_key), with the folder of the first job that names it: what
     find_by_link would find, for `add_job` to keep up to date while it saves many jobs."""

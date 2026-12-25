@@ -185,3 +185,13 @@ def test_a_himalayas_answer_naming_the_posting_only_by_its_application_link_is_o
     opener = answering(200, (FEEDS / "himalayas-posting-by-application-link.json").read_bytes())
 
     assert isinstance(check_open("https://himalayas.app/companies/hooli/jobs/backend-engineer", opener=opener), Open)
+
+
+def test_a_hacker_news_posting_is_not_checked_since_a_comment_says_nothing_about_the_job_still_being_open():
+    opener = answering(200, b"{}")
+
+    result = check_open("https://news.ycombinator.com/item?id=42000001", opener=opener)
+
+    assert isinstance(result, Unreadable)
+    assert "Hacker News" in result.reason and "comment" in result.reason and "by hand" in result.reason
+    assert opener.asked == []

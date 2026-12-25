@@ -1,8 +1,8 @@
 """The job systems jobfarming reads: for each, how its links look, which public API serves them, and how to read the answers.
 
 Each system is one `JobSystem`: everything that differs between systems lives in its class, and `fetch` holds what is the same
-for all of them. URL patterns, endpoints, text extraction and the rules for what counts as closed follow career-ops (MIT, see
-THIRD_PARTY_NOTICES.md).
+for all of them. Credits for the URL patterns, endpoints and closed-posting rules are in
+THIRD_PARTY_NOTICES.md.
 """
 
 import email.utils
@@ -504,7 +504,7 @@ class SmartRecruiters(JobSystem):
         return f"{at.api_url}?limit=100&offset={offset}", None
 
     def refused(self, status, body):
-        if status in (400, 404, 410):  # by career-ops' rules, not proof that the posting is closed
+        if status in (400, 404, 410):  # not proof that the posting is closed
             return Unreadable("SmartRecruiters' API doesn't have this posting: it may have been taken down, or the link is wrong.")
         return None
 

@@ -46,7 +46,9 @@ class Feed:
     complete: bool = False  # one answer lists every posting it has: one missing from it was taken down
     lookup: Callable[[str], str | None] | None = None  # the API address of one posting, from its link's path
     holds: Callable[[object, str], bool] = lambda data, link: False  # whether a lookup's answer is that posting (link): open
-    not_checked: str | None = None  # why check-open doesn't ask it about a posting
+    not_checked: str | None = None  # why check-open doesn't ask it about a posting, nor add-job read one from it
+    open_unknown: str | None = None  # why check-open can't tell from it whether a posting is open (add-job still reads the page)
+    aliases: tuple[str, ...] = ()  # other names the user may call it by
 
 
 def _jobicy_lookup(path: str) -> str | None:
@@ -109,6 +111,36 @@ def _workingnomads(data) -> list[Item]:
     return [Item(j.get("url"), j.get("company_name"), j.get("title"), j.get("location"), j.get("description")) for j in data]
 
 
+HN_SEARCH = "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=10"
+
+
+def _hn_next(data) -> str | None:
+    """From the whoishiring account's newest stories, the newest "Who is hiring?" thread; nothing after the thread."""
+    hits = data.get("hits") if isinstance(data, dict) else None
+    if not isinstance(hits, list):
+        return None
+    thread = next((h for h in hits if isinstance(h, dict) and str(h.get("title", "")).lower().startswith("ask hn: who is hiring")), None)
+    found = str(thread.get("objectID", "")) if thread else ""
+    return f"https://hn.algolia.com/api/v1/items/{found}" if found.isdigit() else None
+
+
+def _hackernews(data) -> list[Item]:
+    """Each top comment of the thread that opens with the usual `Company | Role | Location | ...` line (replies and
+    other comments are not postings)."""
+    if not isinstance(data, dict) or "children" not in data:
+        return []  # the search for the thread
+    items = []
+    for c in data["children"]:
+        if not isinstance(c, dict) or not isinstance(c.get("text"), str):
+            continue
+        first = re.split(r"<p>|\n", c["text"], maxsplit=1)[0]
+        parts = [p.strip() for p in html_to_text(first).split("|")]
+        if len(parts) < 3 or not parts[0] or not parts[1]:
+            continue
+        items.append(Item(f"https://news.ycombinator.com/item?id={c.get('id')}", parts[0], parts[1], parts[2], c["text"]))
+    return items
+
+
 FEEDS: dict[str, Feed] = {
     "remotive": Feed("Remotive", "https://remotive.com", "remotive.com", "https://remotive.com/api/remote-jobs", _remotive,
                      complete=True,  # "all active remote job listings", its API says; the others list a window or their newest
@@ -122,6 +154,10 @@ FEEDS: dict[str, Feed] = {
                            "https://weworkremotely.com/remote-jobs.rss", _weworkremotely, rss=True),
     "workingnomads": Feed("Working Nomads", "https://www.workingnomads.com", "workingnomads.com",
                           "https://www.workingnomads.com/api/exposed_jobs/", _workingnomads),
+    "hackernews": Feed("Hacker News", "https://news.ycombinator.com", "news.ycombinator.com", HN_SEARCH, _hackernews, _hn_next,
+                       open_unknown="A Hacker News posting is a comment in a monthly thread, which says nothing about whether the "
+                                   "job is still open",
+                       aliases=("hn", "hnwhoishiring", "whoishiring", "askhnwhoishiring", "hackernewswhoishiring", "ycombinator")),
 }
 MAX_PAGES = 5  # of a feed that comes in pages: its newest postings, since it may list a hundred thousand
 
@@ -129,7 +165,7 @@ MAX_PAGES = 5  # of a feed that comes in pages: its newest postings, since it ma
 def feed_id(name: str) -> str | None:
     """The feed a name means, in any spelling: `We Work Remotely`, `weworkremotely`, `REMOTIVE`."""
     key = re.sub(r"[^a-z0-9]", "", str(name).lower())
-    return next((fid for fid, feed in FEEDS.items() if key in (fid, re.sub(r"[^a-z0-9]", "", feed.name.lower()))), None)
+    return next((fid for fid, feed in FEEDS.items() if key in (fid, re.sub(r"[^a-z0-9]", "", feed.name.lower()), *feed.aliases)), None)
 
 
 def feed_names() -> str:
@@ -271,8 +307,8 @@ def check_posting(url: str, opener: Opener) -> Open | Closed | Unreadable | None
     if feed is None:
         return None
     link, name = _link(feed, url), feed.name
-    if feed.not_checked:
-        return Unreadable(f"{feed.not_checked}. {CHECK_BY_HAND}")
+    if feed.not_checked or feed.open_unknown:
+        return Unreadable(f"{feed.not_checked or feed.open_unknown}. {CHECK_BY_HAND}")
     if feed.lookup:
         address = feed.lookup(urlsplit(link).path)
         if address is None:

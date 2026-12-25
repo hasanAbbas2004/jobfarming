@@ -6,6 +6,7 @@ from pathlib import Path
 from jobfarming.basics import NAMES_EXAMPLE, NO_JOBS
 from jobfarming.documents.commands import document_notes, has_documents
 from jobfarming.jobs import (
+    STATUSES,
     JobError,
     add_job,
     find_by_link,
@@ -133,6 +134,7 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
             return fail(cant("read", e, note_file))
     try:
         folder = find_job(root, job)
+        before = load_job(folder).get("status")
         name, changed = set_status(folder, status, note)
         state = load_job(folder)
     except JobError as e:
@@ -145,6 +147,18 @@ def _status(root: Path, job: str, status: str, note: str | None, note_file: str 
               f"{f', since {since}' if since else ''}; nothing was changed.")
         return 0
     print(f"[OK] {state['company']}, {state['role']}: {name} on {date.today().isoformat()}.")
+    stages = STATUSES[:STATUSES.index("Hired") + 1]  # in order; Rejected and Discarded can follow any of them
+    if before in stages and name in stages and stages.index(name) < stages.index(before):
+        print(f"[NOTE] It was at {before}, a later stage than {name}. If that was a slip, run `status {folder.name} {before}`.")
+    if name == "Applied":
+        from jobfarming.followups import keep_sent
+
+        try:
+            out, copied = keep_sent(folder)
+        except OSError as e:
+            return fail(cant("copy what was sent into", e, folder / "sent"))
+        if copied:
+            print(f"[KEPT] A copy of what you sent is in {out}: {', '.join(copied)}.")
     return 0
 
 

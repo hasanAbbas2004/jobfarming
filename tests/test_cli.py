@@ -538,7 +538,7 @@ def test_check_open_notes_an_open_and_then_a_closed_posting_in_the_state_file(tm
 @pytest.mark.parametrize("url, expected", [
     ("https://www.linkedin.com/jobs/view/123", "[UNKNOWN] This link isn't on a job system or job feed jobfarming reads: it reads Greenhouse, Ashby, Lever, "
                                                "Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem posting links, and postings "
-                                               "on the job feeds Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads. "
+                                               "on the job feeds Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads, Hacker News. "
                                                "Open the link to check by hand. Nothing was changed.\n"),
     (None, "[UNKNOWN] This job was saved without a link. Open the job's page to check by hand, or add its link: run add-job again with --link. Nothing was changed.\n"),
 ])
@@ -1659,7 +1659,7 @@ def test_a_cv_or_pdf_the_user_changed_is_kept_when_it_is_rendered_again(tmp_path
     assert (folder / "cv-edited.html").read_text(encoding="utf-8") == "a sentence of my own"
 
     assert main(["render", str(folder / "cv.json")]) == 0  # not changed since: nothing to keep
-    assert sorted(f.name for f in folder.glob("cv*")) == ["cv-edited.html", "cv-edited.pdf", "cv.html", "cv.json", "cv.pdf"]
+    assert sorted(f.name for f in folder.glob("cv*")) == ["cv-edited.html", "cv-edited.pdf", "cv.html", "cv.json", "cv.pdf", "cv.txt"]
 
 
 def locked(file):
@@ -2732,3 +2732,30 @@ def test_jobs_notes_nothing_for_a_cv_written_with_a_byte_order_mark_that_passes(
     assert main(["jobs"]) == 0
     assert notes_of(capsys) == []
 
+
+
+def test_a_cv_also_comes_out_as_plain_text_for_a_forms_text_box(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\nemail: maya@example.com\n")
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+
+    assert main(["render", str(folder / "cv.json")]) == 0
+    text = (folder / "cv.txt").read_text(encoding="utf-8")
+    assert text.startswith("Maya Lin\nmaya@example.com\n\nSKILLS\n\nPython")
+    (folder / "cv.json").write_text(json.dumps({"sections": [{"heading": "Skills", "items": [{"text": {"text": "I led 12 engineers.", "cites": ["python"]}}]}]}), encoding="utf-8")
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert not (folder / "cv.txt").exists()
+
+
+def test_a_cv_whose_text_copy_cant_be_written_leaves_no_old_pdf_to_send(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n")
+    folder = add_globex(root)
+    (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
+    assert main(["render", str(folder / "cv.json")]) == 0
+    (folder / ".cv.txt.rendered").unlink()
+    (folder / ".cv.txt.rendered").mkdir()  # the last text copy can't be read back, so the new one can't be written
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 1
+    assert not (folder / "cv.pdf").exists()
+    assert "cv.txt" in capsys.readouterr().out

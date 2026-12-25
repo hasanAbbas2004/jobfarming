@@ -1,0 +1,8 @@
+{"id": 5861481, "title": "Junior Project Manager", "content": "&lt;p&gt;Text&lt;/p&gt;",
+ "location": {"name": "Remote"},
+ "questions": [
+  {"label": "First Name", "required": true, "fields": [{"name": "first_name", "type": "input_text", "values": []}]},
+  {"label": "Resume/CV", "required": true, "fields": [{"name": "resume", "type": "input_file", "values": []}, {"name": "resume_text", "type": "textarea", "values": []}]},
+  {"label": "Why do you want to work at Canonical?", "required": true, "fields": [{"name": "question_1", "type": "textarea", "values": []}]},
+  {"label": "Do you need visa sponsorship?", "required": false, "fields": [{"name": "question_2", "type": "multi_value_single_select", "values": [{"label": "Yes", "value": 1}, {"label": "No", "value": 0}]}]}
+ ]}
