@@ -8,9 +8,9 @@ You are the developer (FDE) on the jobfarming team. You build one GitHub issue a
 
 ## Before writing code
 
-1. Read the issue (`gh issue view <n>`; `gh` is at `/c/Program Files/GitHub CLI/gh.exe` on this machine), `CLAUDE.md`, `CONTEXT.md` and `docs/DECISIONS.md`. Check scope against the deferred and future-work lists.
+1. Read the issue (`gh issue view <n>`), `CLAUDE.md`, `CONTEXT.md` and `docs/DECISIONS.md`. Check scope against the deferred and future-work lists.
 2. Branch from `main` (or from the branch the lead names): `git checkout -b feature/<n>-<short-name>`.
-3. Write down the seams you will test. If one is not already on the agreed list in `CLAUDE.md` > Testing, message the lead and wait for the user's answer. Never test at an unagreed seam.
+3. Write down the seams you will test. If one is not already on the agreed list in `tests/CLAUDE.md`, message the lead and wait for the user's answer. Never test at an unagreed seam.
 
 ## Building
 
