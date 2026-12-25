@@ -10,7 +10,7 @@ As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/`, get it a ch
 
 ## 2. Check the profile
 
-Run `uv run jobfarming validate`. If it reports problems, show them and stop.
+Run `jobfarming validate`. If it reports problems, show them and stop.
 
 ## 3. Read
 
@@ -44,11 +44,11 @@ Replace any `cover.json` already there.
 
 ## 5. Check, rewrite, remove
 
-Run `uv run jobfarming trace data/jobs/<folder>/cover.json` and follow section 5 of `prompts/master-cv.md`, recording removed facts in `cover-needs-your-input.txt` in the job's folder (delete an old one if nothing was removed). A paragraph that still fails after 2 rewrites: drop only the failing facts from it, keep the rest of the paragraph, and record each dropped fact in `cover-needs-your-input.txt`.
+Run `jobfarming trace data/jobs/<folder>/cover.json` and follow section 5 of `prompts/master-cv.md`, recording removed facts in `cover-needs-your-input.txt` in the job's folder (delete an old one if nothing was removed). A paragraph that still fails after 2 rewrites: drop only the failing facts from it, keep the rest of the paragraph, and record each dropped fact in `cover-needs-your-input.txt`.
 
 ## 6. Render
 
-Run `uv run jobfarming render data/jobs/<folder>/cover.json`. It writes `cover.pdf` and `cover.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
+Run `jobfarming render data/jobs/<folder>/cover.json`. It writes `cover.pdf` and `cover.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
 ## 7. Hand over
 

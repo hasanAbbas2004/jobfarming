@@ -7,12 +7,12 @@ Write a CV for one saved job from the user's profile, check every line against t
 ## 1. Pick the job
 
 - The user names a job (`/jobfarming cv globex`, "a CV for the Globex role"). Find its folder in `data/jobs/`. If several match or none is named, list the folders and ask.
-- If the job has no checked fit report yet (`fit-report` isn't in its `state.yaml` `outputs`), get one first, then come back here: if its folder has a `fit.json`, run `uv run jobfarming fit data/jobs/<folder>` and fix it as in `prompts/add-job.md` step 6; if not, write it from `prompts/add-job.md` step 3.
+- If the job has no checked fit report yet (`fit-report` isn't in its `state.yaml` `outputs`), get one first, then come back here: if its folder has a `fit.json`, run `jobfarming fit data/jobs/<folder>` and fix it as in `prompts/add-job.md` step 6; if not, write it from `prompts/add-job.md` step 3.
 - If the fit report's verdict is Skip, tell the user why and ask whether to go ahead anyway. Ask once for each job: a yes given for another document of this job, or an application already sent, covers this one too.
 
 ## 2. Check the profile
 
-Run `uv run jobfarming validate`. If it reports problems, show them and stop.
+Run `jobfarming validate`. If it reports problems, show them and stop.
 
 ## 3. Read
 
@@ -38,11 +38,11 @@ Replace any `cv.json` already there: regenerating overwrites the previous versio
 
 ## 5. Check, rewrite, remove
 
-Run `uv run jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of `prompts/master-cv.md`, writing `cv-needs-your-input.txt` in the job's folder instead of `needs-your-input.txt` (delete an old one if nothing was removed).
+Run `jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of `prompts/master-cv.md`, writing `cv-needs-your-input.txt` in the job's folder instead of `needs-your-input.txt` (delete an old one if nothing was removed).
 
 ## 6. Render
 
-Run `uv run jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.pdf` and `cv.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
+Run `jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.pdf` and `cv.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
 ## 7. Hand over
 

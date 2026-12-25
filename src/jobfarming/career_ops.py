@@ -316,7 +316,7 @@ def _already_saved(job, status: str) -> tuple[str, bool]:
     if here == status:
         return reason, True
     here = f"is {here} here" if here else "has no status here"
-    return f"{reason}, which {here} but is {status} in career-ops: run `uv run jobfarming status {job.slug} {status}` to match", False
+    return f"{reason}, which {here} but is {status} in career-ops: run `jobfarming status {job.slug} {status}` to match", False
 
 
 @dataclass(frozen=True)
@@ -423,7 +423,7 @@ def import_career_ops(root: Path, path: Path, today: date | None = None, opener:
             same = f"the same job as row {imported_rows[job.slug]} ({why}), imported as {job.slug}"
             report.skipped.append(Skipped(num, row["company"], row["role"], same if saved.get("status") == status
                                           else f"{same}. It is {status} in this row: if that is where it stands now, run "
-                                               f"`uv run jobfarming status {job.slug} {status}`"))
+                                               f"`jobfarming status {job.slug} {status}`"))
             continue
         if not job.created:
             if score is not None:  # a job imported before scores were kept gains its own
@@ -594,7 +594,7 @@ class _BoardReader:
         board = read_board(link, patient(self.opener or open_board, wait), whole=False)
         if isinstance(board, BoardFailure):  # its fix for a board already tracked doesn't apply: this one isn't
             message, cut, _ = board.message.partition(" If it's a board you track")
-            return message.replace("use that link.", "track it with `uv run jobfarming add-company <that link>`.") if cut else message
+            return message.replace("use that link.", "track it with `jobfarming add-company <that link>`.") if cut else message
         if not board.count and system.empty_is_unknown:
             return (f"{system.name} lists no jobs for `{board.name}`, and answers the same for a company it doesn't have. Check the "
                     "name in the link; if it is right, track the company once it has a job open.")
@@ -666,7 +666,7 @@ def _companies(entries, report: ImportReport) -> list[tuple[str, str]]:
             wanted.append((name, link))
         elif link:
             report.companies_left.append((name, f"its link, {link}, doesn't name a company's board: track it with "
-                                                "`uv run jobfarming add-company <board link>`"))
+                                                "`jobfarming add-company <board link>`"))
         elif links:
             host = urlsplit(links[0]).hostname or links[0]
             report.companies_unreadable.append((name, host))
@@ -779,7 +779,7 @@ def _inbox(text: str | None, root: Path, today: date, report: ImportReport) -> l
         preferences = load_profile(root).preferences
     except ProfileInvalid:
         report.notes.append("The profile has problems, so the postings in career-ops' inbox weren't checked or brought over: run "
-                            "`uv run jobfarming validate`, fix them, then import again.")
+                            "`jobfarming validate`, fix them, then import again.")
         return []
     postings = []
     for found in waiting:
@@ -894,7 +894,7 @@ def _import_career_ops(root: Path, path: str) -> int:
             print(f"[NOTE] {name} has no posting text: paste it into data/jobs/{job.slug}/description.txt before its fit report.")
         if job.unknown_status:
             print(f"[NOTE] {name} was `{one_line(job.unknown_status)}` in career-ops, which jobfarming has no status for, so it "
-                  f"is {job.status}: set it with `uv run jobfarming status {job.slug} <status>`.")
+                  f"is {job.status}: set it with `jobfarming status {job.slug} <status>`.")
     for row in report.skipped:
         if not row.plain:
             print(f"[SKIP] Row {one_line(row.row)}, {one_line(row.company)}: {one_line(row.role)}: {one_line(row.reason)}")
@@ -946,10 +946,10 @@ def _print_search(report) -> None:
     if tracked:
         names = ", ".join(one_line(name) for name in tracked)
         print(f"[TRACK] Now tracking {plural(len(tracked), 'company', 'companies')} career-ops scans: {names}. "
-              "`uv run jobfarming scan` reads their boards.")
+              "`jobfarming scan` reads their boards.")
     if report.feeds_tracked:
         n, names = len(report.feeds_tracked), ", ".join(report.feeds_tracked)
-        print(f"[TRACK] Now reading {plural(n, 'job feed')} career-ops reads: {names}. `uv run jobfarming scan` reads "
+        print(f"[TRACK] Now reading {plural(n, 'job feed')} career-ops reads: {names}. `jobfarming scan` reads "
               f"{verb(n, 'it', 'them')} after the boards.")
     for name, why in report.companies_left:
         print(f"[LEFT] {one_line(name)}: {one_line(why)}")

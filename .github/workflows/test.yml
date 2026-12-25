@@ -17,6 +17,6 @@ jobs:
       - name: Lint
         run: uv run ruff check
       - name: Setup and health check on a fresh checkout (downloads the Chromium the PDF tests use)
-        run: uv run jobfarming setup
+        run: uv run python -m jobfarming setup
       - name: Run tests
         run: uv run pytest -q

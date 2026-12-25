@@ -253,7 +253,7 @@ class AlreadyThere(ValueError):
 
 def problems_found(n: int) -> str:
     """The one wording for a profile with problems, with its fix."""
-    return f"The profile has {n} problem(s). Run `uv run jobfarming validate` to see them."
+    return f"The profile has {n} problem(s). Run `jobfarming validate` to see them."
 
 
 class ProfileInvalid(Exception):

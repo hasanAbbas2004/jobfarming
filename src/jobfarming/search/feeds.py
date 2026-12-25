@@ -304,8 +304,8 @@ def check_posting(url: str, opener: Opener) -> Open | Closed | Unreadable | None
 
 # Tracking feeds: data/feeds.yaml, a list of feed names.
 
-FEEDS_HEADER = ("Job feeds `uv run jobfarming scan` reads after the companies' boards: sites that list postings from many companies. "
-                "Add one with `uv run jobfarming add-feed <name>`; to stop reading one, delete its line.")
+FEEDS_HEADER = ("Job feeds `jobfarming scan` reads after the companies' boards: sites that list postings from many companies. "
+                "Add one with `jobfarming add-feed <name>`; to stop reading one, delete its line.")
 
 
 def feeds_file(root: Path) -> Path:

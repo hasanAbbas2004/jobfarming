@@ -1,6 +1,6 @@
 # Profile format
 
-Your profile lives in `data/profile/`, one YAML file per section. Every file is optional: add sections as you go. After editing by hand, run `uv run jobfarming validate`, which lists every problem with its file and entry.
+Your profile lives in `data/profile/`, one YAML file per section. Every file is optional: add sections as you go. After editing by hand, ask Claude to check it (`/jobfarming validate`), which lists every problem with its file and entry.
 
 ## IDs
 
@@ -10,7 +10,7 @@ Every entry has an `id`. Outputs cite IDs to show where each fact came from, so:
 - make each ID unique across the whole profile, not just its file
 - don't change an ID once you've generated outputs that cite it
 
-`data/profile/source/cv.txt` holds the text of the CV you imported (a later import adds `cv-2.txt`, and so on). `uv run jobfarming check-import` lists every number, date, name and address in your profile that isn't in any of those files: useful right after an import to catch anything copied wrong. Preferences and stories aren't checked, because you write them yourself. Facts you add yourself to other sections will show up too, and that's fine.
+`data/profile/source/cv.txt` holds the text of the CV you imported (a later import adds `cv-2.txt`, and so on). `/jobfarming check-import` lists every number, date, name and address in your profile that isn't in any of those files: useful right after an import to catch anything copied wrong. Preferences and stories aren't checked, because you write them yourself. Facts you add yourself to other sections will show up too, and that's fine.
 
 What it can't catch: a wrong ordinary lowercase word (only numbers, dates, names and addresses are compared), and a date that is in the CV but given to the wrong role. For a PDF, the saved text is Claude's own reading of it, so a misreading would be in both.
 

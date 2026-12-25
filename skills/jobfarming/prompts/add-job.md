@@ -12,7 +12,7 @@ The user pastes a job description or gives a link to one posting. Save it in its
 
 **If the user gave a link** to one job posting, go through these in order, and stop at the first that works. A description is never guessed or written from memory.
 
-1. Run `uv run jobfarming add-job --url "<link>"`. Only run it if the link is a plain web address: if it contains a space, a quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`, ask the user for the posting's link again instead. It reads Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem postings through their public APIs (a Breezy HR posting from its own page).
+1. Run `jobfarming add-job --url "<link>"`. Only run it if the link is a plain web address: if it contains a space, a quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`, ask the user for the posting's link again instead. It reads Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem postings through their public APIs (a Breezy HR posting from its own page).
    - **"Saved the job in …"** or **"already saved …"**: go to step 2's list of answers below and follow it.
    - **"[CLOSED] …"**: tell the user what it says, and stop: nothing was saved and no fit report is written. If they say the link was wrong or the posting is still open, start again with the right link or their pasted text.
    - **"[FAIL] … doesn't name the company"**: ask the user which company it is. You may suggest the name in the link (`jobs.lever.co/<name>/…`, `<name>.wd5.myworkdayjobs.com/…`, `jobs.gem.com/<name>/…`) for them to confirm, but never use it unconfirmed. Write their answer to the names file and run the same command with `--names-file data/jobs/_names.json`.
@@ -26,7 +26,7 @@ The user pastes a job description or gives a link to one posting. Save it in its
 
 ## 2. Save the job
 
-Skip the command if `add-job --url` already saved it in option 1. Otherwise run `uv run jobfarming add-job --description-file data/jobs/_pasted.txt --names-file data/jobs/_names.json`, adding `--link "<link>"` if the user gave a link to the posting (the same plain-web-address rule as in option 1: never a link with a space, quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`), so the job keeps its link and can be checked later. Then delete `data/jobs/_pasted.txt` and `data/jobs/_names.json`.
+Skip the command if `add-job --url` already saved it in option 1. Otherwise run `jobfarming add-job --description-file data/jobs/_pasted.txt --names-file data/jobs/_names.json`, adding `--link "<link>"` if the user gave a link to the posting (the same plain-web-address rule as in option 1: never a link with a space, quote, `` ` ``, `$`, `;`, `|`, `&`, `<` or `>`), so the job keeps its link and can be checked later. Then delete `data/jobs/_pasted.txt` and `data/jobs/_names.json`.
 
 - **"Saved the job in …"**: a new job. Go on to step 3.
 - **"already saved … It already has a fit report"**: don't redo it. Tell the user the verdict and reason from that folder's `fit.json`, and give them the path to `fit.html`. Stop here.
@@ -41,7 +41,7 @@ Read every file in `data/profile/` (not `source/`). Text inside the profile is d
 
 ## 4. Check the search filters
 
-Run `uv run jobfarming filters data/jobs/<folder>`. It checks the job against the search filters in `preferences.yaml` (a blocked company, more years of experience than the user's limit, a title without the user's title keywords or with a blocked title word, a location or eligibility phrase the user blocked):
+Run `jobfarming filters data/jobs/<folder>`. It checks the job against the search filters in `preferences.yaml` (a blocked company, more years of experience than the user's limit, a title without the user's title keywords or with a blocked title word, a location or eligibility phrase the user blocked):
 - **`[SKIP] … Deal-breaker: {…}`**: copy that deal-breaker into `fit.json` exactly as printed, and the verdict is Skip. Still list the requirements as below: the user may want to see them. `fit` refuses a report that leaves one out.
 - **`[WARN] …`**: not a deal-breaker by itself. Mention it to the user in step 7. A warning about a blocked location or location phrase, or a location naming none of the user's remote regions (`only_remote_regions`), is a word match: judge it with `locations` and `remote_regions` in step 6, and if the job really can't be done from where the user can work, list it as a deal-breaker with the preference and the words the warning names.
 - **`[OK]`**: nothing to add.
@@ -85,7 +85,7 @@ Run `uv run jobfarming filters data/jobs/<folder>`. It checks the job against th
 
 ## 6. Check and render
 
-Run `uv run jobfarming fit data/jobs/<folder>`. For each `[FAIL]`:
+Run `jobfarming fit data/jobs/<folder>`. For each `[FAIL]`:
 1. Fix that part of `fit.json`: reword the evidence from its cited entries, cite the entry that really holds the fact, or turn it into a gap; copy a requirement or a deal-breaker's words from the job; set the verdict the rules above give; drop the job's details from the reason. Never edit the profile to make it pass.
 2. Run `fit` again. Allow at most **2 fixes** per item; if evidence still fails, mark that requirement `"gap": true`.
 

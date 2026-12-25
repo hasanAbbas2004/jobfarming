@@ -28,7 +28,7 @@ def test_a_started_case_is_a_working_copy_with_a_valid_profile(tmp_path, case):
 
     assert code == 0, out
     assert validate(folder) == []
-    assert (folder / ".claude" / "skills" / "jobfarming" / "SKILL.md").is_file()
+    assert (folder / "skills" / "jobfarming" / "SKILL.md").is_file()
     assert not (folder / "data" / "jobs").exists() or not any(p.is_dir() for p in (folder / "data" / "jobs").iterdir())
 
     code, out = run("start", case, "--folder", folder)

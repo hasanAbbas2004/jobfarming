@@ -103,10 +103,11 @@ def _data_area(root: Path) -> Check:
         return Check(
             "data area", False, f"`{data}` exists but is not a folder. Move or rename it, then run setup."
         )
-    return Check("data area", False, "Run `uv run jobfarming setup` to create it.")
+    return Check("data area", False, "Run setup (`jobfarming setup`) to create it.")
 
 
 def _report(root: Path) -> int:
+    print(f"Your files: {root}")  # the skill writes its scratch files here, so it must learn the folder first
     checks = health_check(root)
     for c in checks:
         line = f"[ok]   {c.name}" if c.ok else f"[FAIL] {c.name}: {c.fix}"
@@ -126,7 +127,7 @@ def _setup(root: Path) -> int:
         return 1
     print(f"Data area ready at {root / 'data'}", flush=True)  # before the download's own output
     if not pdf.install_chromium():
-        print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again.")
+        print("[NOTE] Chromium could not be downloaded. Check your internet connection, then run `jobfarming setup` again.")
     return _report(root)
 
 

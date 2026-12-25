@@ -203,7 +203,7 @@ def test_a_job_the_user_already_saved_keeps_its_own_files_as_they_are(root, care
 
     assert [(job.row, job.reason) for job in report.skipped] == [(
         "1", "already saved as acme-backend-engineer, which has no status here but is Applied in career-ops: "
-             "run `uv run jobfarming status acme-backend-engineer Applied` to match")]
+             "run `jobfarming status acme-backend-engineer Applied` to match")]
     after = {path: data for path, data in snapshot(root).items() if "acme" in path.parent.name}
     link = f"url: https://job-boards.greenhouse.io/acme/jobs/1001{os.linesep}career_ops_score: 4.2{os.linesep}".encode()  # it had
     # neither: the only change to it
@@ -224,7 +224,7 @@ def test_a_job_saved_from_the_same_posting_under_other_names_counts_as_already_s
 
     report = import_career_ops(root, career_ops, today=TODAY)
 
-    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `uv run jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
+    assert [(job.row, job.reason) for job in report.skipped] == [("1", "already saved as acme-corp-senior-backend-engineer, which has no status here but is Applied in career-ops: run `jobfarming status acme-corp-senior-backend-engineer Applied` to match")]
     assert not (jobs_folder(root) / "acme-backend-engineer").exists()
 
 
@@ -528,7 +528,7 @@ def test_a_job_saved_with_another_status_says_how_to_match_career_ops(root, care
 
     assert [row.reason for row in report.skipped] == [
         "already saved as globex-data-engineer, which is Applied here but is Discarded in career-ops: "
-        "run `uv run jobfarming status globex-data-engineer Discarded` to match"]
+        "run `jobfarming status globex-data-engineer Discarded` to match"]
 
 
 def test_log_lines_with_a_status_career_ops_doesnt_have_are_left_out_before_its_undo_and_corrections(root, career_ops):
@@ -574,7 +574,7 @@ def test_a_job_the_tracker_lists_twice_is_imported_once_and_the_second_row_says_
 
     assert [(row.row, row.reason) for row in report.skipped] == [(
         "7", "the same job as row 1 (the same company and role), imported as acme-backend-engineer. It is Interview in "
-             "this row: if that is where it stands now, run `uv run jobfarming status acme-backend-engineer Interview`")]
+             "this row: if that is where it stands now, run `jobfarming status acme-backend-engineer Interview`")]
     assert state(root, "acme-backend-engineer")["status"] == "Applied"
 
 
@@ -617,7 +617,7 @@ def test_a_saved_job_with_a_fit_report_and_no_status_is_described_as_jobs_lists_
 
     assert [row.reason for row in report.skipped] == [
         "already saved as acme-backend-engineer, which is Evaluated here but is Applied in career-ops: "
-        "run `uv run jobfarming status acme-backend-engineer Applied` to match"]
+        "run `jobfarming status acme-backend-engineer Applied` to match"]
 
 
 PORTALS = """\
@@ -695,7 +695,7 @@ def test_a_board_that_cant_be_read_is_left_with_why_and_the_others_are_read_once
     assert len(asked) == 2
     [(name, why)] = [left for left in report.companies_left if left[0] == "Globex"]
     assert why == ("its board couldn't be read, so it isn't tracked: Greenhouse has no board called `globex` (HTTP 404). Open the "
-                   "company's careers page, follow it to its list of jobs, and track it with `uv run jobfarming add-company <that link>`.")
+                   "company's careers page, follow it to its list of jobs, and track it with `jobfarming add-company <that link>`.")
 
 
 def test_a_reimport_reads_no_board_already_tracked(root, career_ops):
@@ -869,7 +869,7 @@ tracked_companies:
         {"name": "Breezer", "board": "https://breezer.breezy.hr"},
     ]
     assert report.companies_left == [("Nobody", "its link, https://jobs.lever.co/, doesn't name a company's board: track it with "
-                                                "`uv run jobfarming add-company <board link>`")]
+                                                "`jobfarming add-company <board link>`")]
 
 
 def test_a_waiting_posting_without_a_company_or_role_is_listed_not_lost(root, career_ops):
@@ -1203,7 +1203,7 @@ def test_a_job_imported_before_scores_were_kept_gains_its_score_and_one_already_
 
 
 SEEN_BY_AN_OLD_IMPORT = (
-    "# Postings found before by career-ops' scans, one link a line: `uv run jobfarming scan` never lists them as new.\n"
+    "# Postings found before by career-ops' scans, one link a line: `jobfarming scan` never lists them as new.\n"
     "# Delete a line to see that posting again.\n"
     "https://job-boards.greenhouse.io/vandelay/jobs/501\n"
     "https://jobs.lever.co/vandelay/cccc-0001\n"

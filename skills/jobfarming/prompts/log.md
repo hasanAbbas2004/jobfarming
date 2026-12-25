@@ -18,7 +18,7 @@ If it is already in the profile, say where instead of saving it twice. If it add
 | An account with a situation, what they did **and** how it ended | A story (`kind: story`) |
 | A choice they made and why, and how it turned out | A story with `kind: key-decision` |
 | A certificate or a language | Its own section |
-| A skill | Edit `skills.yaml` yourself: add it under the comment line of the group it belongs to (a CV prints each group under its name), or add to its `proof` if it is already there. Then run `uv run jobfarming validate` |
+| A skill | Edit `skills.yaml` yourself: add it under the comment line of the group it belongs to (a CV prints each group under its name), or add to its `proof` if it is already there. Then run `jobfarming validate` |
 
 When it could be either, choose a bullet: it is what a CV uses. A note that is both gets a bullet now; offer the story afterwards.
 
@@ -50,11 +50,11 @@ An entry of its own (a story, a role, a certification, ...), with the fields `do
 - The `id` is new, short and readable, and starts with the role's ID for a bullet.
 - Write a bullet like the ones already there: start with the verb, no "I", past tense for anything finished.
 
-Run `uv run jobfarming log data/profile/_log.json`. On `[FAIL]` nothing was saved: fix what it says (an ID already in use, a missing field) and run it again. Never invent a value to fill a required field: ask. Then delete `data/profile/_log.json`.
+Run `jobfarming log data/profile/_log.json`. On `[FAIL]` nothing was saved: fix what it says (an ID already in use, a missing field) and run it again. Never invent a value to fill a required field: ask. Then delete `data/profile/_log.json`.
 
 `[NOTE]` means the profile already had problems elsewhere: tell the user and offer to fix them.
 
-If it shows a skill the profile already lists, add the new entry's ID to that skill's `proof` in `skills.yaml`, changing nothing else, and run `uv run jobfarming validate`. Never add a skill the user didn't name.
+If it shows a skill the profile already lists, add the new entry's ID to that skill's `proof` in `skills.yaml`, changing nothing else, and run `jobfarming validate`. Never add a skill the user didn't name.
 
 ## 5. Show what was saved
 

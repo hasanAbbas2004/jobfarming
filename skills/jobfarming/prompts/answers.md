@@ -10,7 +10,7 @@ As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/`, get it a ch
 
 ## 2. Check the profile
 
-Run `uv run jobfarming validate`. If it reports problems, show them and stop.
+Run `jobfarming validate`. If it reports problems, show them and stop.
 
 ## 3. Read
 
@@ -58,11 +58,11 @@ Leave these out, and tell the user to answer them themselves: questions about he
 
 ## 6. Check, rewrite, remove
 
-Run `uv run jobfarming trace data/jobs/<folder>/answers.json` and follow section 5 of `prompts/master-cv.md`, recording removed facts in `answers-needs-your-input.txt` in the job's folder (delete an old one if nothing was removed). Also record there each question left out, word for word, with what the user needs to add to the profile to answer it. A missing fact is asked for, never written.
+Run `jobfarming trace data/jobs/<folder>/answers.json` and follow section 5 of `prompts/master-cv.md`, recording removed facts in `answers-needs-your-input.txt` in the job's folder (delete an old one if nothing was removed). Also record there each question left out, word for word, with what the user needs to add to the profile to answer it. A missing fact is asked for, never written.
 
 ## 7. Render
 
-Run `uv run jobfarming render data/jobs/<folder>/answers.json`. It writes `answers.txt` next to it and prints each answer's length in words and characters. If an answer is over the form's limit, shorten it and run this again.
+Run `jobfarming render data/jobs/<folder>/answers.json`. It writes `answers.txt` next to it and prints each answer's length in words and characters. If an answer is over the form's limit, shorten it and run this again.
 
 ## 8. Hand over
 

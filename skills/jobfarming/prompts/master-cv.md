@@ -4,7 +4,7 @@ Write a general CV from the user's whole profile, check every line against the p
 
 ## 1. Check the profile
 
-Run `uv run jobfarming validate`. If it reports problems, show them and stop: the CV can only be built from a valid profile. If there is no profile yet, suggest `/jobfarming import`.
+Run `jobfarming validate`. If it reports problems, show them and stop: the CV can only be built from a valid profile. If there is no profile yet, suggest `/jobfarming import`.
 
 ## 2. Read the profile
 
@@ -64,7 +64,7 @@ Write `data/master-cv/cv.json` (create the folder if needed; replace the file if
 
 ## 5. Check, rewrite, remove
 
-Run `uv run jobfarming trace data/master-cv/cv.json`. For each `[FAIL]` line:
+Run `jobfarming trace data/master-cv/cv.json`. For each `[FAIL]` line:
 
 1. Rewrite it using only its cited entries (or cite the entry that really holds the fact; never add a citation just to make a word pass), then run `trace` again. A failing heading: use a standard section name. A failing label: use the skill group's comment line exactly, or drop the label.
 2. Allow at most **2 rewrites** per line.
@@ -82,7 +82,7 @@ Never edit the profile to make a line pass.
 
 ## 6. Render
 
-Run `uv run jobfarming render data/master-cv/cv.json`. It writes `cv.pdf` and `cv.html` in `data/master-cv/`, and refuses if any line still fails. It exits with `[FAIL] No PDF was made` when only the PDF failed: the HTML is there and up to date. Show the user the fix it gives (usually `uv run jobfarming setup`, which downloads Chromium), run it if they agree, then render again.
+Run `jobfarming render data/master-cv/cv.json`. It writes `cv.pdf` and `cv.html` in `data/master-cv/`, and refuses if any line still fails. It exits with `[FAIL] No PDF was made` when only the PDF failed: the HTML is there and up to date. Show the user the fix it gives (usually `jobfarming setup`, which downloads Chromium), run it if they agree, then render again.
 
 ## 7. Hand over
 

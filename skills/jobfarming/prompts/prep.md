@@ -12,7 +12,7 @@ As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/` and get it a
 
 ## 2. Check the profile
 
-Run `uv run jobfarming validate`. If it reports problems, show them and stop.
+Run `jobfarming validate`. If it reports problems, show them and stop.
 
 ## 3. Read
 
@@ -54,12 +54,12 @@ There are two kinds of text, and they never mix:
 
 ## 5. Check and render
 
-Run `uv run jobfarming prep <folder>`. For each `[FAIL]`:
+Run `jobfarming prep <folder>`. For each `[FAIL]`:
 - an `evidence` line: rewrite it from its cited entries, at most **2 rewrites**, then remove the line (and in `revise`, its item) and record it in `data/jobs/<folder>/prep-needs-your-input.txt`: one line per missing fact, naming the profile entry to update, as in section 5 of `prompts/master-cv.md`. Delete an old one if nothing was removed. Never edit the profile to make a line pass.
 - `learn`: copy the gap's wording from `fit.json`, add the one left out, or drop what isn't a gap.
 - anything else: fix the shape as it says.
 
-If it says the fit report doesn't pass its check, run `uv run jobfarming fit <folder>`, fix that as in `prompts/add-job.md` step 6, then run `prep` again.
+If it says the fit report doesn't pass its check, run `jobfarming fit <folder>`, fix that as in `prompts/add-job.md` step 6, then run `prep` again.
 
 A `[WARN]` means a search filter the user set since the fit report rules this job out. The page is still written: tell the user, and ask whether they still want the job. Don't change the fit report unasked.
 

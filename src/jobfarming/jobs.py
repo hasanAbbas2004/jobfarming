@@ -198,7 +198,7 @@ def _no_job(given, root: Path) -> JobError:
     elif len(saved) <= CLOSEST:
         listing = " The saved jobs are:\n" + "\n".join(f"  {name}" for name in saved)
     else:
-        listing = f" None is close: `uv run jobfarming jobs` lists all {len(saved)}."
+        listing = f" None is close: `jobfarming jobs` lists all {len(saved)}."
     return JobError(f"{where} Give the job's name or folder, like data/jobs/<company-role>.{listing}")
 
 

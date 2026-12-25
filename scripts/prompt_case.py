@@ -16,8 +16,8 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
-from jobfarming.cli import main as jobfarming
 from jobfarming.jobs import slug_for
+from jobfarming.tools import main as jobfarming
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "tests" / "prompt-cases"
@@ -34,7 +34,8 @@ def start(case: str, folder: Path) -> int:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, folder / name)
     shutil.copytree(CASES / case / "profile", folder / "data" / "profile")
-    print(f"[OK] {folder} is ready. Open it in Claude Code and add the job in {CASES / case / 'job.txt'}.")
+    print(f"[OK] {folder} is ready. Open Claude Code on it as its own plugin and data home: `cd {folder}`, then "
+          f"`JOBFARMING_HOME=. claude --plugin-dir .`, and add the job in {CASES / case / 'job.txt'}.")
     return 0
 
 
@@ -88,13 +89,16 @@ def compare(report: dict, expected: dict) -> list[str]:
 def recheck(folder: Path, job: Path, path: Path) -> list[str]:
     """The document's own check, run by jobfarming itself in the case's folder."""
     command = {"fit": ["fit", job.name], "prep": ["prep", job.name]}.get(path.stem, ["mock" if path.stem.startswith("mock-") else "trace", str(path)])
-    was, out = Path.cwd(), io.StringIO()
-    os.chdir(folder)  # the CLI finds its data from the folder it runs in
+    was, out = os.environ.get("JOBFARMING_HOME"), io.StringIO()
+    os.environ["JOBFARMING_HOME"] = str(folder)  # the case's folder is its own data home
     try:
         with contextlib.redirect_stdout(out):
             code = jobfarming(command)
     finally:
-        os.chdir(was)
+        if was is None:
+            os.environ.pop("JOBFARMING_HOME")
+        else:
+            os.environ["JOBFARMING_HOME"] = was
     return [f"{path.name} fails its check:\n{out.getvalue().rstrip()}"] if code else []
 
 

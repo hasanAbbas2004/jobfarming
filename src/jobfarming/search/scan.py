@@ -242,7 +242,7 @@ def seen_file(root: Path) -> Path:
     return Path(root) / "data" / "seen.txt"
 
 
-SEEN_HEADER = ("# Postings found before by career-ops' scans, one link a line: `uv run jobfarming scan` never lists them as new.\n"
+SEEN_HEADER = ("# Postings found before by career-ops' scans, one link a line: `jobfarming scan` never lists them as new.\n"
                "# Delete a line to see that posting again.\n")
 
 
@@ -280,7 +280,7 @@ def load_companies(root: Path, feeds: list | None = None) -> list:
     there are none and no job feed (`feeds`) is tracked either."""
     companies, _ = _read_companies(companies_file(root))
     if not companies and not feeds:
-        raise ScanError("No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`.")
+        raise ScanError("No company is tracked yet. Add one with `jobfarming add-company <board link>`, or a job feed with `jobfarming add-feed <name>`.")
     return companies or []
 
 
@@ -824,7 +824,7 @@ def same_job(company, role) -> tuple[str, str] | None:
 
 
 COMPANIES_HEADER = """\
-# Companies whose job boards `uv run jobfarming scan` reads. Add one with `uv run jobfarming add-company <board link>`.
+# Companies whose job boards `jobfarming scan` reads. Add one with `jobfarming add-company <board link>`.
 # Each is a name and its job board's link, one company per line; to stop tracking one, delete its line."""
 
 
@@ -889,7 +889,7 @@ def remove_company(root: Path, which: str) -> Tracked:
     data/companies.yaml, and every other line, comments too, stays as written. Raises ScanError, with what to do, when no
     company or several match, or the file can't be changed safely."""
     if not one_line(which).strip():
-        raise ScanError("Name the company or paste its board link, like `uv run jobfarming remove-company Acme`. The tracked "
+        raise ScanError("Name the company or paste its board link, like `jobfarming remove-company Acme`. The tracked "
                         "companies are in data/companies.yaml.")
     path = companies_file(root)
     companies, _ = _read_companies(path)
@@ -912,7 +912,7 @@ def remove_company(root: Path, which: str) -> Tracked:
     if len(matches) > 1:
         count = {2: "Two", 3: "Three"}.get(len(matches), str(len(matches)))
         raise ScanError(f"{count} tracked companies are called {which}: give the board link instead, like "
-                        f"`uv run jobfarming remove-company {entries[matches[0]].get('board')}`. Nothing was changed.")
+                        f"`jobfarming remove-company {entries[matches[0]].get('board')}`. Nothing was changed.")
     i = matches[0]
     try:
         groups, tail = split_entries(raw)

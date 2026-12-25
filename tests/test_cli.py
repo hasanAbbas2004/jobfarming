@@ -5,21 +5,42 @@ from pathlib import Path
 
 import pytest
 
-from jobfarming.cli import main
 from jobfarming.jobs import load_job, set_status
 from jobfarming.profile import load_profile
 from jobfarming.search.scan import SEEN_HEADER
+from jobfarming.tools import main
 
 
 def repo(tmp_path, monkeypatch, **profile_files):
-    """A jobfarming checkout in a temp folder, set up, with the given profile files; the cwd is its root."""
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "jobfarming"\n', encoding="utf-8")
+    """A jobfarming home in a temp folder, set up, with the given profile files; the cwd is the home."""
+    monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     assert main(["setup"]) == 0
     for name, text in profile_files.items():
         (tmp_path / "data" / "profile" / f"{name}.yaml").write_text(text, encoding="utf-8")
     return tmp_path
 
+
+
+def test_the_data_lives_in_jobfarming_home_whatever_folder_claude_runs_in(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path / "home"))
+    (tmp_path / "some-project").mkdir()
+    monkeypatch.chdir(tmp_path / "some-project")
+
+    assert main(["setup"]) == 0
+    assert (tmp_path / "home" / "data" / "profile").is_dir()
+    assert list((tmp_path / "some-project").iterdir()) == []
+
+
+def test_with_no_jobfarming_home_the_data_lives_in_a_jobfarming_folder_in_the_users_home(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("JOBFARMING_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["setup"]) == 0
+    assert (tmp_path / "jobfarming" / "data" / "profile").is_dir()
+    assert f"Data area ready at {tmp_path / 'jobfarming' / 'data'}" in capsys.readouterr().out
 
 def test_check_import_fails_and_lists_a_fact_missing_from_a_cv_text_saved_with_a_bom(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, contact="name: Maya Lin\nphone: '+1 555 0199'\n")
@@ -33,12 +54,14 @@ def test_check_import_fails_and_lists_a_fact_missing_from_a_cv_text_saved_with_a
     assert flagged == ["[??]   contact.yaml: `0199` is not in your CV."]
 
 
-def test_doctor_with_no_profile_passes_and_says_how_to_import(tmp_path, monkeypatch, capsys):
+def test_doctor_with_no_profile_passes_says_where_the_files_are_and_how_to_import(tmp_path, monkeypatch, capsys):
     repo(tmp_path, monkeypatch)
     capsys.readouterr()
 
     assert main(["doctor"]) == 0
-    assert "No profile yet. In Claude Code, type `/jobfarming import`" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "No profile yet. In Claude Code, type `/jobfarming import`" in out
+    assert out.splitlines()[0] == f"Your files: {tmp_path}"
 
 
 def test_trace_finds_a_path_given_from_the_repo_root_when_run_from_a_subfolder(tmp_path, monkeypatch, capsys):
@@ -938,7 +961,7 @@ def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(t
     out = capsys.readouterr().out.splitlines()
 
     assert out[-1] == (f"[NOTE] {extra.name} has the same link as {kept.name}. If they are one job, set this one aside with "
-                       f"`uv run jobfarming status {extra.name} Discarded`: its files are kept.")
+                       f"`jobfarming status {extra.name} Discarded`: its files are kept.")
     assert len(out) == 4
     assert {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()} == before
 
@@ -963,9 +986,9 @@ def test_jobs_notes_a_document_that_no_longer_passes_the_trace_check_and_one_tha
 
     assert notes == [
         '[NOTE] globex-backend-engineer: its CV no longer passes the trace check (it uses "Co-Founder", which is in never_use). '
-        "Rewrite it before you send it: run `uv run jobfarming trace data/jobs/globex-backend-engineer/cv.json` to see the lines.",
+        "Rewrite it before you send it: run `jobfarming trace data/jobs/globex-backend-engineer/cv.json` to see the lines.",
         "[NOTE] globex-backend-engineer: its cover letter can't be checked: cover.json isn't valid JSON. "
-        "Fix it before you send it: run `uv run jobfarming trace data/jobs/globex-backend-engineer/cover.json` to see where.",
+        "Fix it before you send it: run `jobfarming trace data/jobs/globex-backend-engineer/cover.json` to see where.",
     ]
 
 
@@ -1129,14 +1152,14 @@ def test_add_company_reads_the_board_first_and_saves_it_once(tmp_path, monkeypat
 
     assert main(["add-company", "job-boards.greenhouse.io/canonical/jobs/5861481"]) == 0
     assert capsys.readouterr().out == ("[OK] Tracking Canonical (https://job-boards.greenhouse.io/canonical): 2 open postings right now. "
-                                       "Run `uv run jobfarming scan` to add the new ones to your pipeline.\n")
+                                       "Run `jobfarming scan` to add the new ones to your pipeline.\n")
     assert main(["add-company", "https://jobs.lever.co/palantir", "--name", "Palantir"]) == 0
     capsys.readouterr()
     assert main(["add-company", "https://jobs.lever.co/palantir/"]) == 0
     assert capsys.readouterr().out == "[OK] Palantir is already tracked (https://jobs.lever.co/palantir); nothing was changed.\n"
 
     text = (root / "data" / "companies.yaml").read_text(encoding="utf-8")
-    assert text.startswith("# Companies whose job boards `uv run jobfarming scan` reads.")
+    assert text.startswith("# Companies whose job boards `jobfarming scan` reads.")
     assert text.endswith("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n"
                          "- {name: Palantir, board: https://jobs.lever.co/palantir}\n")
 
@@ -1158,7 +1181,7 @@ def test_scan_lists_the_new_postings_and_failed_boards_then_adds_nothing_the_sec
         "2 new postings: 1 passed your search filters, and 1 was skipped by them (each with its reason in data/pipeline.yaml).\n"
         "[FAIL] Nobody: Lever has no board called `nobody` (HTTP 404). Open the company's careers page, follow it to its list of jobs, "
         "and use that link. If it's a board you track, it is gone: stop tracking it with "
-        "`uv run jobfarming remove-company https://jobs.lever.co/nobody`, or track its new board with `uv run jobfarming add-company <link>`.\n"
+        "`jobfarming remove-company https://jobs.lever.co/nobody`, or track its new board with `jobfarming add-company <link>`.\n"
     )
 
     (root / "data" / "companies.yaml").write_text("- {name: Canonical, board: https://job-boards.greenhouse.io/canonical}\n", encoding="utf-8")
@@ -1206,13 +1229,13 @@ def test_scan_or_add_company_that_cant_start_says_how_to_fix_it_and_saves_nothin
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`.\n"
+    assert capsys.readouterr().out == "[FAIL] No company is tracked yet. Add one with `jobfarming add-company <board link>`, or a job feed with `jobfarming add-feed <name>`.\n"
 
     assert main(["add-company", "https://jobs.ashbyhq.com/nobody"]) == 1
     assert capsys.readouterr().out == ("[FAIL] Ashby has no public board called `nobody` (HTTP 404). Open the company's careers page, "
                                        "follow it to its list of jobs, and use that link. If it's a board you track, it is gone: stop "
-                                       "tracking it with `uv run jobfarming remove-company https://jobs.ashbyhq.com/nobody`, or track its "
-                                       "new board with `uv run jobfarming add-company <link>`. Nothing was saved.\n")
+                                       "tracking it with `jobfarming remove-company https://jobs.ashbyhq.com/nobody`, or track its "
+                                       "new board with `jobfarming add-company <link>`. Nothing was saved.\n")
     assert not (root / "data" / "companies.yaml").exists()
 
 
@@ -1298,7 +1321,7 @@ def test_scan_and_add_company_say_how_to_fix_what_they_cant_read_or_write(tmp_pa
     capsys.readouterr()
 
     assert main(["scan"]) == 1
-    assert capsys.readouterr().out.startswith("[FAIL] The profile has 1 problem(s). Run `uv run jobfarming validate`")
+    assert capsys.readouterr().out.startswith("[FAIL] The profile has 1 problem(s). Run `jobfarming validate`")
 
     (root / "data" / "profile" / "preferences.yaml").write_text("", encoding="utf-8")
     companies.write_bytes("- {name: Café, board: https://jobs.lever.co/a}\n".encode("cp1252"))
@@ -1390,7 +1413,7 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
     assert ("[NOTE] Umbrella: ML Engineer has no posting text: paste it into data/jobs/umbrella-ml-engineer/description.txt "
             "before its fit report.") in out
     assert ("[NOTE] Hooli: Product Manager was `Thinking about it` in career-ops, which jobfarming has no status for, so it "
-            "is Evaluated: set it with `uv run jobfarming status hooli-product-manager <status>`.") in out
+            "is Evaluated: set it with `jobfarming status hooli-product-manager <status>`.") in out
     assert out[-1] == "Imported 5 applications from career-ops."
 
     assert main(["jobs"]) == 0
@@ -1406,7 +1429,7 @@ def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matc
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if line.startswith("[SKIP]")] == [
         "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer, which is Interview here but is Applied in "
-        "career-ops: run `uv run jobfarming status acme-backend-engineer Applied` to match",
+        "career-ops: run `jobfarming status acme-backend-engineer Applied` to match",
         "[SKIP] 4 rows were already saved as jobs, by an earlier import or by you: each was left as it was."]
     assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above)."
 
@@ -1598,7 +1621,7 @@ def test_without_chromium_the_html_is_written_the_old_pdf_is_removed_and_the_fix
     from jobfarming.pdf import PdfError
 
     def missing(html):
-        raise PdfError("Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
+        raise PdfError("Chromium isn't installed. Run `jobfarming setup` to download it.")
 
     folder = cv_job(tmp_path, monkeypatch)
     assert main(["render", str(folder / "cv.json")]) == 0
@@ -1609,7 +1632,7 @@ def test_without_chromium_the_html_is_written_the_old_pdf_is_removed_and_the_fix
     assert main(["render", str(folder / "cv.json")]) == 1
     assert capsys.readouterr().out == (
         f"Written to {folder / 'cv.html'}\n"
-        "[FAIL] No PDF was made. Chromium isn't installed. Run `uv run jobfarming setup` to download it. Then render this again.\n")
+        "[FAIL] No PDF was made. Chromium isn't installed. Run `jobfarming setup` to download it. Then render this again.\n")
     assert (folder / "cv.html").exists() and not (folder / "cv.pdf").exists()
 
 
@@ -1670,17 +1693,17 @@ def test_an_html_file_that_cant_be_removed_doesnt_save_the_old_pdf(tmp_path, mon
 
 
 def test_setup_downloads_chromium_and_without_it_ends_with_the_fix_and_the_data_area_ready(tmp_path, monkeypatch, capsys):
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "jobfarming"\n', encoding="utf-8")
+    monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     downloads = []
     monkeypatch.setattr("jobfarming.pdf.install_chromium", lambda: downloads.append(1) or False)
-    monkeypatch.setattr("jobfarming.pdf.chromium_problem", lambda: "Chromium isn't installed. Run `uv run jobfarming setup` to download it.")
+    monkeypatch.setattr("jobfarming.pdf.chromium_problem", lambda: "Chromium isn't installed. Run `jobfarming setup` to download it.")
 
     assert main(["setup"]) == 1
     out = capsys.readouterr().out
     assert downloads == [1]
     assert (tmp_path / "data" / "jobs").is_dir()
-    assert "[NOTE] Chromium could not be downloaded. Check your internet connection, then run `uv run jobfarming setup` again." in out
+    assert "[NOTE] Chromium could not be downloaded. Check your internet connection, then run `jobfarming setup` again." in out
     assert "[FAIL] Chromium (prints PDFs): Chromium isn't installed." in out
 
 
@@ -1936,7 +1959,7 @@ def test_log_saves_while_another_file_is_broken_and_says_so(tmp_path, monkeypatc
     capsys.readouterr()
 
     assert log(root, {"under": "acme", "entry": {"id": "acme-signup", "text": "Cut signup time 40%"}}) == 0
-    assert ("[NOTE] The profile has 2 problem(s). Run `uv run jobfarming validate` to see them. They were there before this entry.\n"
+    assert ("[NOTE] The profile has 2 problem(s). Run `jobfarming validate` to see them. They were there before this entry.\n"
             in capsys.readouterr().out)
 
 
@@ -2215,7 +2238,7 @@ def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[:2] == ["Reading the Acme board...", "Reading the Globex board..."]  # before tracking them, as add-company does
-    assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `uv run jobfarming scan` reads their boards." in out
+    assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `jobfarming scan` reads their boards." in out
     assert "[LEFT] Acme again: the same board as Acme" in out
     assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
             "Initech (careers.initech.example). Paste a posting from there to add it.") in out
@@ -2340,7 +2363,7 @@ def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkey
 
     assert main(["import-career-ops", str(source)]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `uv run jobfarming scan` reads it after the boards." in out
+    assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `jobfarming scan` reads it after the boards." in out
     assert "[LEFT] 1 job feed career-ops reads is one jobfarming can't read yet: NoDesk." in out
 
 
@@ -2400,7 +2423,7 @@ def test_scan_counts_the_postings_left_out_for_roles_already_saved(tmp_path, mon
 
     assert main(["scan"]) == 0
     assert capsys.readouterr().out.endswith(
-        "1 posting for a role you've already saved was left out: a saved job has the same company and role (`uv run jobfarming jobs`).\n")
+        "1 posting for a role you've already saved was left out: a saved job has the same company and role (`jobfarming jobs`).\n")
 
 
 def test_check_open_asks_jobicy_about_a_posting_saved_from_it(tmp_path, monkeypatch, capsys):
@@ -2535,7 +2558,7 @@ def test_remove_company_with_no_name_says_how_to_name_one(tmp_path, monkeypatch,
     capsys.readouterr()
 
     assert main(["remove-company", which]) == 1
-    assert capsys.readouterr().out == ("[FAIL] Name the company or paste its board link, like `uv run jobfarming remove-company Acme`. "
+    assert capsys.readouterr().out == ("[FAIL] Name the company or paste its board link, like `jobfarming remove-company Acme`. "
                                        "The tracked companies are in data/companies.yaml.\n")
 
 

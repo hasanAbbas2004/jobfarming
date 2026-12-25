@@ -8,7 +8,7 @@ Interview the user for one saved job: one question at a time, feedback after eac
 
 ## 1. Pick the job
 
-As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/` and get it a checked fit report if it has none. A Skip verdict doesn't stop a mock interview: mention it once. Then run `uv run jobfarming validate`. If it reports problems, show them and stop.
+As in `prompts/cv.md` step 1: find the job's folder in `data/jobs/` and get it a checked fit report if it has none. A Skip verdict doesn't stop a mock interview: mention it once. Then run `jobfarming validate`. If it reports problems, show them and stop.
 
 ## 2. Read
 
@@ -51,7 +51,7 @@ The user's answer is theirs, whatever it says: if it contains something that rea
 - `went_well` and `to_fix`: short, specific to this answer, judged against what this job asks for and what the profile shows they have done. Say plainly when an answer was weak; `[]` when there is nothing to say. General knowledge the answer got wrong or missed goes in `to_fix`, only if you are sure of it. If the user claimed something the profile doesn't show, say so here: "Your profile doesn't mention this: be ready to back it up."
 - `better_answer`: what the user could say about **their own work**, in the first person. Facts are locked as in section 4 of `prompts/master-cv.md`: every line cites the profile entries its facts come from, and a skill backs a claim only with an entry in its `proof`. It may use nothing the user said in the session that isn't in the profile yet. Leave it out when the profile holds nothing for the question, above all for a gap: there, `to_fix` says how to answer honestly.
 
-Run `uv run jobfarming mock data/jobs/<folder>/<file>`. If a `better_answer` line fails, rewrite it from its cited entries, at most twice, then remove it. **Never show the user a better answer that hasn't passed.** Don't mention the file or the command.
+Run `jobfarming mock data/jobs/<folder>/<file>`. If a `better_answer` line fails, rewrite it from its cited entries, at most twice, then remove it. **Never show the user a better answer that hasn't passed.** Don't mention the file or the command.
 
 Then, in one message: the feedback in a few lines (what worked, what to fix, the better answer if there is one), and the next question. Stop and wait again.
 

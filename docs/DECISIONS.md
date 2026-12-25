@@ -19,13 +19,14 @@
 
 ## Architecture
 - **The LLM is Claude Code.** jobfarming makes no API calls of its own.
-- **No user interface.** Everything runs inside a Claude Code session. Commands are the only interface, since users need Claude Code anyway.
+- **No user interface.** Everything runs inside a Claude Code session. `/jobfarming` and plain language are the only interface, since users need Claude Code anyway. The localhost app (modules 1 and 2, PRs #73 and #80) was dropped on 2026-12-25, with its designs.
 - Files on disk are the only source of truth. Prompts live in Markdown files.
 - Language: Python, for the parts that need code.
-- Prerequisites: Claude Code and `uv`. One-command setup, `uv run setup`, installs dependencies and Chromium, creates `data/` from templates and runs a self-check. The README gives the setup steps and a basic check that everything works.
-- User data lives in a gitignored data folder and is never committed.
-- **The user clones the repo and runs Claude Code inside it.** The skill lives in `.claude/skills/`, and data lives in `data/`.
-- **One command, `/jobfarming`.** It handles subcommands and plain language, and loads one prompt file per task.
+- Prerequisites: Claude Code and `uv`. There is no setup command: the first `/jobfarming` gets itself ready (dependencies, Chromium, the data folder from templates, a self-check).
+- **jobfarming is a Claude Code plugin, used like career-ops (2026-12-25).** The user installs it from its marketplace (`/plugin marketplace add hasanAbbas2004/jobfarming`, `/plugin install jobfarming@jobfarming`) and types `/jobfarming` in any session. The skill lives in `skills/jobfarming/`, the manifest in `.claude-plugin/`.
+- **No command line.** The user never types a command. The Python package has no installed command; the skill runs its tools itself as `uv run --project ${CLAUDE_PLUGIN_ROOT} python -m jobfarming <tool>`, and the tools' messages name them only for the skill to act on.
+- **User data lives in the jobfarming folder,** `~/jobfarming/data/` (or `$JOBFARMING_HOME/data/`): never in the plugin's folder, which each update replaces, nor in the folder the session runs in.
+- **One slash command, `/jobfarming`.** It handles subcommands and plain language, and loads one prompt file per task.
 - The profile is a `profile/` folder with one YAML file per section (`experience.yaml`, `stories.yaml`, `skills.yaml`, `preferences.yaml`, ...). Pydantic checks the format, and every entry has a stable `id`.
 
 ## Job intake (v1)

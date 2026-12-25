@@ -16,7 +16,7 @@ Read `docs/profile-format.md` first. It is the exact format, with an example of 
 
 ## 2. Check what already exists
 
-Run `uv run jobfarming validate`.
+Run `jobfarming validate`.
 - If there is no profile yet, build it from scratch.
 - If there is one, **never overwrite or rewrite existing entries.** Add only what's new, and list anything in the CV that conflicts with an existing entry (a different date, a different title) so the user can decide.
 
@@ -38,11 +38,11 @@ Follow these rules exactly:
 
 ## 4. Validate until clean
 
-Run `uv run jobfarming validate`. Fix every problem it lists, then run it again, until it reports the profile is valid.
+Run `jobfarming validate`. Fix every problem it lists, then run it again, until it reports the profile is valid.
 
 ## 5. Check against the CV
 
-Run `uv run jobfarming check-import`. It lists every number, date, name and address in the profile that isn't in the CV texts saved in `data/profile/source/`.
+Run `jobfarming check-import`. It lists every number, date, name and address in the profile that isn't in the CV texts saved in `data/profile/source/`.
 
 For each fact it lists:
 - Look at the CV text and the entry side by side. If the entry is plainly a copying mistake (a typo, a changed number, a word added to a title), correct it to match the CV, then run the check again.

@@ -1,7 +1,8 @@
-"""Command line entry point: `uv run jobfarming <command>`. Each feature owns its commands; this only parses the command
-line and hands it to the one named."""
+"""The tools the /jobfarming skill runs, as `python -m jobfarming <tool>`: nobody types them. Each feature owns its tools;
+this only parses the arguments and hands them to the one named."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -9,13 +10,10 @@ from jobfarming import setup
 from jobfarming.basics import NAMES_EXAMPLE
 
 
-def _repo_root(start: Path) -> Path | None:
-    """The jobfarming checkout containing `start`, so data never lands in a subfolder."""
-    for folder in (start, *start.parents):
-        project = folder / "pyproject.toml"
-        if project.is_file() and 'name = "jobfarming"' in project.read_text(encoding="utf-8"):
-            return folder
-    return None
+def data_home() -> Path:
+    """Where the user's files live: JOBFARMING_HOME, or a jobfarming folder in their home folder. Never the plugin's own
+    folder, which each update replaces, nor the folder Claude happens to run in."""
+    return Path(os.environ.get("JOBFARMING_HOME") or Path.home() / "jobfarming").expanduser()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -78,10 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "add-job" and args.link is not None and args.url is not None:
         add_job.error("--link goes with --description-file. With --url, the link is already saved.")
 
-    root = _repo_root(Path.cwd())
-    if root is None:
-        print("[FAIL] Run this from inside your jobfarming folder (the cloned repo).")
-        return 1
+    root = data_home()
     return _commands(args.command)[args.command](root, args)
 
 
@@ -96,6 +91,3 @@ def _commands(command: str) -> dict:
 
     return {**profile_commands.COMMANDS, **documents.COMMANDS, **job_commands.COMMANDS, **search.COMMANDS, **career_ops.COMMANDS}
 
-
-if __name__ == "__main__":
-    sys.exit(main())

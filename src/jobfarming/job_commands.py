@@ -188,7 +188,7 @@ def _note_documents(root: Path, rows: list) -> None:
         profile = load_profile(root)
     except ProfileInvalid:
         print("[NOTE] The jobs' CVs, cover letters and answers weren't checked, since the profile has problems: run "
-              "`uv run jobfarming validate` and fix them.")
+              "`jobfarming validate` and fix them.")
         return
     for folder in folders:
         try:
@@ -211,7 +211,7 @@ def _note_same_links(rows: list) -> None:
         for r in same:
             if r is not keep and r.status != "Discarded":
                 print(f"[NOTE] {r.slug} has the same link as {keep.slug}. If they are one job, set this one aside with "
-                      f"`uv run jobfarming status {r.slug} Discarded`: its files are kept.")
+                      f"`jobfarming status {r.slug} Discarded`: its files are kept.")
 
 
 COMMANDS = {

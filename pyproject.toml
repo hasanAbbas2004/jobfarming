@@ -11,9 +11,6 @@ dependencies = [
     "ruamel-yaml>=0.18",
 ]
 
-[project.scripts]
-jobfarming = "jobfarming.cli:main"
-
 [dependency-groups]
 dev = [
     "pypdf>=7.4.1",
@@ -27,7 +24,7 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["chromium: prints with the real Chromium that `jobfarming setup` downloads"]
+markers = ["chromium: prints with the real Chromium that setup downloads"]
 faulthandler_timeout = 300  # a test stalled this long dumps every thread's stack
 
 [tool.ruff]

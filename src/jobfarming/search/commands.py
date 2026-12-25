@@ -49,7 +49,7 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
         return 0
     count = plural(tracked.postings, "open posting")
     then = ("If the company is hiring, its jobs may have moved to another job system: check its careers page, and track that "
-            "board instead." if tracked.postings == 0 else "Run `uv run jobfarming scan` to add the new ones to your pipeline.")
+            "board instead." if tracked.postings == 0 else "Run `jobfarming scan` to add the new ones to your pipeline.")
     print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. {then}")
     return 0
 
@@ -101,7 +101,7 @@ def _scan(root: Path) -> int:
     if report.saved_roles:
         n = report.saved_roles
         print(f"{plural(n, 'posting')} for {verb(n, 'a role', 'roles')} you've already saved {verb(n, 'was', 'were')} left out: a saved "
-              "job has the same company and role (`uv run jobfarming jobs`).")
+              "job has the same company and role (`jobfarming jobs`).")
     if report.closed:
         print(f"{plural(report.closed, 'posting')} in your pipeline {verb(report.closed, 'was', 'were')} taken down from "
               f"{verb(report.closed, 'its board', 'their boards')}: {verb(report.closed, 'it is', 'each is')} marked `closed:` in "

@@ -59,9 +59,9 @@ def _load_checked(root: Path, file: str, rendering: bool = False):
         return refuse(f"[FAIL] {e}")
     kind = path.stem.lower()
     if job is not None and MOCK_FILE.fullmatch(path.name):
-        return refuse(f"[FAIL] {path} has its own check: run `uv run jobfarming mock data/jobs/{path.resolve().parent.name}/{path.name}`.")
+        return refuse(f"[FAIL] {path} has its own check: run `jobfarming mock data/jobs/{path.resolve().parent.name}/{path.name}`.")
     if job is not None and kind in ("fit", "prep"):
-        return refuse(f"[FAIL] {path} has its own check: run `uv run jobfarming {kind} {path.resolve().parent.name}`.")
+        return refuse(f"[FAIL] {path} has its own check: run `jobfarming {kind} {path.resolve().parent.name}`.")
     problem = _shape_problem(document, kind, job)
     if problem:
         return refuse(f"[FAIL] {path} {problem}", broken=True)
@@ -105,7 +105,7 @@ def document_notes(folder: Path, job: dict, profile) -> list[str]:
         path = folder / f"{kind}.json"
         if not path.is_file():
             continue
-        run = f"`uv run jobfarming trace data/jobs/{folder.name}/{path.name}`"
+        run = f"`jobfarming trace data/jobs/{folder.name}/{path.name}`"
         try:
             document = parse_json(path.read_bytes().decode("utf-8-sig"))
         except ValueError:  # text that isn't UTF-8 too
@@ -374,10 +374,10 @@ def _prep(root: Path, job: str) -> int:
     report = json_object(report_bytes)
     if report_bytes is None:
         print("[FAIL] This job has no fit report yet, and the prep document is built on its gaps. Write its fit.json, and check it with "
-              f"`uv run jobfarming fit {folder.name}`.")
+              f"`jobfarming fit {folder.name}`.")
     elif report is None or any(r.status == "fail" for _, r in check_requirements(report, profile, description)):
         # the profile or fit.json changed since, or it was never checked
-        print(f"[FAIL] This job's fit report doesn't pass its check, so its gaps can't be relied on. Run `uv run jobfarming fit {folder.name}`, "
+        print(f"[FAIL] This job's fit report doesn't pass its check, so its gaps can't be relied on. Run `jobfarming fit {folder.name}`, "
               "fix what it lists, then run this again.")
     elif prep_bytes is None:
         print(f"[FAIL] {folder / 'prep.json'} doesn't exist. In Claude Code, type `/jobfarming prep {folder.name}` to have it written.")

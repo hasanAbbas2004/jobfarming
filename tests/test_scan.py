@@ -108,8 +108,8 @@ def test_a_greenhouse_lever_or_ashby_board_gives_the_day_each_posting_was_first_
 
 
 def gone(board: str) -> str:
-    return (f" If it's a board you track, it is gone: stop tracking it with `uv run jobfarming remove-company {board}`, or track its "
-            "new board with `uv run jobfarming add-company <link>`.")
+    return (f" If it's a board you track, it is gone: stop tracking it with `jobfarming remove-company {board}`, or track its "
+            "new board with `jobfarming add-company <link>`.")
 
 
 @pytest.mark.parametrize("link, answer, message", [
@@ -523,8 +523,8 @@ def test_a_wrong_company_entry_is_reported_with_its_fix_and_the_others_are_scann
 
 
 @pytest.mark.parametrize("text, message", [
-    (None, "No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`."),
-    ("", "No company is tracked yet. Add one with `uv run jobfarming add-company <board link>`, or a job feed with `uv run jobfarming add-feed <name>`."),
+    (None, "No company is tracked yet. Add one with `jobfarming add-company <board link>`, or a job feed with `jobfarming add-feed <name>`."),
+    ("", "No company is tracked yet. Add one with `jobfarming add-company <board link>`, or a job feed with `jobfarming add-feed <name>`."),
     ("name: Acme\n", "data/companies.yaml should be a list of companies. " + ENTRY_FIX),
     ("- {name: Acme\n", "data/companies.yaml isn't valid YAML at line 2. A quote or bracket left open earlier in the file shows up here: look above "
      "that line too. " + ENTRY_FIX),

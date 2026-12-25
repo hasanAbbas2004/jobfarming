@@ -102,11 +102,11 @@ def test_without_chromium_printing_and_the_health_check_say_how_to_get_it(tmp_pa
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "none"))
     run_setup(tmp_path)
 
-    with pytest.raises(PdfError, match="uv run jobfarming setup"):
+    with pytest.raises(PdfError, match="jobfarming setup"):
         print_pdf("<p>Hello</p>")
     [failed] = [c for c in health_check(tmp_path) if not c.ok]
     assert failed.name == "Chromium (prints PDFs)"
-    assert "uv run jobfarming setup" in failed.fix
+    assert "jobfarming setup" in failed.fix
 
 
 def test_a_chromium_that_is_still_broken_after_the_download_is_downloaded_again_by_force(tmp_path, monkeypatch):

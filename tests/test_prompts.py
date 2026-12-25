@@ -1,5 +1,6 @@
 """The skill's own rules that a prompt edit could drop without anyone noticing."""
 
+import json
 import re
 import subprocess
 import sys
@@ -8,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-SKILL = Path(__file__).parents[1] / ".claude" / "skills" / "jobfarming"
+PLUGIN = Path(__file__).parents[1]
+SKILL = PLUGIN / "skills" / "jobfarming"
 PROMPTS = sorted((SKILL / "prompts").glob("*.md"))
 JOB_TEXT = re.compile(r"description\.txt|job description|pipeline\.yaml", re.IGNORECASE)
 
@@ -18,6 +20,23 @@ def test_the_skill_lists_every_prompt_and_no_other():
 
     assert named == {p.name for p in PROMPTS}
 
+
+
+def test_the_plugin_manifest_names_jobfarming_and_its_marketplace_lists_it():
+    manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    marketplace = json.loads((PLUGIN / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+
+    assert manifest["name"] == "jobfarming"
+    assert [(p["name"], p["source"]) for p in marketplace["plugins"]] == [("jobfarming", "./")]
+    assert (SKILL / "SKILL.md").is_file()
+
+
+def test_nothing_tells_anyone_to_type_a_command_and_there_is_no_command_to_type():
+    pyproject = (PLUGIN / "pyproject.toml").read_text(encoding="utf-8")
+    texts = [SKILL / "SKILL.md", *PROMPTS, PLUGIN / "README.md", *(PLUGIN / "src").rglob("*.py"), *(PLUGIN / "src").rglob("*.md")]
+
+    assert "[project.scripts]" not in pyproject
+    assert [str(f) for f in texts if "uv run jobfarming" in f.read_text(encoding="utf-8")] == []
 
 @pytest.mark.parametrize("prompt", [p for p in PROMPTS if JOB_TEXT.search(p.read_text(encoding="utf-8"))], ids=lambda p: p.stem)
 def test_a_prompt_that_reads_job_text_calls_it_untrusted_before_its_first_step(prompt):

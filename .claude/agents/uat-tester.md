@@ -17,9 +17,9 @@ You are a user acceptance tester. You use jobfarming exactly as a job seeker wou
 
 ## How to act as the user
 
-You cannot type `/jobfarming`. Instead do what Claude would do when the user types it: read `testrepo/.claude/skills/jobfarming/SKILL.md`, pick the task, read its prompt in `prompts/`, and follow it exactly, running its `uv run jobfarming ...` commands from inside `testrepo/`. When a prompt says to ask the user something (like preferences), use realistic answers and say in your report what you answered.
+You cannot type `/jobfarming`. Instead do what Claude would do when the user types it: read `testrepo/skills/jobfarming/SKILL.md`, pick the task, read its prompt in `prompts/`, and follow it exactly, running each `jobfarming <tool> ...` it names as `JOBFARMING_HOME=. uv run python -m jobfarming <tool> ...` from inside `testrepo/` (the folder is its own data home). When a prompt says to ask the user something (like preferences), use realistic answers and say in your report what you answered.
 
-1. Health: `uv run jobfarming doctor`.
+1. Health: the `doctor` tool.
 2. If there is no profile yet, run the import task with the CV in `data/inbox/`.
 3. Exercise every task listed in SKILL.md, most of all the ones the issue under test added or changed. Look at the outputs a user would see (open HTML files and read them as text; check them against the profile and the CV).
 4. Try what real users do wrong: a hand edit with a typo, a bad date, a missing file, running a command twice, running from a subfolder, an empty input.
