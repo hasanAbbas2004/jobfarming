@@ -11,7 +11,7 @@ You review one finished issue of jobfarming: the changes on the current branch a
 
 ## Steps
 
-1. Find what changed: `git diff main...HEAD --stat`, then read the changed files and the issue (`gh issue view <n>`; `gh` is at `/c/Program Files/GitHub CLI/gh.exe` on this machine).
+1. Find what changed: `git diff main...HEAD --stat`, then read the changed files and the issue (`gh issue view <n>`).
 2. Run the `code-review` skill at `medium` on the branch. Keep its verified findings.
 3. Run the `security-review` skill when the change touches any of: fetching URLs, rendering HTML, writing files, paths built from input, or prompts that read untrusted text (CVs, job descriptions, fetched pages).
 4. Check the rules in `CLAUDE.md` yourself, especially:
