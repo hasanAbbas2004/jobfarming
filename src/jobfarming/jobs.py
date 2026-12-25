@@ -358,11 +358,22 @@ def _write_state(folder: Path, state: dict) -> None:
 
 
 def write_yaml(path: Path, data) -> None:
-    """Write a YAML file whole or not at all: a crash or a full disk mid-write leaves the old file as it was."""
+    """Write a YAML file whole or not at all: a crash or a full disk mid-write leaves the old file as it was. A file
+    already there keeps its own line endings; a new one gets the system's."""
     out, yaml = io.StringIO(), YAML()
     yaml.width = 1 << 30  # never fold a long value, such as a link, onto the next line
     yaml.dump(data, out)
-    write_atomic(path, out.getvalue().replace("\n", os.linesep).encode("utf-8"))
+    write_atomic(path, out.getvalue().replace("\n", line_ending(path)).encode("utf-8"))
+
+
+def line_ending(path: Path) -> str:
+    """The line ending a file already uses (its first line's), or the system's for a new or one-line file."""
+    try:
+        with open(path, "rb") as file:
+            first = file.readline()
+    except OSError:
+        return os.linesep
+    return "\r\n" if first.endswith(b"\r\n") else "\n" if first.endswith(b"\n") else os.linesep
 
 
 def record_output(folder: Path, name: str, done: bool = True, verdict: str | None = None) -> None:

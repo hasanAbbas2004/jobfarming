@@ -2600,6 +2600,7 @@ def test_add_company_writes_companies_yaml_with_the_files_own_line_endings(tmp_p
 
     written = path.read_bytes().decode()
     assert "Canonical" in written and written.count(newline) == written.count("\n") == 4
+    assert ("\r\n" in written) == (newline == "\r\n")  # on every system: the file's endings, not the system's
 
 
 BAD_LINKS = ["https://[bad", "https://himalayas.app:99999/companies/x/jobs/y"]

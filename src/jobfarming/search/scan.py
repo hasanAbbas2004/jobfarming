@@ -347,7 +347,8 @@ def _load_pipeline(path: Path) -> Pipeline:
     _no_lost_anchor(text)
     text, aliased = unalias(text)  # written out in full: ruamel would write them back as they were
     entries = _read_list(text.replace("\r\n", "\n"), "data/pipeline.yaml", "a list of postings", "Fix it, or move the file away to start a new pipeline.")
-    pipe = Pipeline.whole(CommentedSeq() if entries is None else entries)
+    newline = "\r\n" if "\r\n" in text[:text.find("\n") + 1] else "\n" if "\n" in text else ""
+    pipe = Pipeline.whole(CommentedSeq() if entries is None else entries, newline)
     pipe.aliased = aliased
     return pipe
 

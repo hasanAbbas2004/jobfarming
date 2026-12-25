@@ -134,9 +134,9 @@ class Pipeline:
         return cls([c.entry for c in chunks], chunks, "".join(waiting), newline or "")
 
     @classmethod
-    def whole(cls, entries: CommentedSeq) -> "Pipeline":
-        """A pipeline read through ruamel's round trip, whole, and written the same way."""
-        return cls(entries, [], "", "", whole=entries)
+    def whole(cls, entries: CommentedSeq, newline: str = "") -> "Pipeline":
+        """A pipeline read through ruamel's round trip, whole, and written the same way, with the file's `newline`."""
+        return cls(entries, [], "", newline, whole=entries)
 
     def commented(self, entry) -> bool:
         """Whether the user wrote a comment in the entry, right above it, or after it on its line."""
@@ -156,7 +156,7 @@ class Pipeline:
     def text(self, newline: str) -> str:
         """The file's text now; `newline` for a file that had no line yet."""
         if self._whole is not None:
-            return _dump(self._whole).replace("\n", newline)
+            return _dump(self._whole).replace("\n", self._newline or newline)
         newline = self._newline or newline
         out = []
         for entry in self.entries:
