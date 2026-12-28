@@ -99,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     ats.add_argument("target", help="The job's name, like globex-backend-engineer, or a CV page (.html).")
     postings = sub.add_parser("add-postings", help="Add postings found anywhere else (a LinkedIn alert, a link a friend sent) to the pipeline, checked by the search filters.")
     postings.add_argument("--file", required=True, help="A JSON list of postings, each its url, company and role, and maybe location and via.")
+    finding = sub.add_parser("find", help="Search a public list of open jobs, at companies not tracked too, by title, and add the newest that pass the search filters to the pipeline.")
+    finding.add_argument("--file", help='A JSON file such as {"titles": ["Product Manager"], "remote": true, "countries": ["GB"], "days": 30}, each part optional. Without titles, the title_keywords in preferences.')
     offer = sub.add_parser("offer", help="Save an offer with its job, set the job to Offer, and set the pay against the minimum in preferences.")
     offer.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     offer.add_argument("--file", required=True, help='A JSON file such as {"amount": 66000, "currency": "EUR", "period": "year"}.')

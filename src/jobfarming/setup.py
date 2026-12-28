@@ -45,7 +45,7 @@ def _copy(src: Path, dst: Path) -> None:
         raise SetupError(f"Could not write `{dst}` ({e.strerror}). Check that you can write to this folder.") from e
 
 
-REQUIRED_MODULES = ("pydantic", "ruamel.yaml", "playwright")
+REQUIRED_MODULES = ("pydantic", "ruamel.yaml", "playwright", "duckdb")
 
 
 @dataclass(frozen=True)
