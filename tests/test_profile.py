@@ -893,3 +893,14 @@ def test_every_problem_pydantic_finds_carries_its_fix(tmp_path, files, message):
     write_profile(tmp_path, **files)
 
     assert [p.message for p in validate(tmp_path)] == [message]
+
+
+def test_a_cv_template_jobfarming_does_not_have_is_a_problem_that_names_the_ones_it_has(tmp_path):
+    folder = tmp_path / "data" / "profile"
+    folder.mkdir(parents=True)
+    (folder / "preferences.yaml").write_text("cv_template: classic\n", encoding="utf-8")
+    assert validate(tmp_path) == []
+
+    (folder / "preferences.yaml").write_text("cv_template: fancy\n", encoding="utf-8")
+    [problem] = validate(tmp_path)
+    assert (problem.file, problem.message) == ("preferences.yaml", "`cv_template`: write one of 'standard' or 'classic'.")

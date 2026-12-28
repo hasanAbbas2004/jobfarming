@@ -1,6 +1,6 @@
 [project]
 name = "jobfarming"
-version = "0.1.0"
+version = "0.2.0"
 description = "A whole job search inside Claude Code, from one traced career profile."
 readme = "README.md"
 license = "MIT"

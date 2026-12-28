@@ -181,9 +181,12 @@ class Preferences(_Model):
     writing_rules: list[WritingRule] = []
     # Words and phrases no CV, cover letter or answer may use, such as a client's name or a title the user doesn't use.
     never_use: list[NeverUse] = []
+    # The look of every CV and cover letter: one of the built-in designs (`CV_TEMPLATES` in documents/render.py).
+    # None, not "standard", when unset: every value here is text that a fit report's reason may cite.
+    cv_template: Literal["standard", "classic"] | None = None
 
 
-STYLE_ONLY = ("writing_rules", "never_use")  # preferences for how documents are written: they rule out no job
+STYLE_ONLY = ("writing_rules", "never_use", "cv_template")  # preferences for how documents are written: they rule out no job
 
 
 # Sections that are lists of entries, and the model of one entry in each.

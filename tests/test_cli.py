@@ -2760,3 +2760,21 @@ def test_a_cv_whose_text_copy_cant_be_written_leaves_no_old_pdf_to_send(tmp_path
     assert main(["render", str(folder / "cv.json")]) == 1
     assert not (folder / "cv.pdf").exists()
     assert "cv.txt" in capsys.readouterr().out
+
+
+def test_cv_template_in_preferences_sets_the_look_of_every_cv_and_cover_letter(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, contact="name: Maya Lin\nlocation: Berlin\n", preferences="cv_template: classic\n",
+                experience="- {id: acme, organization: Acme, location: Berlin, start: 2021, end: present, titles: [Tech Lead], bullets: [{id: acme-team, text: Led a team at Acme as Tech Lead}]}\n")
+    job = root / "data" / "jobs" / "globex-engineer"
+    job.mkdir(parents=True)
+    (job / "state.yaml").write_text("company: Globex\nrole: Engineer\n", encoding="utf-8")
+    role = {"title": {"text": "Tech Lead, Acme", "cites": ["acme-team"]}, "meta": {"text": "Berlin", "cites": ["acme"]}}
+    (job / "cv.json").write_text(json.dumps({"sections": [{"heading": "Experience", "items": [role]}]}), encoding="utf-8")
+    (job / "cover.json").write_text(json.dumps({"paragraphs": [{"text": "I lead teams.", "cites": ["acme"]}]}), encoding="utf-8")
+
+    assert main(["render", "data/jobs/globex-engineer/cv.json"]) == 0
+    assert main(["render", "data/jobs/globex-engineer/cover.json"]) == 0
+
+    cv, cover = ((job / name).read_text(encoding="utf-8") for name in ("cv.html", "cover.html"))
+    assert '<h3>Acme <span class="place">Berlin</span></h3>\n<h4>Tech Lead</h4>' in cv
+    assert "The classic CV" in cv and "The classic CV" in cover

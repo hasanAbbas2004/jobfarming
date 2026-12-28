@@ -269,3 +269,75 @@ def test_a_prep_document_escapes_every_text():
                 "learn": [{"gap": text, "advice": text}], "questions": [{"question": text, "good_answer": [text], "evidence": [line]}]}
 
     assert "<b>" not in render_prep(document, company=text, role=text)
+
+
+def classic_role(title, dates, place, cite, bullet):
+    def line(text):
+        return {"text": text, "cites": [cite]}
+
+    return {"title": line(title), "dates": line(dates), "meta": line(place), "bullets": [line(bullet)]}
+
+
+def classic_text(*roles, employers):
+    page = render_cv({"sections": [{"heading": "Experience", "items": list(roles)}]}, CONTACT, template="classic", employers=employers)
+    return [" ".join(row.split()) for row in re.sub(r"<[^>]+>", "", page.split("<h2>Experience</h2>")[1]).splitlines() if row.strip()]
+
+
+def test_the_classic_cv_gives_an_employer_and_its_place_a_row_and_lists_roles_there_in_a_row_under_it():
+    rows = classic_text(
+        classic_role("Tech Lead, Acme, Inc", "2021 – Present", "Berlin", "acme-lead", "Led."),
+        classic_role("Engineer, Acme, Inc", "2019 – 2021", "Berlin", "acme-engineer", "Built."),
+        classic_role("Intern, Globex", "2018", "Paris", "globex", "Learned."),
+        employers={"acme-lead": "Acme, Inc", "acme-engineer": "Acme, Inc", "globex": "Globex"},
+    )
+
+    assert rows == [
+        "Acme, Inc Berlin",
+        "Tech Lead 2021 – Present", "Led.",
+        "Engineer 2019 – 2021", "Built.",
+        "Globex Paris",
+        "Intern 2018", "Learned.",
+    ]
+
+
+def test_a_classic_item_whose_title_does_not_name_its_employer_is_printed_whole():
+    project = {"title": {"text": "Trail, Acme edition", "cites": ["trail"]}, "dates": {"text": "2022", "cites": ["trail"]}}
+
+    assert classic_text(classic_role("Tech Lead", "2021", "Berlin", "acme", "Led."), project, employers={"acme": "Acme"}) == [
+        "Tech Lead 2021", "Berlin", "Led.", "Trail, Acme edition 2022"]
+
+
+def test_the_classic_header_puts_the_location_on_its_own_line_above_the_ways_to_reach_the_user():
+    contact = CONTACT.model_copy(update={"location": "Berlin, Germany"})
+
+    header = re.sub(r"<[^>]+>", "", render_cv({"sections": []}, contact, template="classic").split("</h1>")[1])
+
+    assert [row for row in header.splitlines() if row.strip()] == [
+        "Berlin, Germany", "+1 555 0100 · maya@example.com · github.com/mayalin"]
+
+
+def test_a_cover_letter_takes_the_same_template_as_the_cv():
+    contact = CONTACT.model_copy(update={"location": "Berlin, Germany"})
+    letter = {"paragraphs": [{"text": "I write Python.", "cites": ["python"]}]}
+
+    page = render_cover_letter(letter, contact, company="Globex", role="Engineer", template="classic")
+
+    def header_and_style(html):
+        return html.split("</h1>")[1].split("</div>")[0].split(), html.split("<style>")[1].split("</style>")[0]
+
+    assert header_and_style(page) == header_and_style(render_cv({"sections": []}, contact, template="classic"))
+
+
+def test_a_second_role_at_an_employer_that_gives_no_place_stays_under_its_row():
+    second = classic_role("Engineer, Acme", "2019 – 2021", "", "acme-2", "Built.")
+    del second["meta"]
+
+    rows = classic_text(classic_role("Lead, Acme", "2021", "Berlin", "acme-1", "Led."), second, employers={"acme-1": "Acme", "acme-2": "Acme"})
+
+    assert rows == ["Acme Berlin", "Lead 2021", "Led.", "Engineer 2019 – 2021", "Built."]
+
+
+@pytest.mark.parametrize("title", ["Engineer, Acme, Inc", "Engineer at Acme, Inc", "Engineer – Acme, Inc", "Engineer | ACME,  Inc"])
+def test_the_classic_cv_finds_the_employer_however_the_title_joins_it(title):
+    assert classic_text(classic_role(title, "2021", "Berlin", "acme", "Built."), employers={"acme": "Acme, Inc"}) == [
+        "Acme, Inc Berlin", "Engineer 2021", "Built."]

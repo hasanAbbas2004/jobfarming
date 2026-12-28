@@ -5,6 +5,7 @@ import json
 
 from test_cli import add_globex, repo
 
+from jobfarming.documents.ats import check_page
 from jobfarming.tools import main
 
 PROFILE = {"skills": "- {id: python, name: Python}\n- {id: sql, name: SQL}\n",
@@ -140,3 +141,9 @@ def test_an_email_only_in_a_header_fails_and_a_rendered_cv_never_puts_it_there(t
     assert main(["render", str(folder / "cv.json")]) == 0
     page = (folder / "cv.html").read_text(encoding="utf-8")
     assert "<header>" not in page.split("</style>")[-1] and "<header " not in page
+
+
+def test_two_date_ranges_on_a_job_title_under_its_employer_are_warned_about():
+    page = "<h3>Acme</h3><h4>Engineer 2019 – 2020, 2022 – 2023</h4>"
+
+    assert any("two date ranges" in why for _, why in check_page(page).issues)
