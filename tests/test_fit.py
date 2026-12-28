@@ -352,3 +352,18 @@ def test_a_blocked_location_phrase_or_title_word_is_only_a_warning_and_may_be_li
             {"preference": "blocked_location_phrases", "job_says": "US only"},
             {"preference": "blocked_title_words", "job_says": "Senior Backend Engineer"}]
     assert failures(check_fit(report(deal_breakers=hits, verdict="Skip"), loaded, description, job)) == []
+
+
+@pytest.mark.parametrize("name", ["Classic", "Standard"])
+def test_the_cv_template_is_never_a_deal_breaker_nor_backs_a_reason(tmp_path, name):
+    folder = tmp_path / "data" / "profile"
+    profile(tmp_path)
+    (folder / "preferences.yaml").write_text(PREFERENCES + "cv_template: classic\n", encoding="utf-8")
+    loaded = load_profile(tmp_path)
+
+    hit = [{"preference": "cv_template", "job_says": "Kubernetes in production"}]
+    [(where, _)] = failures(check_fit(report(deal_breakers=hit, verdict="Skip"), loaded, DESCRIPTION))
+    assert where == "deal_breakers[0]"
+
+    reason = {"text": f"You want work at {name}.", "cites": ["preferences"]}
+    assert [w for w, _ in failures(check_fit(report(reason=reason), loaded, DESCRIPTION))] == ["reason"]

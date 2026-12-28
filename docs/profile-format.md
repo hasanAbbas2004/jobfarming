@@ -143,7 +143,11 @@ writing_rules:
   - Never call me a founder
 # Words and phrases no CV, cover letter or application answer may use (optional):
 never_use: [Co-Founder, Bluth Company]
+# The look of every CV and cover letter (optional): standard, or classic
+cv_template: classic
 ```
+`cv_template` picks one of the built-in designs. `standard`, used when it isn't set, puts your name on the left and each job title and employer on one line. `classic` centres your name, and gives each employer and its place a row of its own, with the job titles you held there under it. The words and the checks are the same in both. A CV or letter already rendered keeps its look until it is rendered again.
+
 `writing_rules` are your own rules, in plain words, for every CV, cover letter and application answer: what to keep short, what to lead with, a word never to use. Each is one line of text. A rule shapes wording and what is left out; it never adds a fact, so a rule asking for one the profile doesn't have can't be kept, and Claude says so. Tell Claude a rule ("never call me a founder") and it is saved here.
 
 **What the newer filters rule out, and how.** None of them forces a Skip in a fit report: each can misread a posting, so `filters` and `fit` only warn, and Claude judges the job (you chose it). A scan skips every posting any filter rules out, with the reason in `data/pipeline.yaml`. All matching ignores case and spacing, and a word never matches inside another word (`US` isn't in "Austin").

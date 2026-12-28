@@ -2,7 +2,7 @@ import json
 import re
 
 from jobfarming.documents.trace import Line, Result, as_line, check_lines, quoted_in, unbacked
-from jobfarming.profile import STYLE_ONLY, Profile
+from jobfarming.profile import STYLE_ONLY, Preferences, Profile
 from jobfarming.search import FilterHit, company_key, passes_filters
 
 VERDICTS = ("Go", "Maybe", "Skip")
@@ -105,7 +105,7 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
     elif "preferences" in line.cites and profile.preferences is None:
         fail("reason", line.text, "cites `preferences`, but you have no preferences.yaml yet. Fill it in, or cite profile entries only.")
     else:
-        found.append(("reason", _checked(line, profile, extra_sources={"preferences": profile.preferences.model_copy(update=dict.fromkeys(STYLE_ONLY, []))}, common=" ".join(VERDICTS))))
+        found.append(("reason", _checked(line, profile, extra_sources={"preferences": Preferences(**profile.preferences.model_dump(exclude=set(STYLE_ONLY)))}, common=" ".join(VERDICTS))))
 
     return found
 

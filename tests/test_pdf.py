@@ -13,7 +13,7 @@ from pypdf import PdfReader
 
 from jobfarming.documents.render import render_cover_letter, render_cv
 from jobfarming.pdf import PdfError, install_chromium, print_pdf
-from jobfarming.profile import Contact
+from jobfarming.profile import Contact, Link
 from jobfarming.setup import health_check, run_setup
 
 pytestmark = pytest.mark.chromium
@@ -159,3 +159,20 @@ def test_printing_runs_no_script_asks_for_nothing_and_tags_the_pdf():
     assert asked == []
     assert "static" in reader.pages[0].extract_text()
     assert reader.trailer["/Root"]["/MarkInfo"]["/Marked"]
+
+
+def test_the_classic_cv_keeps_a_long_place_and_a_long_address_on_the_page():
+    from playwright.sync_api import sync_playwright
+
+    contact = CONTACT.model_copy(update={"links": [Link(label="LinkedIn", url="https://linkedin.com/in/" + "maya-lin-product-" * 9)]})
+    role = {"title": {"text": "Lead, Acme", "cites": ["acme"]}, "dates": line("2021 – 2022"), "bullets": [line("Led.")],
+            "meta": line("Karachi, Pakistan · Remote · AI consultancy building automation for agencies and startups across Europe and the Gulf region")}
+    html = render_cv({"sections": [{"heading": "Experience", "items": [role]}]}, contact, template="classic", employers={"acme": "Acme"})
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 680, "height": 900})
+        page.set_content(html)
+        width = page.evaluate("document.documentElement.scrollWidth")
+        browser.close()
+    assert width == 680

@@ -1,0 +1,39 @@
+/* The classic CV: a centred name, a rule above each section, each employer with its place on one row and the job titles
+   held there under it. Like cv.css, one column of real text, so applicant tracking systems read it. */
+@page { size: A4; margin: 13mm 15mm; }
+* { box-sizing: border-box; }
+html { color: #000; background: #fff; }
+body {
+  margin: 0;
+  font-family: Lato, Carlito, Calibri, "Segoe UI", Arial, Helvetica, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.28;
+  font-variant-ligatures: none; /* a joined "fi" is one odd character in the PDF's text, which CV parsers misread */
+}
+main { max-width: 190mm; margin: 0 auto; padding: 10mm 0; }
+@media print { main { padding: 0; max-width: none; } }
+
+.header { text-align: center; }  /* not <header>: an ATS often drops that, and the contact details with it */
+h1 { font-size: 18pt; line-height: 1.15; margin: 0; }
+.headline { font-size: 11.5pt; margin: 0.5mm 0 0; }
+.contact { margin: 0.5mm 0 0; }
+.contact a { color: inherit; text-decoration: none; display: inline-block; max-width: 100%; overflow-wrap: anywhere; }  /* an address moves to a new line whole, and breaks only if it is wider than the page */
+
+section, .letter .header + * { margin-top: 3mm; padding-top: 1.5mm; border-top: 0.6pt solid #000; }
+h2 { font-size: 14pt; line-height: 1.2; margin: 0 0 1.5mm; }
+section > :not(h2) { margin-left: 3.5mm; }
+h3, h4 { font-size: inherit; margin-top: 0; margin-bottom: 0; display: flex; justify-content: space-between; gap: 4mm; }
+h4 { font-weight: normal; font-style: italic; }
+.item + h3, .item + h4 { margin-top: 1.5mm; }
+.dates { white-space: nowrap; }
+.place { text-align: right; }
+h3 .dates { font-weight: normal; font-style: italic; }
+.item { margin-bottom: 1mm; }
+.meta { margin: 0; font-style: italic; }
+.item p { margin: 0; }
+ul { margin: 0.8mm 0 0; padding-left: 7mm; }
+li { margin: 0; }
+
+/* Pages break between bullets, never after a heading or inside a bullet, as in cv.css. */
+h2, h3, h4, .meta { break-after: avoid; }
+li, .item p { break-inside: avoid; }

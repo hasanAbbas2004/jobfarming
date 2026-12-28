@@ -325,15 +325,17 @@ def _render(root: Path, file: str) -> int:
         print(_not_rendered(file))
         _discard_outputs(root, user_path(root, file))
         return 1
+    template = (profile.preferences and profile.preferences.cv_template) or "standard"
     try:
         if kind == "answers":
             rendered = render_answers(document)
         elif kind == "message":
             rendered = render_message(document, profile.contact)
         elif kind == "cover":
-            rendered = render_cover_letter(document, profile.contact, job["company"], job["role"])
+            rendered = render_cover_letter(document, profile.contact, job["company"], job["role"], template)
         else:
-            rendered = render_cv(document, profile.contact)
+            employers = {i: role.organization for role in profile.sections.get("experience", []) for i in profile.family(role.id)}
+            rendered = render_cv(document, profile.contact, template, employers)
         if kind not in ("answers", "message"):
             _clear(out.with_suffix(".pdf"))  # first, so that whatever fails next, no outdated PDF is left to send
         _publish(out, rendered)

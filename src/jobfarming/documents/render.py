@@ -8,6 +8,7 @@ from jobfarming.profile import Contact
 from jobfarming.search import web_address
 
 TEMPLATES = Path(__file__).parents[1] / "templates"
+CV_TEMPLATES = {"standard": "cv.css", "classic": "cv-classic.css"}  # by the name `cv_template` in preferences gives
 
 
 def _text(line) -> str:
@@ -28,14 +29,14 @@ def _link(label: str, url: str) -> str:
     return escape(label)  # anything else (javascript:, file:) is shown, never linked
 
 
-def _contact(contact: Contact | None) -> str:
+def _contact(contact: Contact | None, template: str = "standard") -> str:
     if contact is None:
         return ""
-    parts = [escape(p) for p in (contact.email, contact.phone, contact.location) if p]
-    if contact.email:
-        parts[0] = _link(contact.email, f"mailto:{contact.email}")
-    parts += [_link(link.url.removeprefix("https://").removeprefix("http://"), link.url) for link in contact.links]
-    return f'<p class="contact">{" · ".join(parts)}</p>'
+    email = _link(contact.email, f"mailto:{contact.email}") if contact.email else ""
+    phone, location = escape(contact.phone or ""), escape(contact.location or "")
+    links = [_link(link.url.removeprefix("https://").removeprefix("http://"), link.url) for link in contact.links]
+    rows = [[location], [phone, email, *links]] if template == "classic" else [[email, phone, location, *links]]
+    return "\n".join(f'<p class="contact">{" · ".join(filter(None, row))}</p>' for row in rows if any(row) or template == "standard")
 
 
 def _item(item: dict) -> str:
@@ -53,6 +54,40 @@ def _item(item: dict) -> str:
     if item.get("bullets"):
         html.append("<ul>\n" + "\n".join(f"<li>{_text(b)}</li>" for b in item["bullets"]) + "\n</ul>")
     return '<div class="item">\n' + "\n".join(html) + "\n</div>"
+
+
+def _employer(item: dict, employers: dict[str, str]) -> tuple[str, str] | None:
+    """The job title and employer of an item titled `Job title, Employer` (or joined by "at", a dash or a bar), or None
+    if its title doesn't end with the employer. That is the one its cited role has in the profile, since either part may
+    hold a comma itself."""
+    title = item.get("title")
+    if not isinstance(title, dict):
+        return None
+    for cite in title.get("cites", []):
+        name = r"\s+".join(re.escape(word) for word in employers.get(cite, "").split())
+        if name and (found := re.fullmatch(rf"(.*\S)(?:\s*,|\s+(?:at|[-–—|]))\s+{name}", title["text"].strip(), re.IGNORECASE)):
+            return found[1], employers[cite]
+    return None
+
+
+def _classic_items(items: list[dict], employers: dict[str, str]) -> str:
+    """Items with each employer and its place on one row, and the job titles held there, one after another, under it."""
+    html, above = [], None
+    for item in items:
+        found = _employer(item, employers)
+        if found is None:
+            html.append(_item(item))
+            above = None
+            continue
+        title, employer = found
+        place = _text(item.get("meta"))
+        if above is None or employer != above[0] or place not in ("", above[1]):  # a role with no place of its own stays under the row
+            html.append(f"<h3>{escape(employer)}" + (f' <span class="place">{place}</span>' if place else "") + "</h3>")
+            above = (employer, place)
+        dates = f' <span class="dates">{_text(item["dates"])}</span>' if item.get("dates") else ""
+        rest = _item({k: v for k, v in item.items() if k in ("text", "bullets")})
+        html.append(f"<h4>{escape(title)}{dates}</h4>\n{rest}")
+    return "\n".join(html)
 
 
 def render_cv_text(document: dict, contact: Contact | None) -> str:
@@ -77,15 +112,20 @@ def render_cv_text(document: dict, contact: Contact | None) -> str:
     return "\n\n".join(b for b in blocks if b) + "\n"
 
 
-def render_cv(document: dict, contact: Contact | None) -> str:
-    """The CV as one HTML page: single column, standard headings, no tables or images."""
+def render_cv(document: dict, contact: Contact | None, template: str = "standard", employers: dict[str, str] | None = None) -> str:
+    """The CV as one HTML page: single column, standard headings, no tables or images. `template` is one of
+    `CV_TEMPLATES`; `employers` gives the employer of each role in the profile by its ID and its bullets' IDs, for a template that groups by it."""
     name = escape(contact.name) if contact else "CV"
     headline = f'<p class="headline">{_text(document["headline"])}</p>' if document.get("headline") else ""
+
+    def items(found: list[dict]) -> str:
+        return _classic_items(found, employers or {}) if template == "classic" else "\n".join(_item(i) for i in found)
+
     sections = "\n".join(
-        f"<section>\n<h2>{_text(section.get('heading'))}</h2>\n" + "\n".join(_item(i) for i in section.get("items", [])) + "\n</section>"
+        f"<section>\n<h2>{_text(section.get('heading'))}</h2>\n" + items(section.get("items", [])) + "\n</section>"
         for section in document.get("sections", [])
     )
-    css = (TEMPLATES / "cv.css").read_text(encoding="utf-8")
+    css = (TEMPLATES / CV_TEMPLATES[template]).read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -99,7 +139,7 @@ def render_cv(document: dict, contact: Contact | None) -> str:
 <div class="header">
 <h1>{name}</h1>
 {headline}
-{_contact(contact)}
+{_contact(contact, template)}
 </div>
 {sections}
 </main>
@@ -108,11 +148,11 @@ def render_cv(document: dict, contact: Contact | None) -> str:
 """
 
 
-def render_cover_letter(letter: dict, contact: Contact | None, company: str, role: str) -> str:
-    """A cover letter as one HTML page in the CV's style: the user's contact details, then the letter."""
+def render_cover_letter(letter: dict, contact: Contact | None, company: str, role: str, template: str = "standard") -> str:
+    """A cover letter as one HTML page in the style of the CV `template`: the user's contact details, then the letter."""
     name = escape(contact.name) if contact else ""
     body = "\n".join(f"<p>{_text(p)}</p>" for p in letter.get("paragraphs", []))
-    css = (TEMPLATES / "cv.css").read_text(encoding="utf-8")
+    css = (TEMPLATES / CV_TEMPLATES[template]).read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -125,7 +165,7 @@ def render_cover_letter(letter: dict, contact: Contact | None, company: str, rol
 <main class="letter">
 <div class="header">
 <h1>{name}</h1>
-{_contact(contact)}
+{_contact(contact, template)}
 </div>
 <p class="meta">{escape(role)} at {escape(company)}</p>
 <p>Dear {escape(company)} hiring team,</p>

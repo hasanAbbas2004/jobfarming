@@ -33,7 +33,7 @@ class _Page(HTMLParser):
             self.attrs_css.append(attrs["style"])
         if tag in ("style", "script"):
             self.skip += 1
-        if tag in ("h1", "h2", "h3"):
+        if tag in ("h1", "h2", "h3", "h4"):
             self.heading = []
         if tag in ("header", "footer"):
             self.region.append(tag)
@@ -43,7 +43,7 @@ class _Page(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("style", "script"):
             self.skip = max(0, self.skip - 1)
-        if tag in ("h1", "h2", "h3") and self.heading is not None:
+        if tag in ("h1", "h2", "h3", "h4") and self.heading is not None:
             self.headings.append(" ".join(self.heading).strip())
             self.heading = None
         if tag in ("header", "footer") and self.region:

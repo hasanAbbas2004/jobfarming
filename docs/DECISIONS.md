@@ -45,7 +45,7 @@
   - a tailored CV
   - a cover letter
   - answers to application questions: common questions are generated, and the user pastes the specific ones
-- The CV is generated only for jobs the user picks and asks for. One template.
+- The CV is generated only for jobs the user picks and asks for. One template. Decided 2026-12-28: a second built-in template, `classic`, chosen with `cv_template` in preferences.yaml for every CV and cover letter. Templates are built in, never made from a file the user gives.
 - Output formats (no Markdown):
   - CV and cover letter: **PDF and HTML**
   - application answers: `.txt`, ready to copy. Decided on 2026-12-18 (#11): unlike a cover letter, an answer may cite the saved job description, because "Why this company?" needs something about the company. Such a line can't also cite the profile, so a fact about the job can't be mixed into one about the user. The check can't catch a line that cites only the description and still claims it as the user's ("I ran Kubernetes"): the prompt forbids it and the user is asked to read every answer.
