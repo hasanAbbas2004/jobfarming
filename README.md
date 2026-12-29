@@ -81,7 +81,7 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), or just its name ("find Globex's job board"), and Claude looks for its board on each system. Then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
-- **Postings from anywhere else.** Paste a LinkedIn or Indeed job alert, or a list of links, and the postings go into your pipeline through the same search filters.
+- **Postings from anywhere else.** Paste a LinkedIn or Indeed job alert, or a list of links, and the postings go into your pipeline through the same search filters. Ask "where else can I look?" for the page of remote jobs open to your country on [Landed](https://www.landed.jobs/remote-jobs/pakistan), whose terms don't allow a tool to copy its listings: open it, and paste the jobs you like.
 - **UK visa sponsors.** "Does Globex sponsor visas?" looks the company up on the UK's register of licensed sponsors. Not found means unconfirmed, since the register lists legal names, never that it doesn't sponsor.
 
 - **Remote job feeds.** Say "also check Remotive" to have each scan read a site that lists remote jobs from many companies: Remotive, Himalayas, RemoteOK, Jobicy, We Work Remotely, Working Nomads or Hacker News' monthly "Who is hiring?" thread. A job found there and on the company's own board is listed once. Feeds often say "Anywhere" for a job open in one country only, so their postings say where the location came from, and Claude looks for the employer's own posting when you add one.
