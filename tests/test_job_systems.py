@@ -680,3 +680,208 @@ def test_each_board_gives_the_day_a_posting_was_posted_where_its_job_system_says
 
     for link, (opener, posted) in days.items():
         assert [p.posted for p in read_board(link, opener, now=now).postings] == posted, link
+
+
+# BambooHR, Personio, Rippling and Pinpoint.
+
+BAMBOO_JOB = "https://globex.bamboohr.com/careers/42"
+PERSONIO_JOB = "https://globex.jobs.personio.com/job/42"
+UUID, OTHER_UUID = "1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c", "2c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c"
+RIPPLING_JOB = f"https://ats.rippling.com/globex/jobs/{UUID}"
+PINPOINT_JOB = f"https://globex.pinpointhq.com/en/postings/{UUID}"
+PERSONIO_FEED, PERSONIO_ENGLISH = saved("personio-feed.xml"), saved("personio-feed-en.xml")
+
+
+def test_a_bamboohr_posting():
+    opener = answering(saved("bamboohr-posting.json"))
+
+    job = fetch_job(f"{BAMBOO_JOB}?source=x", opener)
+
+    assert opener.asked == ["https://globex.bamboohr.com/careers/42/detail"]
+    assert job == Fetched("Backend Engineer", None, (
+        "Location: Remote, India\nTeam: Platform\nType: Full-Time\nWork model: Remote\nPay: $98000-$129000\n\n"
+        "Globex moves parcels.\n\nRequirements\n\n- 5+ years of experience with Python"), "BambooHR")
+
+
+def test_a_bamboohr_posting_is_closed_only_when_bamboohr_no_longer_has_it():
+    assert check_open(BAMBOO_JOB, answering(saved("bamboohr-posting.json"))) == Open()
+    assert isinstance(check_open(BAMBOO_JOB, answering((404, b'{"type":"not_found"}'))), Closed)
+    assert isinstance(check_open(BAMBOO_JOB, answering((302, b""))), Unreadable)  # a company it doesn't have
+    draft = json.loads(saved("bamboohr-posting.json")[1])
+    draft["result"]["jobOpening"]["jobOpeningStatus"] = "On Hold"
+    assert isinstance(check_open(BAMBOO_JOB, answering((200, json.dumps(draft).encode()))), Unreadable)
+
+
+def test_a_bamboohr_board():
+    opener = answering(saved("bamboohr-board.json"))
+
+    board = read_board("https://globex.bamboohr.com/careers", opener)
+
+    assert opener.asked == ["https://globex.bamboohr.com/careers/list"]
+    assert (board.link, board.name) == ("https://globex.bamboohr.com/careers", "globex")
+    assert rows(board) == [(BAMBOO_JOB, "Backend Engineer", None, "Remote, India"),
+                           ("https://globex.bamboohr.com/careers/43", "Designer", None, "Manchester, Greater Manchester")]
+
+
+def test_a_rippling_posting():
+    opener = answering(saved("rippling-posting.json"))
+
+    job = fetch_job(f"https://ats.rippling.com/en-GB/globex/jobs/{UUID}?src=x", opener)
+
+    assert opener.asked == [f"https://api.rippling.com/platform/api/ats/v1/board/globex/jobs/{UUID}"]
+    assert job == Fetched("Backend Engineer", "Globex Inc.", (
+        "Location: Lisbon, Portugal\nAdditional locations: Remote (Portugal)\nTeam: Platform\nType: Salaried, full-time\n"
+        "Pay: 60,000 to 80,000.50 EUR a year (Lisbon)\n\n"
+        "Globex moves parcels.\n\nRequirements\n\n- 5+ years of experience with Python"), "Rippling")
+
+
+def test_a_rippling_posting_is_closed_only_when_its_board_is_still_there():
+    assert check_open(RIPPLING_JOB, answering(saved("rippling-posting.json"))) == Open()
+    assert isinstance(check_open(RIPPLING_JOB, answering((404, b'{"ok": false, "error": "There was a client validation error"}'))), Closed)
+    renamed = (404, b'{"error_code":"RESOURCE_NOT_FOUND","message":"Job Board not found","resource":null}')
+    assert isinstance(check_open(RIPPLING_JOB, answering(renamed)), Unreadable)
+
+
+def test_a_rippling_board_lists_a_job_in_several_places_once():
+    opener = answering(saved("rippling-board.json"))
+
+    board = read_board("https://ats.rippling.com/en-GB/globex/jobs", opener)
+
+    assert opener.asked == ["https://api.rippling.com/platform/api/ats/v1/board/globex/jobs"]
+    assert (board.link, board.name) == ("https://ats.rippling.com/globex/jobs", "globex")
+    assert rows(board) == [(RIPPLING_JOB, "Backend Engineer", None, "Lisbon, Portugal; Remote (Portugal)"),
+                           (f"https://ats.rippling.com/globex/jobs/{OTHER_UUID}", "Designer", None, "Porto, Portugal")]
+
+
+def test_a_pinpoint_posting_is_read_from_its_companys_board():
+    opener = answering(saved("pinpoint-board.json"))
+
+    job = fetch_job(PINPOINT_JOB, opener)
+
+    assert opener.asked == ["https://globex.pinpointhq.com/postings.json"]
+    assert (job.title, job.company, job.source) == ("Backend Engineer", None, "Pinpoint")
+    assert job.text.startswith("Location: Lisbon, Lisboa\nTeam: Platform\nType: Full Time\nWork model: Hybrid\nPay: £60,000\nClosing date: 2027-01-31\n\n")
+    assert "Globex moves parcels.\n\nKey Responsibilities\nBuild the platform.\n\nSkills\n- 5+ years of experience with Python" in job.text
+    assert "Pay:" not in fetch_job(PINPOINT_JOB.replace(UUID, OTHER_UUID), opener).text  # the company hides it
+
+
+def test_a_pinpoint_posting_off_its_board_is_closed_only_when_its_page_is_gone():
+    url = PINPOINT_JOB.replace(UUID, "3c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c")
+    assert check_open(PINPOINT_JOB, answering(saved("pinpoint-board.json"))) == Open()
+    opener = answering(saved("pinpoint-board.json"), (404, b""))
+    assert isinstance(check_open(url, opener), Closed) and opener.asked[1] == url
+    assert isinstance(check_open(url, answering(saved("pinpoint-board.json"), (406, b""))), Unreadable)
+    assert isinstance(check_open(url, answering((404, b""))), Unreadable)
+
+
+def test_a_pinpoint_board():
+    board = read_board("https://globex.pinpointhq.com/", answering(saved("pinpoint-board.json")))
+
+    assert (board.link, board.name) == ("https://globex.pinpointhq.com", "globex")
+    assert rows(board) == [(PINPOINT_JOB, "Backend Engineer", None, "Lisbon, Lisboa"),
+                           (PINPOINT_JOB.replace(UUID, OTHER_UUID), "Designer", None, "Porto, Lisboa")]
+    assert "5+ years" in board.postings[0].description
+
+
+def test_a_personio_posting():
+    opener = answering(PERSONIO_ENGLISH, PERSONIO_FEED)  # in English first: the years filter reads no other language
+
+    job = fetch_job(f"{PERSONIO_JOB}?language=de&display=de", opener)
+
+    assert opener.asked == ["https://globex.jobs.personio.com/xml?language=en", "https://globex.jobs.personio.com/xml"]
+    assert job == Fetched("Backend Engineer (m/w/d)", "Globex GmbH", (
+        "Location: Berlin\nAdditional locations: Lisbon\nTeam: Platform\nType: Permanent, full-time\n\n"
+        "Your profile\n- 5+ years of experience with Python"), "Personio")
+
+
+def test_a_personio_posting_written_in_english_is_read_in_english():
+    opener = answering(PERSONIO_ENGLISH)
+
+    job = fetch_job("https://globex.jobs.personio.de/job/43", opener)
+
+    assert opener.asked == ["https://globex.jobs.personio.com/xml?language=en"]
+    assert job.title == "Designer" and "5+ years of experience with Python" in job.text
+
+
+def test_a_personio_posting_is_closed_only_when_its_page_is_gone_too():
+    gone = PERSONIO_JOB.replace("42", "99")
+    assert check_open(PERSONIO_JOB, answering(PERSONIO_FEED)) == Open()
+    opener = answering(PERSONIO_ENGLISH, PERSONIO_FEED, (404, b""))
+    assert isinstance(check_open(gone, opener), Closed) and opener.asked[2] == gone
+    assert isinstance(check_open(gone, answering(PERSONIO_ENGLISH, PERSONIO_FEED, (200, b"<html>"))), Unreadable)
+    assert isinstance(check_open(PERSONIO_JOB, answering((404, b""))), Unreadable)
+    assert isinstance(fetch_job(PERSONIO_JOB, answering((200, b'<!DOCTYPE x [<!ENTITY a "b">]><workzag-jobs/>'))), Unreadable)
+
+
+def test_a_personio_board_lists_a_posting_it_gives_no_text_for():
+    opener = answering(PERSONIO_FEED)
+
+    board = read_board("https://globex.jobs.personio.com", opener)
+
+    assert opener.asked == ["https://globex.jobs.personio.com/xml"] and board.name == "globex"
+    assert rows(board) == [(PERSONIO_JOB, "Backend Engineer (m/w/d)", "Globex GmbH", "Berlin; Lisbon"),
+                           (PERSONIO_JOB.replace("42", "43"), "Designer", "Globex GmbH", "Berlin; Lisbon")]
+
+
+@pytest.mark.parametrize("links", [
+    (BAMBOO_JOB, "http://Globex.bamboohr.com/careers/42/", f"{BAMBOO_JOB}/detail"),
+    (PERSONIO_JOB, "https://globex.jobs.personio.de/job/42?language=en"),
+    (RIPPLING_JOB, f"https://ats.rippling.com/de-DE/globex/jobs/{UUID.upper()}/apply?step=application"),
+    (PINPOINT_JOB, PINPOINT_JOB.replace("/en/", "/de/"), PINPOINT_JOB + "/applications/new"),
+])
+def test_each_new_systems_posting_has_one_key_however_its_link_is_written(links):
+    assert len({posting_key(link) for link in links}) == 1
+
+
+@pytest.mark.parametrize("link", ["https://globex.bamboohr.com/login", "https://globex.jobs.personio.com/imprint", "https://ats.rippling.com/globex/jobs",
+                                  "https://globex.pinpointhq.com/en/about", "https://bamboohr.com.evil.example/careers/42", "https://www.bamboohr.com/careers/42"])
+def test_a_link_that_names_no_posting_on_the_new_systems_is_not_read(link):
+    assert isinstance(fetch_job(link, lambda *a: pytest.fail("nothing should be asked")), NotSupported)
+
+
+def test_a_personio_posting_listed_without_text_in_either_language_is_open_but_not_saved():
+    french_only = answering(PERSONIO_FEED)  # 43 has no text in this feed, whichever language is asked for
+    assert check_open(PERSONIO_JOB.replace("42", "43"), french_only) == Open()
+    assert len(french_only.asked) == 2  # both languages, and never the page
+    assert isinstance(fetch_job(PERSONIO_JOB.replace("42", "43"), answering(PERSONIO_FEED)), Unreadable)
+
+
+def test_a_personio_companys_two_addresses_are_one_board():
+    boards = [read_board(f"https://globex.jobs.personio.{domain}/", answering(PERSONIO_FEED)) for domain in ("com", "de")]
+    assert {board.link for board in boards} == {"https://globex.jobs.personio.com"}
+
+
+def pinpoint_until(deadline: str) -> tuple[int, bytes]:
+    data = json.loads(saved("pinpoint-board.json")[1])
+    data["data"][0]["deadline_at"] = deadline
+    return 200, json.dumps(data).encode()
+
+
+def test_a_pinpoint_posting_past_its_deadline_is_closed_and_the_day_is_the_one_the_employer_wrote():
+    assert isinstance(check_open(PINPOINT_JOB, answering(pinpoint_until("2020-01-31T23:59:00Z"))), Closed)
+    assert len(read_board("https://globex.pinpointhq.com", answering(pinpoint_until("2020-01-31T23:59:00Z"))).postings) == 1
+    assert "Closing date: 2099-01-31\n" in fetch_job(PINPOINT_JOB, answering(pinpoint_until("2099-01-31T23:59:00-05:00"))).text
+
+
+def test_a_broken_entry_on_a_rippling_board_doesnt_hide_the_rest():
+    data = [{"name": "No id"}, None, *json.loads(saved("rippling-board.json")[1])]
+    assert len(read_board("https://ats.rippling.com/globex/jobs", answering((200, json.dumps(data).encode()))).postings) == 2
+
+
+@pytest.mark.parametrize(("low", "high", "said"), [(50, None, "from 50 USD an hour"), (None, 80.5, "up to 80.50 USD an hour"), (50, 50, "50 USD an hour")])
+def test_a_rippling_posting_keeps_pay_stated_at_one_end(low, high, said):
+    pay = [{"location": None, "currency": "USD", "frequency": "HOUR", "rangeStart": low, "rangeEnd": high}]
+    assert f"Pay: {said}\n" in fetch_job(RIPPLING_JOB, answering(changed("rippling-posting.json", payRangeDetails=pay))).text
+
+
+def test_a_bamboohr_posting_fills_a_place_from_either_field_and_keeps_its_pay_on_one_line():
+    data = json.loads(saved("bamboohr-posting.json")[1])
+    data["result"]["jobOpening"] |= {"atsLocation": {"country": "United States", "state": None, "city": None},
+                                     "location": {"city": "Austin", "state": "Texas", "addressCountry": None}, "compensation": "$98,000\nplus bonus"}
+    text = fetch_job(BAMBOO_JOB, answering((200, json.dumps(data).encode()))).text
+    assert text.startswith("Location: Austin, Texas, United States\n") and "Pay: $98,000 plus bonus\n" in text
+
+
+def test_a_bamboohr_board_that_isnt_there_says_how_to_stop_tracking_it():
+    board = read_board("https://globex.bamboohr.com/careers", answering((302, b"")))
+    assert isinstance(board, BoardFailure) and "remove-company https://globex.bamboohr.com/careers" in board.message

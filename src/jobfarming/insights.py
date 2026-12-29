@@ -18,6 +18,7 @@ ANSWERED = ("Responded", "Assessment", "Interview", "Offer", "Hired", "Rejected"
 INTERVIEWED = ("Interview", "Offer", "Hired")
 SOURCES = {"greenhouse": "Greenhouse", "ashbyhq": "Ashby", "lever": "Lever", "recruitee": "Recruitee", "teamtailor": "Teamtailor",
            "workable": "Workable", "smartrecruiters": "SmartRecruiters", "myworkdayjobs": "Workday", "breezy": "Breezy", "gem.com": "Gem",
+           "bamboohr": "BambooHR", "personio": "Personio", "rippling": "Rippling", "pinpointhq": "Pinpoint",
            "remotive": "Remotive", "himalayas": "Himalayas", "remoteok": "RemoteOK", "jobicy": "Jobicy", "weworkremotely": "We Work Remotely",
            "workingnomads": "Working Nomads", "ycombinator": "Hacker News"}
 

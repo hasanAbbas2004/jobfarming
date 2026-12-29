@@ -23,6 +23,10 @@ BOARDS = (
     ("SmartRecruiters", "https://careers.smartrecruiters.com/{}"),
     ("Breezy", "https://{}.breezy.hr"),
     ("Gem", "https://jobs.gem.com/{}"),
+    ("BambooHR", "https://{}.bamboohr.com/careers"),
+    ("Personio", "https://{}.jobs.personio.com"),
+    ("Rippling", "https://ats.rippling.com/{}/jobs"),
+    ("Pinpoint", "https://{}.pinpointhq.com"),
 )
 SUFFIXES = re.compile(r"\b(inc|llc|ltd|gmbh|corp|corporation|co|company|plc|ag|sa|bv|technologies|labs|hq)\b\.?", re.I)
 

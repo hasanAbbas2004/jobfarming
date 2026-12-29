@@ -1,0 +1,43 @@
+{
+ "meta": {
+  "totalCount": 2
+ },
+ "result": [
+  {
+   "id": "42",
+   "jobOpeningName": "Backend Engineer ",
+   "departmentLabel": "Platform",
+   "employmentStatusLabel": "Full-Time",
+   "location": {
+    "city": null,
+    "state": null
+   },
+   "atsLocation": {
+    "country": "India",
+    "state": null,
+    "province": "Remote",
+    "city": "Remote"
+   },
+   "isRemote": null,
+   "locationType": "1"
+  },
+  {
+   "id": "43",
+   "jobOpeningName": "Designer",
+   "departmentLabel": null,
+   "employmentStatusLabel": "Permanent",
+   "location": {
+    "city": "Manchester",
+    "state": "Greater Manchester"
+   },
+   "atsLocation": {
+    "country": null,
+    "state": null,
+    "province": null,
+    "city": null
+   },
+   "isRemote": null,
+   "locationType": "0"
+  }
+ ]
+}

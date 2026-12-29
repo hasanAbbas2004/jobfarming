@@ -1,0 +1,29 @@
+{
+ "meta": {},
+ "result": {
+  "jobOpening": {
+   "jobOpeningShareUrl": "https://globex.bamboohr.com/careers/42",
+   "jobOpeningName": "Backend Engineer ",
+   "jobOpeningStatus": "Open",
+   "departmentLabel": "Platform",
+   "employmentStatusLabel": "Full-Time",
+   "location": {
+    "city": null,
+    "state": null,
+    "postalCode": null,
+    "addressCountry": null
+   },
+   "atsLocation": {
+    "country": "India",
+    "countryId": "100",
+    "state": "Remote",
+    "city": "Remote"
+   },
+   "description": "<p>Globex moves parcels.</p><p>Requirements</p><ul><li>5+ years of experience with Python</li></ul>",
+   "compensation": "$98000-$129000",
+   "datePosted": "2026-12-23",
+   "locationType": "1"
+  },
+  "formFields": {}
+ }
+}

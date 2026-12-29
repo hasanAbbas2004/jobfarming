@@ -18,7 +18,7 @@ from jobfarming.search.scan import PUBLIC_LIST, same_job
 NAME = PUBLIC_LIST
 SOURCE = "https://storage.stapply.ai/jobs/v1/"
 
-# The job systems searched, by their name in the list. The first ten jobfarming also reads by link.
+# The job systems searched, by their name in the list. All but Paylocity and JazzHR jobfarming also reads by link.
 SYSTEMS = {
     "greenhouse": "Greenhouse", "ashby": "Ashby", "lever": "Lever", "recruitee": "Recruitee", "teamtailor": "Teamtailor",
     "workable": "Workable", "smartrecruiters": "SmartRecruiters", "workday": "Workday", "breezy": "Breezy HR", "gem": "Gem",
