@@ -14,3 +14,16 @@ def no_browser(request, monkeypatch):
 def no_real_home(tmp_path_factory, monkeypatch):
     """No test reads or writes the user's own jobfarming folder: a test that doesn't set its own home gets an empty one."""
     monkeypatch.setenv("JOBFARMING_HOME", str(tmp_path_factory.mktemp("home")))
+
+
+@pytest.fixture(autouse=True)
+def no_public_list(tmp_path_factory, monkeypatch):
+    """The public job list is on the network: a test that needs it publishes a small one of its own."""
+    monkeypatch.setattr("jobfarming.search.public_list.SOURCE", (tmp_path_factory.getbasetemp() / "no-public-list").as_posix() + "/")
+
+
+@pytest.fixture(autouse=True)
+def no_web_pages(monkeypatch):
+    """A posting's own page is on the network: a test that needs one serves it."""
+    monkeypatch.setattr("jobfarming.search.page._get", lambda url: (404, b"", None))
+    monkeypatch.setattr("jobfarming.search.page._public", lambda url: True)

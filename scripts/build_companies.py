@@ -18,16 +18,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
-import duckdb
-
 from jobfarming.basics import one_line, write_atomic
 from jobfarming.search.companies import FILE, KINDS
 from jobfarming.search.fetch import Board, open_board, patient, read_board
-from jobfarming.search.find import SOURCE
 from jobfarming.search.job_systems import find_board
+from jobfarming.search.public_list import connect, file_of
 
 # Not Workday: a scan waits 20 seconds between two requests to it, so a few dozen would take an hour. Not Gem: its file is empty.
-SYSTEMS = ("greenhouse", "ashby", "lever", "recruitee", "teamtailor", "smartrecruiters", "breezy", "bamboohr", "personio", "rippling", "pinpoint")
+SYSTEMS = ("greenhouse", "ashby", "lever", "recruitee", "teamtailor", "smartrecruiters", "breezy", "bamboohr", "personio", "pinpoint")
 LEAST_OFFICE, LEAST_REMOTE, LEAST_RECENT, MOST_JOBS = 8, 3, 3, 500
 MOST_ON_A_SYSTEM = 450  # those with the most remote jobs: each takes about 3 seconds to open
 STAFFING = re.compile(r"\b(?:staffing|recruit(?:ment|ing|ers?)|headhunt\w*|talent (?:pool|network|solutions)|outsourc\w*|clients?|demo|sandbox|test|manpower|staff|recruit"
@@ -44,12 +42,11 @@ def called(names: Counter, slug: str) -> str:
 
 
 def candidates() -> list[dict]:
-    db = duckdb.connect()
-    db.execute("install httpfs; load httpfs")
-    query = f"""select url, company, title, location, country_iso, is_remote or workplace_type = 'remote', left(posted_at, 10)
-                from read_parquet('{SOURCE}$system/jobs.parquet') where is_stale is not true"""
+    db = connect()
+    query = """select url, company, title, location, country_iso, is_remote or workplace_type = 'remote', left(posted_at, 10)
+                from read_parquet($file) where is_stale is not true"""
     with ThreadPoolExecutor(4) as pool:
-        answers = pool.map(lambda s: db.cursor().execute(query.replace("$system", s)).fetchall(), SYSTEMS)
+        answers = pool.map(lambda s: db.cursor().execute(query, {"file": file_of(s)}).fetchall(), SYSTEMS)
     since, boards = (date.today() - timedelta(days=45)).isoformat(), {}
     for url, company, title, location, country, remote, posted in (row for rows in answers for row in rows):
         found = find_board(url or "")

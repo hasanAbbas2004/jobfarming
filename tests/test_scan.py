@@ -18,7 +18,7 @@ from jobfarming.search.fetch import Board, BoardFailure, TooLarge, read_board
 from jobfarming.search.scan import ScanError, scan
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scan"
-SYSTEMS = "Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio, Rippling or Pinpoint"
+SYSTEMS = "Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio or Pinpoint"
 
 
 def answering(*answers):

@@ -219,7 +219,7 @@ def _give_back(groups: list, waiting: list[str]) -> list[str]:
 
 # An entry's own field: `- key:` or `  key:` at the start of a line, not a line of a user's block of text.
 _ALIASED_LINE = re.compile(r"^((?:- |  )([\w-]+):[ \t]+)([&*])([A-Za-z0-9_-]+)(?:[ \t]+([^\r\n]*?))?([ \t]*\r?)$", re.M)
-SCAN_KEYS = frozenset({"url", "company", "role", "location", "found", "filter", "reason", "via", "closed"})  # scan.SCAN_FIELDS
+SCAN_KEYS = frozenset({"url", "company", "role", "location", "found", "filter", "reason", "via", "careers_page", "asked_in", "closed"})  # scan.SCAN_FIELDS
 
 
 def unalias(text: str, anchors: dict | None = None) -> tuple[str, bool]:

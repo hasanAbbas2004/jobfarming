@@ -529,6 +529,11 @@ REGIONS = ["Worldwide", "Global", "Anywhere", "Pakistan", "EMEA", "APAC", "Asia"
     ("Remote - US or Lahore, Pakistan", False),
     ("Home Based - APAC", False),
     ("Remote (Asia)", False),
+    ("STT Global Data Centres India", True),  # "Global" is part of a name here
+    ("KR-SEONGNAM-GLOBAL R&D CENTER", True),
+    ("Chennai, Global Infocity", True),
+    ("Global Remote", False),
+    ("Worldwide Eligible", False),
 ])
 def test_with_only_remote_regions_a_posting_must_name_one_of_your_regions_or_no_place(location, ruled_out):
     from jobfarming.search.filters import passes_filters

@@ -24,7 +24,7 @@ Write their links to `data/_picks.json` with your file-writing tool, never on th
 - **"already saved … It already has a fit report"**: use that report as it is. With no report, or one that hasn't passed the check, run `jobfarming filters data/jobs/<folder>` (`prompts/add-job.md` step 4), then write or fix it in step 4.
 - **`[SKIP]`**: its full text breaks one of their search filters. It wasn't saved, and the pipeline says why. Put it in the table with the reason.
 - **`[CLOSED]`**: taken down. Say so in the table.
-- **`[FALLBACK]`**: jobfarming can't read that site. Fetch the page yourself and save it as `prompts/add-job.md` step 1 option 2 says, with its location in the names file, then run `jobfarming filters data/jobs/<folder>`: a `[SKIP]` there is a deal-breaker. If the page refuses, or has no description, leave the job out, give the user its link to paste from, and take the next spare instead.
+- **`[FALLBACK]`**: jobfarming can't read that site. If it says the site's terms don't allow a tool to read it, leave the job out and give the user its link. If it says all the page's text is in a file, take the description from that file, as `prompts/add-job.md` step 1 says. Else fetch the page yourself and save it as `prompts/add-job.md` step 1 option 2 says, with its location in the names file, then run `jobfarming filters data/jobs/<folder>`: a `[SKIP]` there is a deal-breaker. If the page refuses, or has no description, leave the job out, give the user its link to paste from, and take the next spare instead.
 - **`[NAME]`**: ask for the company's name at the end, with the table. Don't hold up the others.
 - **`[FAIL]`**: say what it says, with its fix.
 

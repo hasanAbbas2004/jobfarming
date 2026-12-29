@@ -93,7 +93,7 @@ A rule in the user's preferences checked before a job's fit is judged: blocked c
 _Avoid_: blacklist, screen
 
 **Tracked company**:
-A company whose board the user follows, saved with its name and board link.
+A company whose board the user follows, saved with its name and board link, or its careers page when it is read from the public job list.
 _Avoid_: watchlist, target company
 
 **Board**:
@@ -113,7 +113,7 @@ A company on the list shipped with jobfarming, with a board it reads, that the u
 _Avoid_: default company (nothing is tracked until the user picks it)
 
 **Public job list**:
-The files of open jobs Stapply publishes each day, which `find` searches by title. Not a job feed: a scan never reads it.
+The files of open jobs Stapply publishes each day, which `find` searches by title, with the companies they belong to. Not a job feed: a scan reads from it only the tracked companies whose job system jobfarming has no reader for.
 
 **Pipeline**:
 The postings that scans have found, each marked passed or skipped by the search filters, from which the user picks the ones to add as jobs.

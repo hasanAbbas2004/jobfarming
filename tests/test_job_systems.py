@@ -683,12 +683,11 @@ def test_each_board_gives_the_day_a_posting_was_posted_where_its_job_system_says
         assert [p.posted for p in read_board(link, opener, now=now).postings] == posted, link
 
 
-# BambooHR, Personio, Rippling and Pinpoint.
+# BambooHR, Personio and Pinpoint.
 
 BAMBOO_JOB = "https://globex.bamboohr.com/careers/42"
 PERSONIO_JOB = "https://globex.jobs.personio.com/job/42"
 UUID, OTHER_UUID = "1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c", "2c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c"
-RIPPLING_JOB = f"https://ats.rippling.com/globex/jobs/{UUID}"
 PINPOINT_JOB = f"https://globex.pinpointhq.com/en/postings/{UUID}"
 PERSONIO_FEED, PERSONIO_ENGLISH = saved("personio-feed.xml"), saved("personio-feed-en.xml")
 
@@ -722,36 +721,6 @@ def test_a_bamboohr_board():
     assert (board.link, board.name) == ("https://globex.bamboohr.com/careers", "globex")
     assert rows(board) == [(BAMBOO_JOB, "Backend Engineer", None, "Remote, India"),
                            ("https://globex.bamboohr.com/careers/43", "Designer", None, "Manchester, Greater Manchester")]
-
-
-def test_a_rippling_posting():
-    opener = answering(saved("rippling-posting.json"))
-
-    job = fetch_job(f"https://ats.rippling.com/en-GB/globex/jobs/{UUID}?src=x", opener)
-
-    assert opener.asked == [f"https://api.rippling.com/platform/api/ats/v1/board/globex/jobs/{UUID}"]
-    assert job == Fetched("Backend Engineer", "Globex Inc.", (
-        "Location: Lisbon, Portugal\nAdditional locations: Remote (Portugal)\nTeam: Platform\nType: Salaried, full-time\n"
-        "Pay: 60,000 to 80,000.50 EUR a year (Lisbon)\n\n"
-        "Globex moves parcels.\n\nRequirements\n\n- 5+ years of experience with Python"), "Rippling")
-
-
-def test_a_rippling_posting_is_closed_only_when_its_board_is_still_there():
-    assert check_open(RIPPLING_JOB, answering(saved("rippling-posting.json"))) == Open()
-    assert isinstance(check_open(RIPPLING_JOB, answering((404, b'{"ok": false, "error": "There was a client validation error"}'))), Closed)
-    renamed = (404, b'{"error_code":"RESOURCE_NOT_FOUND","message":"Job Board not found","resource":null}')
-    assert isinstance(check_open(RIPPLING_JOB, answering(renamed)), Unreadable)
-
-
-def test_a_rippling_board_lists_a_job_in_several_places_once():
-    opener = answering(saved("rippling-board.json"))
-
-    board = read_board("https://ats.rippling.com/en-GB/globex/jobs", opener)
-
-    assert opener.asked == ["https://api.rippling.com/platform/api/ats/v1/board/globex/jobs"]
-    assert (board.link, board.name) == ("https://ats.rippling.com/globex/jobs", "globex")
-    assert rows(board) == [(RIPPLING_JOB, "Backend Engineer", None, "Lisbon, Portugal; Remote (Portugal)"),
-                           (f"https://ats.rippling.com/globex/jobs/{OTHER_UUID}", "Designer", None, "Porto, Portugal")]
 
 
 def test_a_pinpoint_posting_is_read_from_its_companys_board():
@@ -827,14 +796,13 @@ def test_a_personio_board_lists_a_posting_it_gives_no_text_for():
 @pytest.mark.parametrize("links", [
     (BAMBOO_JOB, "http://Globex.bamboohr.com/careers/42/", f"{BAMBOO_JOB}/detail"),
     (PERSONIO_JOB, "https://globex.jobs.personio.de/job/42?language=en"),
-    (RIPPLING_JOB, f"https://ats.rippling.com/de-DE/globex/jobs/{UUID.upper()}/apply?step=application"),
     (PINPOINT_JOB, PINPOINT_JOB.replace("/en/", "/de/"), PINPOINT_JOB + "/applications/new"),
 ])
 def test_each_new_systems_posting_has_one_key_however_its_link_is_written(links):
     assert len({posting_key(link) for link in links}) == 1
 
 
-@pytest.mark.parametrize("link", ["https://globex.bamboohr.com/login", "https://globex.jobs.personio.com/imprint", "https://ats.rippling.com/globex/jobs",
+@pytest.mark.parametrize("link", ["https://globex.bamboohr.com/login", "https://globex.jobs.personio.com/imprint",
                                   "https://globex.pinpointhq.com/en/about", "https://bamboohr.com.evil.example/careers/42", "https://www.bamboohr.com/careers/42"])
 def test_a_link_that_names_no_posting_on_the_new_systems_is_not_read(link):
     assert isinstance(fetch_job(link, lambda *a: pytest.fail("nothing should be asked")), NotSupported)
@@ -864,17 +832,6 @@ def test_a_pinpoint_posting_past_its_deadline_is_closed_and_the_day_is_the_one_t
     assert "Closing date: 2099-01-31\n" in fetch_job(PINPOINT_JOB, answering(pinpoint_until("2099-01-31T23:59:00-05:00"))).text
 
 
-def test_a_broken_entry_on_a_rippling_board_doesnt_hide_the_rest():
-    data = [{"name": "No id"}, None, *json.loads(saved("rippling-board.json")[1])]
-    assert len(read_board("https://ats.rippling.com/globex/jobs", answering((200, json.dumps(data).encode()))).postings) == 2
-
-
-@pytest.mark.parametrize(("low", "high", "said"), [(50, None, "from 50 USD an hour"), (None, 80.5, "up to 80.50 USD an hour"), (50, 50, "50 USD an hour")])
-def test_a_rippling_posting_keeps_pay_stated_at_one_end(low, high, said):
-    pay = [{"location": None, "currency": "USD", "frequency": "HOUR", "rangeStart": low, "rangeEnd": high}]
-    assert f"Pay: {said}\n" in fetch_job(RIPPLING_JOB, answering(changed("rippling-posting.json", payRangeDetails=pay))).text
-
-
 def test_a_bamboohr_posting_fills_a_place_from_either_field_and_keeps_its_pay_on_one_line():
     data = json.loads(saved("bamboohr-posting.json")[1])
     data["result"]["jobOpening"] |= {"atsLocation": {"country": "United States", "state": None, "city": None},
@@ -886,10 +843,6 @@ def test_a_bamboohr_posting_fills_a_place_from_either_field_and_keeps_its_pay_on
 def test_a_bamboohr_board_that_isnt_there_says_how_to_stop_tracking_it():
     board = read_board("https://globex.bamboohr.com/careers", answering((302, b"")))
     assert isinstance(board, BoardFailure) and "remove-company https://globex.bamboohr.com/careers" in board.message
-
-
-def test_a_rippling_answer_about_another_posting_is_never_taken_for_the_one_asked_for():
-    assert isinstance(fetch_job(RIPPLING_JOB.replace(UUID, OTHER_UUID), answering(saved("rippling-posting.json"))), Unreadable)
 
 
 def test_a_pinpoint_deadline_given_as_a_day_lasts_until_that_day_is_over():
@@ -912,3 +865,24 @@ def test_a_pinpoint_deadline_that_never_comes_is_no_deadline():
     board = json.loads(body)
     board["data"][0]["deadline_at"] = "9999-12-31"
     assert isinstance(fetch_job(PINPOINT_JOB, answering((status, json.dumps(board).encode()))), Fetched)
+
+
+def test_rippling_is_never_asked_since_its_terms_dont_let_a_tool_read_its_boards():
+    def nothing(*a):
+        pytest.fail("nothing should be asked")
+
+    posting = f"https://ats.rippling.com/globex/jobs/{UUID}"
+
+    for found in (fetch_job(posting, nothing), check_open(posting, nothing)):
+        assert isinstance(found, NotSupported) and "Rippling's terms" in found.reason and "Read the web page" not in found.reason
+    board = read_board("https://ats.rippling.com/globex/jobs", nothing)
+    assert isinstance(board, BoardFailure) and "remove-company https://ats.rippling.com/globex/jobs" in board.message
+
+
+@pytest.mark.parametrize("link", ["https://ats.rippling.com:443/globex/jobs/1", "ats.rippling.com./globex/jobs/1", "https://www.rippling.com/careers"])
+def test_a_rippling_link_written_another_way_isnt_asked_either(link):
+    assert "Rippling's terms" in fetch_job(link, lambda *a: pytest.fail("nothing should be asked")).reason
+
+
+def test_a_site_with_a_similar_name_isnt_rippling():
+    assert "Rippling" not in fetch_job("https://notrippling.com/jobs/1", lambda *a: (404, b"")).reason

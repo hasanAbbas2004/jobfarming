@@ -17,6 +17,8 @@ Tests go only at these seams, agreed with the user beforehand (the rule itself i
 - #13 (chosen by analogy with #12): `check_mock(document, profile)`, `render_mock`, and the CLI (`mock`).
 - #14: `tests/test_prompts.py` reads the skill's files and fails if a prompt that reads job text loses its untrusted-data rule.
 - #6: `print_pdf(html)` with real Chromium (marked `chromium`; `tests/conftest.py` fakes it everywhere else, and always fakes the download), setup, the health check, and the CLI.
-- Finding jobs (`find`): the CLI only. `jobfarming.search.find.SOURCE` points at a temp folder of small Parquet files, read by the real DuckDB; the network is the only thing left out.
+- Finding jobs (`find`): the CLI only. `jobfarming.search.public_list.SOURCE` points at a temp folder of small Parquet files, read by the real DuckDB; the network is the only thing left out.
 - Checking several postings (`matches`, `add-jobs`): the CLI, replacing `jobfarming.search.fetch._urlopen` as #8 does.
 - Suggested companies (`companies`, `add-companies`): the CLI, with `jobfarming.search.companies.FILE` pointed at a small list; one test reads the shipped list.
+- The public job list beyond `find` (`companies` by name or title, `add-company` and `scan` of a company on it): the same folder of Parquet files, through the CLI, and `scan(root, opener, wait)`. Chosen by analogy with `find`.
+- A posting read from its own page: `add-job --url` and `add-jobs`, through the CLI, replacing `jobfarming.search.page._get`, the one place that opens a page; `open_page` itself for the addresses it must refuse. Chosen by analogy with `fetch._urlopen`, not yet confirmed by the user.

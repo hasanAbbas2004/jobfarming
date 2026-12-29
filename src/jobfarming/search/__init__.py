@@ -6,9 +6,9 @@ filters a posting is checked against (`filters`).
 What other features use is exported here. The job store uses it too, so `jobs` imports it inside a function."""
 
 from jobfarming.search.feeds import FEEDS, FeedError, add_feed, feed_id
-from jobfarming.search.fetch import Fetched, Open, check_open, fetch_job
+from jobfarming.search.fetch import Fetched, Open, PageText, check_open, fetch_job
 from jobfarming.search.filters import FilterHit, company_key, filter_result, passes_filters, title_word
-from jobfarming.search.job_systems import Closed, find_board, find_posting, greenhouse_key, posting_link, web_address
+from jobfarming.search.job_systems import Closed, board_key, find_board, find_posting, greenhouse_key, posting_link, web_address
 from jobfarming.search.scan import (
     Found,
     ScanError,
@@ -21,7 +21,7 @@ from jobfarming.search.scan import (
 )
 
 __all__ = [
-    "FEEDS", "Closed", "FeedError", "Fetched", "FilterHit", "Found", "Open", "ScanError", "add_feed", "add_seen", "add_to_pipeline",
+    "FEEDS", "Closed", "FeedError", "Fetched", "FilterHit", "Found", "Open", "PageText", "ScanError", "add_feed", "add_seen", "add_to_pipeline", "board_key",
     "check_open", "company_key", "feed_id", "fetch_job", "filter_result", "find_board", "find_posting", "greenhouse_key",
     "passes_filters", "pipeline_names", "posting_link", "rule_out", "same_job", "title_word", "track_companies", "web_address",
 ]

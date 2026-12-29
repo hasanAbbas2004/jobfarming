@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from jobfarming.basics import one_line
 from jobfarming.search.job_systems import (
@@ -23,9 +23,11 @@ from jobfarming.search.job_systems import (
     NotOnBoard,
     Posting,
     Unreadable,
+    closed_to_tools,
     find_board,
     find_posting,
     system_names,
+    web_address,
     with_meta,
 )
 
@@ -103,6 +105,8 @@ class Fetched:
     text: str
     source: str  # the job system's name
     listed: bool = True  # False: served, but marked as off the company's board
+    moved_to: str | None = None  # the address its page was read at, when the link redirected there
+    note: str | None = None  # what the user should check
 
 
 @dataclass(frozen=True)
@@ -117,6 +121,13 @@ class NotSupported:
     reason: str
 
 
+@dataclass(frozen=True)
+class PageText(NotSupported):
+    """A posting's page that doesn't say which part is the posting: all its words, for Claude to take the description from."""
+
+    text: str = ""
+
+
 READ_PAGE = "Read the web page instead."
 CHECK_BY_HAND = "Open the link to check by hand."
 
@@ -124,11 +135,22 @@ CHECK_BY_HAND = "Open the link to check by hand."
 def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = None) -> Fetched | Closed | NotSupported | Unreadable:
     """Read one posting: one request to its job system's public API, through `opener` (tests pass saved responses), or to
     the API of the job feed it is on (see feeds.fetch_posting)."""
-    if find_posting(url) is None:
+    if closed := closed_to_tools(url):
+        return NotSupported(f"{closed}: open the page yourself and paste the posting's text.")
+    at = find_posting(url)
+    if at and at[1].problem and opener is None:  # a short link, which names no company: the one it leads to does
+        from jobfarming.search import page
+        full = page.leads_to(url)
+        there = find_posting(full) if full else None
+        if there and there[1].key == at[1].key and not there[1].problem:
+            url = full
+    if at is None:
         from jobfarming.search.feeds import fetch_posting  # feeds builds on this module
         on_feed = fetch_posting(url, opener or _open_posting)
         if on_feed is not None:
             return on_feed
+        if opener is None and (on_page := _read_page(url)):
+            return on_page
     found = _fetch(url, opener, now)
     if isinstance(found, NotOnBoard):  # unlisted postings can still be open by their link: only the page can tell
         return Unreadable(f"{found.reason} An unlisted posting can still be open by its link. {READ_PAGE}")
@@ -139,12 +161,33 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
     return found
 
 
+def _read_page(url: str) -> Fetched | NotSupported | None:
+    """A posting on a site jobfarming has no reader for, from its own page; None when the page can't be opened."""
+    from jobfarming.search import page  # only for such a link
+    opened = page.open_page(url) if web_address(url) else None
+    if opened is None:
+        return None
+    shown, at = opened
+    moved_to = at if at != url else None
+    if posting := page.posting_on(shown):
+        title, company, text, meta = posting
+        until, note = meta.get("Closing date"), None
+        if until and until < (datetime.now(UTC) - timedelta(hours=12)).date().isoformat():  # some sites never update it: not proof
+            note = f"The page gives {until} as its closing date, which has passed: check that it is still open."
+        # not `listed`: a page can stay up after its job is filled
+        return Fetched(one_line(title), one_line(company) or None, with_meta(text, meta), "The job's page", listed=False, moved_to=moved_to, note=note)
+    text = page.plain_text(shown)
+    if not text:
+        return NotSupported(f"The job's page gave jobfarming no text: it may be drawn by scripts, or the job gone. {READ_PAGE}")
+    where = f" The link led to {at}: check that it is the same job, still open." if moved_to else ""
+    return PageText(f"The job's page doesn't mark which part of it is the posting.{where}", text)
+
+
 def can_read(url: str) -> bool:
     """Whether fetch_job has a way to read a posting by this link, without asking: on a job system it reads, or on a feed
     that gives one posting. Any other link's page has to be opened."""
-    found = find_posting(url)
-    if found:
-        return not found[1].problem
+    if find_posting(url):
+        return True
     from jobfarming.search.feeds import gives_postings  # feeds builds on this module
     return gives_postings(url)
 
@@ -156,6 +199,8 @@ def check_open(url: str, opener: Opener | None = None, now: datetime | None = No
     unlisted but open by its link, or the link may be wrong: no verdict, as is anything else the job system can't answer
     for certain. A job the system still serves is open, even with no description. A posting on a job feed is checked as
     `feeds.check_posting` says."""
+    if closed := closed_to_tools(url):
+        return NotSupported(f"{closed}. {CHECK_BY_HAND}")
     if find_posting(url) is None:
         from jobfarming.search.feeds import check_posting, feed_names  # feeds builds on this module
         on_feed = check_posting(url, opener or _open_posting)
@@ -255,6 +300,8 @@ def read_board(link: str, opener: Opener | None = None, now: datetime | None = N
     """The postings on a company's job board, or why it can't be read. A board that comes in pages is read up to its system's `max_pages`,
     or with `whole=False`, only until it says how many postings it has."""
     found = find_board(link)
+    if closed := closed_to_tools(link):
+        return BoardFailure(f"{closed}, so it can't be tracked. If it is tracked already, stop with `jobfarming remove-company {link}`.")
     if found is None:
         return BoardFailure(f"`{link}` isn't a {system_names('or')} job board. Give the link of the company's list of jobs, like "
                             "https://jobs.lever.co/acme or https://acme.recruitee.com.")

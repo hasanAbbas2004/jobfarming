@@ -35,6 +35,13 @@ def _filters(root: Path, job: str) -> int:
     return 0
 
 
+def _blocked_reason(root: Path, company: str) -> str | None:
+    try:
+        return _blocked(load_profile(root).preferences).get(company_key(company))
+    except ProfileInvalid:
+        return None
+
+
 def _add_company(root: Path, link: str, name: str | None) -> int:
     try:
         tracked = add_company(root, link, name)
@@ -51,6 +58,14 @@ def _add_company(root: Path, link: str, name: str | None) -> int:
     then = ("If the company is hiring, its jobs may have moved to another job system: check its careers page, and track that "
             "board instead." if tracked.postings == 0 else "Run `jobfarming scan` to add the new ones to your pipeline.")
     print(f"[OK] Tracking {tracked.name} ({tracked.link}): {count} right now. {then}")
+    if tracked.read_first and tracked.postings > tracked.read_first:
+        print(f"[NOTE] A scan reads only its newest {tracked.read_first} postings: that job system allows a tool few requests.")
+    if why := _blocked_reason(root, tracked.name):
+        print(f"[NOTE] You blocked {tracked.name} ({why}), so a scan skips all its postings. Take it out of blocked_companies in preferences.yaml to see them.")
+    if tracked.listed_on:
+        on = "on its own site" if tracked.listed_on == tracked.name else f"on {tracked.listed_on}"
+        print(f"[NOTE] Its jobs are {on}, which jobfarming reads through the public job list: a new job can show a day "
+              "or so late, and its text is read from its page when you add it.")
     return 0
 
 
@@ -190,12 +205,24 @@ ADDED_AT_ONCE = 50  # a common title matches thousands: the newest are added, an
 
 def _find(root: Path, file: str | None) -> int:
     """Jobs from the public list, at companies not tracked too: the newest that pass the search filters join the pipeline."""
+    from collections import Counter
     from datetime import date
 
     from jobfarming.output import parse_json, user_path
     from jobfarming.search import add_to_pipeline
-    from jobfarming.search.find import MOST_DAYS, NAME, SYSTEMS, FindError, find_jobs, one_per_role, read_request
-    from jobfarming.search.scan import Found, bring_back, not_in_pipeline
+    from jobfarming.search.countries import COUNTRIES
+    from jobfarming.search.filters import hits_when_asked, names_place
+    from jobfarming.search.find import (
+        MOST_DAYS,
+        NAME,
+        FindError,
+        find_jobs,
+        nearest_first,
+        one_per_role,
+        read_request,
+        systems_for,
+    )
+    from jobfarming.search.scan import Found, bring_back, not_in_pipeline, same_job
 
     path = user_path(root, file) if file is not None else None
     try:
@@ -206,29 +233,39 @@ def _find(root: Path, file: str | None) -> int:
         return fail(cant("read", e, path))
     except (ProfileInvalid, FindError) as e:
         return fail(f"[FAIL] {e}")
-    except ValueError:
+    except ValueError as e:
         return fail(f"[FAIL] The request should be a JSON object like {FIND_EXAMPLE}, each part optional (countries as two-letter "
-                    f"codes, days from 1 to {MOST_DAYS}): fix {path}.")
+                    f"codes, days from 1 to {MOST_DAYS}): fix {path}. What's wrong: {e}.")
     if not wanted.titles:
         return fail(f"[FAIL] Say which job titles to look for, in the request ({FIND_EXAMPLE}) or as title_keywords in preferences.yaml.")
-    print(f"Searching open jobs on {len(SYSTEMS)} job systems for {', '.join(wanted.titles)}. This takes a minute or two...", flush=True)
+    print(f"Searching open jobs on {len(systems_for(wanted.countries))} job systems and sites for {', '.join(wanted.titles)}. {SEARCH_TAKES}", flush=True)
     today = date.today()
     try:
-        jobs, unread = find_jobs(wanted, today, lambda system, n: print(f"  {system}: {plural(n, 'match', 'matches')}", flush=True))
+        jobs, unread = find_jobs(wanted, today, _matched)
     except FindError as e:
         return fail(f"[FAIL] {e}")
-    passed = []  # each posting is checked on its own, so the link kept for a role is one the filters let through
+    asked = frozenset(filter(None, ("titles" in given and "title_keywords", wanted.countries and "remote_regions")))
+    named = [COUNTRIES[code] for code in wanted.countries]
+    passed, asked_in, ruled_out = [], {}, []  # each posting is checked on its own, so the link kept for a role is one the filters let through
     for job in jobs:
-        hits = passes_filters({"company": job.company, "role": job.role, "location": job.location, "description": "",
-                               "posted": job.posted}, preferences, today)[1]
-        if all("titles" in given and hit.preference == "title_keywords" for hit in hits):  # titles asked for win over the usual ones
-            passed.append(job)
+        posting = {"company": job.company, "role": job.role, "location": job.location, "description": "", "posted": job.posted}
+        there = next((country for country in named if job.location and names_place(country, job.location)), None)
+        # what the user asks for now wins over their usual titles and regions
+        against = [hit.preference for hit in hits_when_asked(posting, preferences, there, today) if hit.preference != "title_keywords" or "titles" not in given]
+        if against:
+            ruled_out.append((job, against[0]))
+            continue
+        passed.append(job)
+        if there and any(hit.preference == "remote_regions" for hit in passes_filters(posting, preferences, today)[1]):
+            asked_in[job.url] = there
     passed = one_per_role(passed)
+    passed = nearest_first(passed, named or ([*preferences.locations, *preferences.remote_regions] if preferences else []))
+    undated = {posting_key(job.url) for job in passed if not job.posted}
     try:
-        found = [Found(job.url, job.company, job.role, job.location, today.isoformat(), "passed", via=NAME) for job in passed]
-        back, more_back = bring_back(root, found, ADDED_AT_ONCE) if "titles" in given else ([], 0)
+        found = [Found(job.url, job.company, job.role, job.location, today.isoformat(), "passed", via=NAME, asked_in=asked_in.get(job.url)) for job in passed]
+        back, more_back = bring_back(root, found, ADDED_AT_ONCE, asked) if asked else ([], 0)
         kept = {posting_key(posting.url) for posting in back}
-        new = [posting for posting in not_in_pipeline(root, found, titles_asked_for="titles" in given) if posting_key(posting.url) not in kept]
+        new = [posting for posting in not_in_pipeline(root, found, asked) if posting_key(posting.url) not in kept]
         added = add_to_pipeline(root, new[:ADDED_AT_ONCE - len(back)], as_scan=True)
     except ScanError as e:
         return fail(f"[FAIL] {e}")
@@ -236,17 +273,42 @@ def _find(root: Path, file: str | None) -> int:
         return fail(cant("write", e, root / "data" / "pipeline.yaml"))
     for label, postings in (("NEW", added), ("PASSES NOW", back)):  # the second: in the pipeline, skipped until now
         for found in postings:
-            print(f"[{label}] {found.company}: {found.role}" + (f" ({found.location})" if found.location else "") + f" {found.url}")
-    if not added and not back:
+            print(f"[{label}] {found.company}: {found.role} ({found.location or 'no location given'}) {found.url}")
+    if not jobs:
+        print(f"No open job on the list matches {', '.join(wanted.titles)} there. Try other names for the title"
+              + (", more countries" if wanted.countries else "") + (", or jobs that aren't remote" if wanted.remote else "") + ".")
+    elif not added and not back:
         print("No jobs found that aren't in your pipeline already.")
-    ruled_out, left = len(one_per_role(jobs)) - len(passed), len(new) - len(added) + more_back
+    if without := sum(posting_key(posting.url) in undated for posting in [*added, *back]):
+        print(f"[NOTE] {without} of these {verb(without, 'has', 'have')} no date on the list, so {verb(without, 'it', 'they')} may be older than {wanted.days} days.")
+    let_through = {same_job(job.company, job.role) for job in passed}
+    ruled_out = {same_job(job.company, job.role) or job.url: why for job, why in ruled_out if same_job(job.company, job.role) not in let_through}
+    left = len(new) - len(added) + more_back
     if ruled_out:
-        print(f"{ruled_out} more {verb(ruled_out, 'was', 'were')} ruled out by your search filters.")
+        why = Counter(ruled_out.values()).most_common()
+        print(f"{len(ruled_out)} more {verb(len(ruled_out), 'was', 'were')} ruled out by your search filters: "
+              + ", ".join(f"{n} by {FILTER_NAMES.get(preference, preference)}" for preference, n in why) + ".")
     if left:
         print(f"{left} more {verb(left, 'matches', 'match')}: run find again to add the next ones.")
-    for system in unread:
-        print(f"[NOTE] {system} couldn't be searched this time, so its jobs are missing. Run find again later.")
+    _not_searched(unread)
     return 0
+
+
+FILTER_NAMES = {"remote_regions": "their place (remote_regions)", "blocked_locations": "their place (blocked_locations)",
+                "title_keywords": "their title (title_keywords)", "blocked_title_words": "a word in their title (blocked_title_words)",
+                "blocked_companies": "their company (blocked_companies)", "max_posting_age_days": "their age (max_posting_age_days)",
+                "blocked_location_phrases": "their place (blocked_location_phrases)"}
+SEARCH_TAKES = "This takes about four minutes..."
+
+
+def _matched(system: str, n: int) -> None:
+    if n:
+        print(f"  {system}: {plural(n, 'match', 'matches')}", flush=True)
+
+
+def _not_searched(unread: list[str]) -> None:
+    if unread:
+        print(f"[NOTE] {', '.join(unread)} couldn't be searched this time, so {verb(len(unread), 'its', 'their')} jobs are missing. Try again later.")
 
 
 COMPANIES_SHOWN = 50
@@ -261,19 +323,52 @@ def _request(root: Path, file: str):
     return parse_json(user_path(root, file).read_bytes().decode("utf-8-sig"))
 
 
+def _blocked(preferences) -> dict[str, str]:
+    """The companies the user blocked, by their key, with why."""
+    return {company_key(company.name): company.reason for company in preferences.blocked_companies} if preferences else {}
+
+
+def _skip(given: dict) -> int:
+    skip = given.get("skip", 0)
+    if type(skip) is not int or skip < 0:
+        raise ValueError("skip is a whole number")
+    return skip
+
+
+def _page(fits: list, skip: int, tracked: set[str]) -> list[tuple[int, object]]:
+    """The companies from the `skip`th on that aren't tracked, each with its place among all that fit: tracking some doesn't move
+    the rest."""
+    from jobfarming.search.job_systems import board_key
+
+    return [(at, company) for at, company in enumerate(fits) if at >= skip and board_key(company.board) not in tracked]
+
+
+def _more_fit(page: list[tuple[int, object]]) -> None:
+    if len(page) > COMPANIES_SHOWN:
+        print(f"{len(page) - COMPANIES_SHOWN} more fit. For the next ones, add \"skip\": {page[COMPANIES_SHOWN - 1][0] + 1} to the request.")
+
+
+NAMED_SHOWN = 10
+
+
 def _companies(root: Path, file: str | None) -> int:
-    """Companies on the shipped list that aren't tracked yet, by the kinds of job and the countries they hire for."""
+    """Companies that aren't tracked yet: by name, or by the titles they hire for now, from the public job list; or by the kinds
+    of job and the countries they hire for, from the shipped list."""
     from jobfarming.search.companies import KINDS, suggested
     from jobfarming.search.find import FindError, country_codes
     from jobfarming.search.scan import tracked_boards
 
     try:
         given = _request(root, file) if file is not None else {}
+        if isinstance(given, dict) and "name" in given:
+            return _companies_named(root, given)
+        if isinstance(given, dict) and "titles" in given:
+            return _companies_hiring(root, given)
         if not isinstance(given, dict) or not given.keys() <= {"kinds", "countries", "skip"}:
             raise ValueError("not a request")
-        kinds, countries, skip = given.get("kinds", []), given.get("countries", []), given.get("skip", 0)
+        kinds, countries, skip = given.get("kinds", []), given.get("countries", []), _skip(given)
         if (not isinstance(kinds, list) or not isinstance(countries, list) or not all(kind in KINDS for kind in kinds)
-                or not all(isinstance(code, str) and len(code.strip()) == 2 for code in countries) or type(skip) is not int or skip < 0):
+                or not all(isinstance(code, str) and len(code.strip()) == 2 for code in countries)):
             raise ValueError("not kinds or countries")
         codes, tracked = country_codes(countries), tracked_boards(root)
         preferences = load_profile(root).preferences
@@ -283,17 +378,17 @@ def _companies(root: Path, file: str | None) -> int:
         return fail(f"[FAIL] {e}")
     except (ValueError, TypeError):
         return fail('[FAIL] The request should be a JSON object like {"kinds": ["product"], "countries": ["GB"]}, each part optional: '
-                    f"countries as two-letter codes, and kinds from {', '.join(KINDS)}.")
-    blocked = {company_key(company.name) for company in preferences.blocked_companies} if preferences else set()
+                    f"countries as two-letter codes, and kinds from {', '.join(KINDS)}. "
+                    'Or {"name": "Globex"} for one company, or {"titles": ["Product Manager"], "countries": ["GB"], "remote": true} for those hiring now.')
+    blocked = _blocked(preferences)
 
     def asked_for(c) -> list[str]:
         """The kinds asked for that this company has, in one of the countries asked for."""
         return [kind for kind in c.kinds if kind in kinds and (not codes or set(codes) & set(c.kinds[kind]))]
 
-    # `skip` counts every company that fits, tracked or not, so tracking some doesn't move the rest.
     listed = [c for c in suggested() if company_key(c.name) not in blocked
               and (asked_for(c) if kinds else not codes or set(codes) & set(c.countries))]
-    fits = [(at, c) for at, c in enumerate(listed) if at >= skip and c.board.lower() not in tracked]
+    fits = _page(listed, skip, tracked)
     if not fits:
         print("No other company on the list fits that." if skip else "No company on the list fits that and isn't tracked already. Ask for more kinds or countries, or track any company by "
               "its board's link with `jobfarming add-company`.")
@@ -313,15 +408,63 @@ def _companies(root: Path, file: str | None) -> int:
         else:
             hires = f"{', '.join(c.kinds)}; {some(c.countries)}"
         print(f"- {c.name} ({hires}) {c.board}")
-    if len(fits) > COMPANIES_SHOWN:
-        print(f"{len(fits) - COMPANIES_SHOWN} more fit. For the next ones, add \"skip\": {fits[COMPANIES_SHOWN - 1][0] + 1} to the request.")
+    _more_fit(fits)
+    return 0
+
+
+def _companies_named(root: Path, given: dict) -> int:
+    """The companies on the public job list with this name, or whose name holds it."""
+    from jobfarming.search.job_systems import board_key
+    from jobfarming.search.public_list import SYSTEMS, PublicListError, named, needs_download
+    from jobfarming.search.scan import tracked_boards
+
+    if given.keys() != {"name"} or not isinstance(given["name"], str) or not given["name"].strip():
+        raise ValueError("a name goes alone")
+    if needs_download(root):
+        print("Downloading the list of companies, which takes a minute or two the first time...", flush=True)
+    try:
+        found, tracked = named(root, given["name"]), tracked_boards(root)
+    except (PublicListError, ScanError) as e:
+        return fail(f"[FAIL] {e}")
+    if not found:
+        print("No company of that name is on the public job list. It may be there under another name, or have its jobs on a page of its own: "
+              "if you have the link to its list of jobs, try `jobfarming add-company` with it.")
+        return 0
+    for c in found[:NAMED_SHOWN]:
+        jobs = f", {c.how_many}" if c.how_many else ""
+        print(f"- {c.name} ({SYSTEMS[c.system]}{jobs}{', tracked already' if board_key(c.board) in tracked else ''}) {c.board}")
+    if len(found) > NAMED_SHOWN:
+        print(f"{len(found) - NAMED_SHOWN} more have that in their name: give more of the name.")
+    return 0
+
+
+def _companies_hiring(root: Path, given: dict) -> int:
+    """The companies with an open job of these titles on the public list now, those with the most first."""
+    from datetime import date
+
+    from jobfarming.search.find import companies_hiring, read_request, systems_for
+    from jobfarming.search.scan import tracked_boards
+
+    skip = _skip(given)
+    wanted = read_request({key: value for key, value in given.items() if key != "skip"}, [])
+    tracked, blocked = tracked_boards(root), _blocked(load_profile(root).preferences)
+    print(f"Looking for companies hiring now on {len(systems_for(wanted.countries))} job systems and sites. {SEARCH_TAKES}", flush=True)
+    hiring, unread = companies_hiring(root, wanted, date.today())
+    fits = _page([c for c in hiring if company_key(c.name) not in blocked], skip, tracked)
+    if not fits:
+        print("No other company fits that now." if skip else "No company not tracked already has such a job open now. Ask for more titles or countries.")
+    for _, c in fits[:COMPANIES_SHOWN]:
+        print(f"- {c.name} ({plural(len(c.roles), 'job')}: {'; '.join(c.roles[:3])}{'; ...' if len(c.roles) > 3 else ''}) {c.board}")
+    _more_fit(fits)
+    _not_searched(unread)
     return 0
 
 
 def _add_companies(root: Path, file: str) -> int:
-    """Track companies picked from the shipped list, by their boards' links."""
+    """Track companies picked from the shipped list or the public one, by their boards' links."""
     from jobfarming.search.companies import suggested
-    from jobfarming.search.job_systems import find_board
+    from jobfarming.search.job_systems import board_key, closed_to_tools, web_address
+    from jobfarming.search.public_list import PublicList, PublicListError
     from jobfarming.search.scan import track_companies, tracked_boards
 
     try:
@@ -334,28 +477,40 @@ def _add_companies(root: Path, file: str) -> int:
         return fail('[FAIL] The picks should be a JSON list of board links from `jobfarming companies`, like ["https://jobs.lever.co/acme"].')
     if len(links) > MOST_COMPANIES:
         return fail(f"[FAIL] That is {len(links)} companies: track at most {MOST_COMPANIES} at a time, so a scan stays short. Nothing was changed.")
-    listed, picked = {c.board.lower(): c for c in suggested()}, {}
+    listed, picked = {board_key(c.board): c for c in suggested()}, {}
+    public, unknown = None, []
     for link in links:
-        found = find_board(link)
-        company = listed.get(found[1].link.lower()) if found else None
+        company = listed.get(board_key(link))
+        if company is None and web_address(link):
+            try:
+                public = public or PublicList(root)
+            except PublicListError as e:
+                return fail(f"[FAIL] {link} isn't on the list shipped with jobfarming. {e} Or track it with `jobfarming add-company`. Nothing was changed.")
+            company = public.at(link)
         if company is None:
-            return fail(f"[FAIL] {link} isn't on the list. Track it with `jobfarming add-company`, which reads the board first. Nothing was changed.")
+            closed = closed_to_tools(link)
+            unknown.append(f"{link}: {closed}, so it can't be tracked." if closed
+                           else f"{link} isn't on the list. Track it with `jobfarming add-company`, which reads the board first.")
+            continue
         picked[company.board] = company.name
+    if not picked:
+        return fail("\n".join(f"[FAIL] {problem}" for problem in unknown) + "\nNothing was changed.")
+    for problem in unknown:
+        print(f"[LEFT] {problem}")
     try:
-        before, preferences = tracked_boards(root), load_profile(root).preferences
-        why = {company_key(b.name): b.reason for b in preferences.blocked_companies} if preferences else {}
-        blocked = [(board, name) for board, name in picked.items() if company_key(name) in why and board.lower() not in before]
+        before, why = tracked_boards(root), _blocked(load_profile(root).preferences)
+        blocked = [(board, name) for board, name in picked.items() if company_key(name) in why and board_key(board) not in before]
         for board, name in blocked:
             del picked[board]
             print(f"[LEFT] {name}: you blocked it ({why[company_key(name)]}). To track it, take it out of blocked_companies in preferences.yaml first.")
-        track_companies(root, [(name, board) for board, name in picked.items() if board.lower() not in before])
+        new = [(name, board) for board, name in picked.items() if board_key(board) not in before]
+        track_companies(root, new)
     except (ScanError, ProfileInvalid) as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
         return fail(cant("write", e, root / "data" / "companies.yaml"))
-    new = [name for board, name in picked.items() if board.lower() not in before]
     if new:
-        print(f"[OK] Tracking {len(new)} more {'company' if len(new) == 1 else 'companies'}: {', '.join(new)}. Run `jobfarming scan` to read their boards.")
+        print(f"[OK] Tracking {len(new)} more {'company' if len(new) == 1 else 'companies'}: {', '.join(name for name, _ in new)}. Run `jobfarming scan` to read their boards.")
     if len(new) < len(picked):
         print(f"{len(picked) - len(new)} {verb(len(picked) - len(new), 'was', 'were')} tracked already.")
     return 0

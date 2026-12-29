@@ -502,6 +502,14 @@ def passes_filters(job: dict, preferences, today: date | None = None) -> tuple[b
     return not any(h.forces_skip for h in hits), hits
 
 
+def hits_when_asked(job: dict, preferences, country: str | None, today: date | None = None) -> list[FilterHit]:
+    """passes_filters' hits for a job the user asked `find` for in this country: one there isn't held to `only_remote_regions`, while
+    a blocked location, which that filter's hit would hide, still counts."""
+    if preferences and country and names_place(country, job.get("location") or ""):
+        preferences = preferences.model_copy(update={"only_remote_regions": False})
+    return passes_filters(job, preferences, today)[1]
+
+
 _META_LINE = re.compile(r"[A-Z][A-Za-z ]{0,30}: \S.*")  # `Location: Remote - US`, as a fetched description starts
 _PLACES = re.compile(r"\s*(?:[;|/\u2022]|\bor\b)\s*", re.I)  # "Remote - US; London", "US / Canada", "US or EMEA"
 
@@ -549,6 +557,7 @@ def _title_places(role) -> list[str]:
 
 # A region that means "anywhere" names no place when a place follows it: "anywhere in the US" is the US.
 _ANYWHERE = {"anywhere", "worldwide", "global", "globally", "everywhere", "international", "remote", "world", "work from anywhere"}
+_NAME_AFTER = re.compile(r"[ ]([A-Z][\w&]*)")
 _PLACE_AFTER = re.compile(r"\s*\(?\s*(?:in|within|from|across)\s+(?:the\s+)?([A-Z][\w.]*)")
 
 
@@ -598,6 +607,8 @@ def places_in(text: str) -> int:
 def _counts(term: str, text: str, match: re.Match) -> bool:
     if " ".join(term.casefold().split()) not in _ANYWHERE:
         return True
+    if match[0].casefold() in ("global", "international") and (name := _NAME_AFTER.match(text, match.end())) and re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", name[1])):
+        return False  # "STT Global Data Centres India", "Global Infocity": part of a name
     after = _PLACE_AFTER.match(text, match.end())
     return not after or not re.search(r"[^\W\d_]", _NOT_A_PLACE.sub(" ", after[1]))  # "in the World" is still anywhere
 
