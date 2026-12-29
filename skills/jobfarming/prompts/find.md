@@ -33,6 +33,6 @@ Run `jobfarming find --file data/_find.json` (or `jobfarming find` for their usu
 
 Skim the profile, then show at most 10 of the `[NEW]` jobs, the closest to their target roles and locations first: company, role, location and one short reason each may fit. You have only the title and location, so judge from those alone. **Say plainly when a job says only "Remote"**: many of those are open to one country only, which its posting says and the list doesn't.
 
-Ask which ones to add. Add nothing they didn't pick. For each one they pick, follow `prompts/add-job.md` with its link, one job at a time, writing the company's name to the names file (`{"company": "..."}`) and passing `--names-file` with `--url`. If it says `[FALLBACK]`, the job is on a system jobfarming can't read by link (BambooHR, Personio, Rippling, Pinpoint, Paylocity and JazzHR, or a company's own site): read the page as that prompt says.
+Ask which ones to add, or offer to check the best 10 in one go (`prompts/batch.md`). Add nothing they didn't pick or ask you to choose. For a single pick, follow `prompts/add-job.md` with its link, writing the company's name to the names file (`{"company": "..."}`) and passing `--names-file` with `--url`; for several, follow `prompts/batch.md`. If it says `[FALLBACK]`, the job is on a system jobfarming can't read by link (BambooHR, Personio, Rippling, Pinpoint, Paylocity and JazzHR, or a company's own site): read the page as that prompt says.
 
 If they like a company, offer to track its board (`prompts/scan.md`), so its next jobs come in with each scan.

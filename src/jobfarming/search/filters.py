@@ -503,6 +503,11 @@ _META_LINE = re.compile(r"[A-Z][A-Za-z ]{0,30}: \S.*")  # `Location: Remote - US
 _PLACES = re.compile(r"\s*(?:[;|/\u2022]|\bor\b)\s*", re.I)  # "Remote - US; London", "US / Canada", "US or EMEA"
 
 
+def only_meta_lines(description: str) -> bool:
+    """Whether a description holds no text of the posting's, only lines such as `Location: Berlin`: some boards give no more."""
+    return all(_META_LINE.fullmatch(line.strip()) for line in (description or "").splitlines() if line.strip())
+
+
 def _location_lines(job: dict) -> list[str]:
     """Where a posting can be done from, in its own words: the `Location` and `Additional locations` lines a fetched
     description starts with, or else the board's location."""

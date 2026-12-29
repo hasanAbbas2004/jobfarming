@@ -246,6 +246,31 @@ def _find(root: Path, file: str | None) -> int:
     return 0
 
 
+MATCHES_SHOWN = 100
+
+
+def _matches(root: Path) -> int:
+    """The postings waiting in the pipeline, to pick from: what earlier scans and searches found."""
+    from datetime import date
+
+    from jobfarming.search.scan import matches
+
+    try:
+        waiting = matches(root, load_profile(root).preferences, date.today())
+    except (ScanError, ProfileInvalid) as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(cant("read", e, root / "data" / "pipeline.yaml"))
+    if not waiting:
+        print("No matches are waiting in your pipeline. Run `jobfarming find` or `jobfarming scan` to look for new ones.")
+        return 0
+    for found in waiting[:MATCHES_SHOWN]:
+        print(f"- {found.company}: {found.role}" + (f" ({found.location})" if found.location else "") + f" {found.url}")
+    if len(waiting) > MATCHES_SHOWN:
+        print(f"{len(waiting) - MATCHES_SHOWN} more, found earlier. Tighter search filters in preferences.yaml would shorten the list.")
+    return 0
+
+
 def _sponsor(root: Path, company: str | None, company_file: str | None = None) -> int:
     from jobfarming.search.sponsors import SponsorError, find_sponsor
 
@@ -346,6 +371,7 @@ COMMANDS = {
     "sponsor": lambda root, args: _sponsor(root, args.company, args.company_file),
     "add-postings": lambda root, args: _add_postings(root, args.file),
     "find": lambda root, args: _find(root, args.file),
+    "matches": lambda root, args: _matches(root),
     "filters": lambda root, args: _filters(root, args.job),
     "add-company": lambda root, args: _add_company(root, args.link, args.name),
     "remove-company": lambda root, args: _remove_company(root, args.company),

@@ -1,4 +1,4 @@
-"""The job store's commands: add-job, check-open, status and jobs."""
+"""The job store's commands: add-job, add-jobs, check-open, status and jobs."""
 
 from datetime import date
 from pathlib import Path
@@ -21,7 +21,20 @@ from jobfarming.jobs import (
 )
 from jobfarming.output import cant, fail, parse_json, user_path
 from jobfarming.profile import ProfileInvalid, load_profile
-from jobfarming.search import Closed, Fetched, Open, check_open, fetch_job, posting_link, web_address
+from jobfarming.search import (
+    Closed,
+    Fetched,
+    Open,
+    ScanError,
+    check_open,
+    fetch_job,
+    filter_result,
+    passes_filters,
+    pipeline_names,
+    posting_link,
+    rule_out,
+    web_address,
+)
 
 
 def _names(root: Path, names_file: str | None) -> dict | str:
@@ -98,6 +111,81 @@ def _already_saved(job) -> int:
     changed = "its link was added, nothing else was changed" if job.link_added else "nothing was changed"
     print(f"This job is already saved in {job.folder}; {changed}. {report}")
     return 0
+
+
+MOST_PICKS = 10  # each saved job then needs a fit report written, so a batch stays one sitting
+
+
+def _add_jobs(root: Path, file: str) -> int:
+    """Save several postings, each by its link, going on when one can't be: closed, ruled out by a filter once its text is read
+    (neither is saved, and the pipeline says so), or on a site jobfarming can't read."""
+    path = user_path(root, file)
+    try:
+        links = parse_json(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(links, list) or not links or not all(isinstance(link, str) and web_address(link) for link in links):
+            raise ValueError("not a list of links")
+    except OSError as e:
+        return fail(cant("read", e, path))
+    except ValueError:
+        return fail(f'[FAIL] The picks should be a JSON list of links, like ["https://jobs.lever.co/acme/1"]: fix {path}.')
+    links = list({posting_key(link): posting_link(link) for link in links}.values())
+    if len(links) > MOST_PICKS:
+        return fail(f"[FAIL] That is {len(links)} jobs: check at most {MOST_PICKS} at a time, and keep the rest for the next batch.")
+    try:
+        names, preferences = pipeline_names(root), load_profile(root).preferences
+    except (ScanError, ProfileInvalid) as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(cant("read", e, root / "data" / "pipeline.yaml"))
+    skipped, closed, failed = {}, [], False
+    try:
+        for url in links:
+            company, role, by_hand = names.get(posting_key(url), ("", "", False))
+            called = f"{company}: {role} {url}" if company and role else url
+            try:
+                if saved := find_by_link(root, url):
+                    _already_saved(saved)
+                    continue
+                found = fetch_job(url)
+                if isinstance(found, Closed):
+                    closed.append(url)
+                    print(f"[CLOSED] {called}: {found.reason}", flush=True)
+                    continue
+                if not isinstance(found, Fetched):
+                    print(f"[FALLBACK] {called}: {found.reason}", flush=True)
+                    continue
+                company, role = company or found.company, found.title or role
+                if not company:
+                    print(f"[NAME] {url}: {found.source} doesn't name the company. Ask the user for it, and save this one with add-job "
+                          "and a names file.", flush=True)
+                    continue
+                hits = passes_filters({"company": company, "role": role, "url": url, "description": found.text}, preferences)[1]
+                forced = [hit for hit in hits if hit.forces_skip]
+                if forced and not by_hand:  # one the user passed by hand is saved, with the warning
+                    skipped[url] = filter_result(forced)[1]
+                    print(f"[SKIP] {company}: {role} {url}: {skipped[url]}", flush=True)
+                    continue
+                job = add_job(root, company, role, found.text, url=url)
+                if not job.created:
+                    _already_saved(job)
+                    continue
+                if found.listed:
+                    record_check(job.folder, True)
+                print(f"[SAVED] {company}: {role} in {job.folder}", flush=True)
+                for hit in hits:
+                    print(f"  [WARN] {hit.reason}")
+            except JobError as e:
+                failed = True
+                print(f"[FAIL] {called}: {e}", flush=True)
+    except OSError as e:
+        return fail(cant("write", e, root / "data" / "jobs"))
+    finally:
+        if skipped or closed:
+            try:
+                rule_out(root, skipped, closed, date.today())
+            except (ScanError, OSError) as e:
+                print(f"[NOTE] The pipeline couldn't be updated, so the skipped and closed ones will be listed again: {e}")
+    return 1 if failed else 0
 
 
 def _check_open(root: Path, job: str) -> int:
@@ -230,6 +318,7 @@ def _note_same_links(rows: list) -> None:
 
 COMMANDS = {
     "add-job": lambda root, args: _add_job(root, args.company, args.role, args.description_file, args.url, args.names_file, args.link),
+    "add-jobs": lambda root, args: _add_jobs(root, args.file),
     "check-open": lambda root, args: _check_open(root, args.job),
     "status": lambda root, args: _status(root, args.job, args.status, args.note, args.note_file),
     "jobs": lambda root, args: _jobs(root),

@@ -34,6 +34,7 @@ from jobfarming.search.filters import (
     TITLE_CHARACTERS,
     company_key,
     filter_result,
+    only_meta_lines,
     passes_filters,
     reasons_in,
     short_reason,
@@ -445,6 +446,19 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
     return changed
 
 
+def _still_out_by_text(now: Found, entry, preferences, today: date) -> Found:
+    """An entry's new result, with the skips only its description could tell, read when it was picked, kept."""
+    if preferences is None:
+        return now
+    kept = [(key, text) for key, old in reasons_in(entry.get("reason") or "") or []
+            if key in ("max_years_required", "location_text", "blocked_location_phrases") and _TEXT_ONLY[key](preferences)
+            and (text := _restated(key, old, preferences, _days_since(entry.get("found"), today)))]
+    if not kept:
+        return now
+    said = {**dict(kept), **dict(reasons_in(now.reason or "") or [])}
+    return replace(now, filter="skipped", reason=" ".join(said[key] for key in _ORDER if key in said))
+
+
 def _ruling_out(hits: list, entry) -> list:
     """The filter hits that skip an entry: all, but for one `find` added, whose title the user asked for, not its title."""
     asked_for = entry is not None and entry.get("via") == PUBLIC_LIST
@@ -640,6 +654,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
         entry = entry or checked(posting, company_name, str(known.get("found")) if known else found_on, via, known)
         if known:
+            if only_meta_lines(posting.description):  # a board that gives no text says nothing against what its text ruled out before
+                entry = _still_out_by_text(entry, known, preferences, today or date.today())
             touched.add(id(known))
             was = known["filter"]
             if entry.filter != was:
@@ -1036,6 +1052,59 @@ def not_in_pipeline(root: Path, postings: list[Found]) -> list[Found]:
     links = {posting_key(link) for link in [*(e.get("url") for e in entries), *saved_links(root), *_seen_links(root)]}
     roles = {same_job(e.get("company"), e.get("role")) for e in entries} | {same_job(s["company"], s["role"]) for s in saved_states(root)}
     return [p for p in postings if posting_key(p.url) not in links and (same_job(p.company, p.role) or p.url) not in roles]
+
+
+def matches(root: Path, preferences, today: date) -> list[Found]:
+    """The postings waiting in the pipeline for the user to pick from: open, not saved as a job, and let through by the search
+    filters as they are now (or by the user's own hand). Those found last come first, and each role once."""
+    seen = {posting_key(link) for link in saved_links(root)}
+    roles = {same_job(state["company"], state["role"]) for state in saved_states(root)}
+    waiting = []
+    for entry in _load_pipeline(pipeline_file(root)).entries:
+        if not isinstance(entry, dict) or entry.get("filter") != "passed" or "closed" in entry:
+            continue
+        url, company, role = (one_line(entry.get(key)) for key in ("url", "company", "role"))
+        location = one_line(entry.get("location")) or None
+        if not url or not role or posting_key(url) in seen:
+            continue
+        if _filtered_by_scan(entry):  # one the user passed by hand stays, whatever the filters say
+            hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
+            if _ruling_out(hits, entry):  # how long ago it was found is left to a scan, which knows if it is still listed
+                continue
+        waiting.append(Found(url, company, role, location, str(entry.get("found")), "passed", via=entry.get("via")))
+    first = {}
+    for found in sorted(waiting, key=lambda f: f.found, reverse=True):
+        if (name := same_job(found.company, found.role)) not in roles:
+            first.setdefault(name or found.url, found)
+    return list(first.values())
+
+
+def pipeline_names(root: Path) -> dict[object, tuple[str, str, bool]]:
+    """The company and role the pipeline gives each posting, by its key, and whether the user passed it by hand."""
+    return {posting_key(e["url"]): (one_line(e.get("company")), one_line(e.get("role")),
+                                    e.get("filter") == "passed" and not _filtered_by_scan(e))
+            for e in _load_pipeline(pipeline_file(root)).entries if isinstance(e, dict) and isinstance(e.get("url"), str)}
+
+
+def rule_out(root: Path, skipped: dict[str, str], closed: list[str], today: date) -> None:
+    """Mark the pipeline's entries for these links, read one by one, as a scan would: skipped with the filters' reason, or
+    closed. A filter result the user set by hand stays."""
+    path = pipeline_file(root)
+    pipe = _load_pipeline(path)
+    reasons, gone, changed = {posting_key(url): reason for url, reason in skipped.items()}, {posting_key(url) for url in closed}, False
+    for entry in pipe.entries:
+        if not isinstance(entry, CommentedMap):
+            continue
+        key = posting_key(entry.get("url"))
+        if key in reasons and _filtered_by_scan(entry):
+            changed |= _recheck(entry, Found(entry["url"], "", "", None, "", "skipped", reasons[key]))
+        elif key in gone and "closed" not in entry:
+            last = list(entry)[-1]
+            entry["closed"] = date.fromordinal(today.toordinal())  # a day of its own, as in _close_taken_down
+            _keep_trailing_comments(entry, last)
+            changed = True
+    if changed:
+        _write_pipeline(path, pipe)
 
 
 def _same_board(saved, board_link: str) -> bool:
