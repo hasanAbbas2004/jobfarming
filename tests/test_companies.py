@@ -8,14 +8,15 @@ from test_cli import repo
 
 from jobfarming.basics import one_line
 from jobfarming.search import companies
+from jobfarming.search.countries import COUNTRIES
 from jobfarming.search.job_systems import find_board
 from jobfarming.tools import main
 
 LISTED = """name,board,kinds,countries
-Globex,https://jobs.lever.co/globex,engineering product,US GB
-Acme,https://acme.recruitee.com,sales,NL
-Initech,https://jobs.ashbyhq.com/initech,product design,PK
-Hooli,https://jobs.lever.co/hooli,product,US
+Globex,https://jobs.lever.co/globex,"engineering:US product:US,GB",US GB
+Acme,https://acme.recruitee.com,sales:NL,NL
+Initech,https://jobs.ashbyhq.com/initech,product:PK design,PK
+Hooli,https://jobs.lever.co/hooli,product:US,US
 """
 
 
@@ -50,7 +51,7 @@ def test_companies_lists_those_hiring_for_the_kind_and_country_asked_for(tmp_pat
     assert shown(capsys) == ["Globex", "Initech", "Hooli"]
     assert ask(root, "companies", {"kinds": ["product", "sales"], "countries": ["uk", "PK", "NL"]}) == 0
     out = capsys.readouterr().out
-    assert "- Globex (engineering, product; GB, US) https://jobs.lever.co/globex" in out and "Hooli" not in out and "Acme" in out
+    assert "- Globex (product in GB, US; also engineering) https://jobs.lever.co/globex" in out and "Hooli" not in out and "Acme" in out
     assert main(["companies"]) == 0
     assert len(shown(capsys)) == 4
 
@@ -110,6 +111,9 @@ def test_the_shipped_list_holds_boards_jobfarming_reads_each_once():
     all_of_them = companies.suggested()
 
     assert len(all_of_them) >= 500
+    assert not [c.name for c in all_of_them if "personio" in c.name or c.name.casefold() == "jobs" or "VAT" in c.name]
+    assert {code for c in all_of_them for code in c.countries} <= COUNTRIES.keys()
+    assert all(set(where) <= set(c.countries) for c in all_of_them for where in c.kinds.values())
     for company in all_of_them:
         found = find_board(company.board)
         assert found and found[1].name and found[1].link == company.board, company
@@ -144,3 +148,47 @@ def test_a_company_hiring_in_many_countries_shows_a_few_and_is_found_by_any(tmp_
 
     assert ask(root, "companies", {"countries": ["PK"]}) == 0
     assert "- Globex (sales; PK, US, GB, DE, FR, ES, IT, NL and 3 more) https" in capsys.readouterr().out
+
+
+def test_a_company_with_the_kind_in_one_country_and_other_jobs_in_another_doesnt_fit(tmp_path, monkeypatch, capsys, listed):
+    root = repo(tmp_path, monkeypatch)
+    capsys.readouterr()
+
+    assert ask(root, "companies", {"kinds": ["engineering"], "countries": ["GB"]}) == 0  # Globex has engineers in the US only
+    assert "No company on the list" in capsys.readouterr().out
+    assert ask(root, "companies", {"kinds": ["engineering", "product"], "countries": ["GB"]}) == 0
+    assert "- Globex (product in GB, US; also engineering) https" in capsys.readouterr().out
+
+
+def test_tracking_some_companies_doesnt_hide_any_of_the_next_ones(tmp_path, monkeypatch, capsys, listed):
+    root = repo(tmp_path, monkeypatch)
+    companies.FILE.write_text("name,board,kinds,countries\n" + "".join(f"Co{n},https://jobs.lever.co/co{n},sales:US,US\n" for n in range(70)), encoding="utf-8")
+    assert ask(root, "add-companies", [f"https://jobs.lever.co/co{n}" for n in (3, 55)]) == 0
+    capsys.readouterr()
+
+    assert main(["companies"]) == 0
+    out = capsys.readouterr().out
+    assert '18 more fit. For the next ones, add "skip": 51 to the request.' in out  # Co0 to Co50, without Co3
+    assert ask(root, "add-companies", [f"https://jobs.lever.co/co{n}" for n in range(10, 20)]) == 0
+    capsys.readouterr()
+    assert ask(root, "companies", {"skip": 51}) == 0
+    assert shown(capsys) == [f"Co{n}" for n in range(51, 70) if n != 55]
+
+
+def test_a_blocked_company_isnt_tracked_by_its_link_either(tmp_path, monkeypatch, capsys, listed):
+    root = repo(tmp_path, monkeypatch, preferences="blocked_companies:\n  - {name: Globex Inc, reason: Not for me}\n")
+    capsys.readouterr()
+
+    assert ask(root, "add-companies", ["https://jobs.lever.co/globex", "https://jobs.lever.co/hooli"]) == 0
+
+    out = capsys.readouterr().out
+    assert "[LEFT] Globex: you blocked it (Not for me)" in out and "blocked_companies" in out
+    assert tracked_names(root) == ["Hooli"]
+
+
+def test_a_hundred_companies_can_be_tracked_at_once(tmp_path, monkeypatch, capsys, listed):
+    root = repo(tmp_path, monkeypatch)
+    companies.FILE.write_text("name,board,kinds,countries\n" + "".join(f"Co{n},https://jobs.lever.co/co{n},sales:US,US\n" for n in range(100)), encoding="utf-8")
+
+    assert ask(root, "add-companies", [f"https://jobs.lever.co/co{n}" for n in range(100)]) == 0
+    assert len(tracked_names(root)) == 100

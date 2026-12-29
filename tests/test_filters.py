@@ -41,6 +41,10 @@ PHRASINGS = [
     ("Bachelor's degree and 5+ years of experience, or equivalent", "stated", 5, True, "5+"),
     # Required or preferred
     ("Ideally 4+ years in a strategy role", "preferred-only", None, False, "pref 4+"),
+    ("5–7+ years of Product Management experience, ideally in SaaS or fintech", "stated", 5, True, "5-7"),
+    ("6+ years of experience, preferably at a startup", "stated", 6, True, "6+"),
+    ("6+ years of experience, ideally", "preferred-only", None, False, "pref 6+"),
+    ("6+ years of experience preferred, ideally in SaaS", "preferred-only", None, False, "pref 6+"),
     ("Preferred qualifications:\n- 8 years of experience in strategy", "preferred-only", None, False, "pref 8+"),
     ("Minimum qualifications:\n- 5 years of experience in finance\nPreferred qualifications:\n- 8 years of experience in strategy",
      "stated", 5, True, "5+"),

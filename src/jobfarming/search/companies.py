@@ -36,7 +36,7 @@ KINDS = {
 class Suggested:
     name: str
     board: str
-    kinds: tuple[str, ...]  # the commonest first
+    kinds: dict[str, tuple[str, ...]]  # each kind of job, the commonest first, with the countries it has such jobs in
     countries: tuple[str, ...]  # two-letter codes, the commonest first
 
 
@@ -44,4 +44,10 @@ class Suggested:
 def suggested() -> tuple[Suggested, ...]:
     """Every company on the list, those with the most remote jobs first."""
     with FILE.open(encoding="utf-8", newline="") as file:
-        return tuple(Suggested(row["name"], row["board"], tuple(row["kinds"].split()), tuple(row["countries"].split())) for row in csv.DictReader(file))
+        return tuple(Suggested(row["name"], row["board"], _kinds(row["kinds"]), tuple(row["countries"].split())) for row in csv.DictReader(file))
+
+
+def _kinds(text: str) -> dict[str, tuple[str, ...]]:
+    """`product:US,GB sales` as each kind with its countries: none when the postings didn't say."""
+    pairs = (kind.partition(":") for kind in text.split())
+    return {kind: tuple(countries.split(",")) if countries else () for kind, _, countries in pairs}

@@ -41,7 +41,7 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
-            links: dict | None = None, link_guessed: bool = False) -> Job:
+            links: dict | None = None, link_guessed: bool = False, location: str | None = None) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
     overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link
     names the same posting, or if one has the same company and role, unless both have links naming different postings
@@ -85,6 +85,8 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "description.txt").write_text(description, encoding="utf-8", newline="")
     state = {"company": company, "role": role, "added": (today or date.today()).isoformat(), "outputs": []}
+    if location and location.strip():  # for a text that doesn't say it itself, as a pasted one
+        state["location"] = " ".join(location.split())
     if url:
         state["url"] = url
     _write_state(folder, state)
@@ -440,6 +442,21 @@ def fit_status(folder: Path) -> str:
     if FIT_REPORT in load_job(folder)["outputs"]:
         return "done"
     return "unchecked" if (Path(folder) / "fit.json").exists() else "none"
+
+
+def unreported(root: Path) -> list[tuple[Path, dict, str]]:
+    """The saved jobs still to be judged, the last added first, each with its state and description: no fit report that passed
+    its check, no score from career-ops, not applied to or set aside, and not known to be closed."""
+    waiting = []
+    for folder, state in saved_jobs(root):
+        if (state.get("status") in (None, "Evaluated") and FIT_REPORT not in state["outputs"] and state.get("open") is not False
+                and not is_number(state.get(CAREER_OPS_SCORE))):
+            try:
+                description = (folder / "description.txt").read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                description = ""  # listed all the same: `fit` says what is wrong with it
+            waiting.append((folder, state, description))
+    return sorted(waiting, key=lambda job: str(job[1].get("added")), reverse=True)
 
 
 STATUSES = ("Evaluated", "Applied", "Responded", "Assessment", "Interview", "Offer", "Hired", "Rejected", "Discarded")

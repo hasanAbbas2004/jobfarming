@@ -367,3 +367,17 @@ def test_the_cv_template_is_never_a_deal_breaker_nor_backs_a_reason(tmp_path, na
 
     reason = {"text": f"You want work at {name}.", "cites": ["preferences"]}
     assert [w for w, _ in failures(check_fit(report(reason=reason), loaded, DESCRIPTION))] == ["reason"]
+
+
+def test_a_deal_breaker_may_quote_the_location_the_job_was_saved_with(tmp_path):
+    report = {"requirements": [{"requirement": "Kubernetes in production", "gap": True}],
+              "deal_breakers": [{"preference": "locations", "job_says": "Toronto, Canada (on-site)"}],
+              "verdict": "Skip", "reason": {"text": "The job is on-site, and you want remote work.", "cites": []}}
+    job = {"company": "Globex", "role": "Backend Engineer", "location": "Toronto, Canada (on-site)"}
+
+    def refused(job):
+        return [result for _, result in check_fit(report, load_profile(tmp_path), DESCRIPTION, job) if result.status == "fail"]
+    profile(tmp_path)
+
+    assert not refused(job)
+    assert refused(job | {"location": "Berlin"})

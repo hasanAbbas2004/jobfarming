@@ -83,6 +83,8 @@ _PREFERRED_CUE = re.compile(
     r"\b(?:prefer(?:red|ably|ence)?|nice[- ]to[- ]have|bonus|a (?:big |huge |strong )?plus|is a plus|are a plus|ideally|desired"
     r"|desirable|advantageous|would be (?:great|nice|helpful|ideal)|is helpful|not required|extra credit|stand out)\b", re.I)
 _TRAILING_PREFERRED = re.compile(r"\b(?:preferred|desired|desirable|a (?:big |huge |strong )?plus|nice[- ]to[- ]have|helpful|advantageous)\W*$", re.I)
+# ", ideally in SaaS" after a figure says what kind of experience is preferred: the figure itself is still required.
+_PREFERRED_KIND = re.compile(r",\s*(?:ideally|preferably|bonus)\s+(?=\w)", re.I)
 _REQUIRED_CUE = re.compile(r"\b(?:require[ds]?|requirements?|minimum|must|at least|basic qualifications?|mandatory|essential|need(?:ed|s)?)\b", re.I)
 
 _DEGREE_WORD = re.compile(r"\b(?:degree|bachelor'?s?|master'?s?|mba|ph\.?\s?d|doctorate|b\.?s\.?|b\.?a\.?|m\.?s\.?|m\.?a\.?|bsc|msc"
@@ -251,7 +253,8 @@ def _mention_kind(sentence: str, at: int, fallback: str) -> str:
     section's."""
     if _TRAILING_PREFERRED.search(sentence):  # "Minimum of 2 years ... preferred"
         return "preferred"
-    cues = [(m.start(), "preferred") for m in _PREFERRED_CUE.finditer(sentence)]
+    of_kind = {m.start() + len(m[0]) - len(m[0].lstrip(", ")) for m in _PREFERRED_KIND.finditer(sentence, at)}
+    cues = [(m.start(), "preferred") for m in _PREFERRED_CUE.finditer(sentence) if m.start() not in of_kind]
     cues += [(m.start(), "required") for m in _REQUIRED_CUE.finditer(sentence)]
     if not cues:
         if fallback == "unclear":  # under an unknown heading, only a sentence to the candidate is a requirement
@@ -508,15 +511,21 @@ def only_meta_lines(description: str) -> bool:
     return all(_META_LINE.fullmatch(line.strip()) for line in (description or "").splitlines() if line.strip())
 
 
+def place_of(job: dict) -> str | None:
+    """Where a saved job (its state and `description`) can be done from, on one line; None when it doesn't say."""
+    return "; ".join(_location_lines(job)) or None
+
+
 def _location_lines(job: dict) -> list[str]:
     """Where a posting can be done from, in its own words: the `Location` and `Additional locations` lines a fetched
     description starts with, or else the board's location."""
     block = job["description"].lstrip().split("\n\n", 1)[0].splitlines()
     meta = dict(line.split(": ", 1) for line in block) if block and all(_META_LINE.fullmatch(line) for line in block) else {}
-    if not meta and len(block) <= 5 and (_from_a_feed(job) or not (job.get("location") or "").strip()):
+    location = job["location"] if isinstance(job.get("location"), str) else ""  # a job's state can be edited by hand
+    if not meta and len(block) <= 5 and (_from_a_feed(job) or not location.strip()):
         # "Program Manager (APAC)", "Bridger Photonics, Inc.", "Location: Australia", as a feed's posting is saved
         meta = dict(line.split(": ", 1) for line in block if re.fullmatch(r"(?:Location|Additional locations): \S.*", line))
-    lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [job.get("location") or ""]
+    lines = [meta[name] for name in ("Location", "Additional locations") if name in meta] or [location]
     return [" ".join(line.split()) for line in lines if line.strip()]
 
 

@@ -139,6 +139,16 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
     return found
 
 
+def can_read(url: str) -> bool:
+    """Whether fetch_job has a way to read a posting by this link, without asking: on a job system it reads, or on a feed
+    that gives one posting. Any other link's page has to be opened."""
+    found = find_posting(url)
+    if found:
+        return not found[1].problem
+    from jobfarming.search.feeds import gives_postings  # feeds builds on this module
+    return gives_postings(url)
+
+
 def check_open(url: str, opener: Opener | None = None, now: datetime | None = None,
                was_listed: bool = False) -> Open | Closed | NotSupported | Unreadable:
     """Whether a saved job is still open: taken down or past its deadline is closed, and so is a job

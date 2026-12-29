@@ -55,6 +55,10 @@ class Wanted:
     days: int = 30  # how old a posting may be; one without a date is never too old
 
 
+# A location that says only that a job is open to all: "Global, Remote", "Anywhere in the World". Any other word in it ("US -
+# Anywhere", "Global Business Center, Dallas") may name a place, so it isn't one.
+_OPEN_TO_ALL = (r"^\W*(?:(?:fully|100|remote|remotely|work|from|home|in|the|world)\W+)*(?:worldwide|global|globally|anywhere|everywhere)"
+                r"(?:\W+(?:fully|100|remote|remotely|work|from|home|in|the|world|worldwide|anywhere))*\W*$")
 # A remote job says so in any of three places: few job systems have a field for it.
 QUERY = """
 select url, company, title, location, country_iso, left(posted_at, 10)
@@ -62,7 +66,8 @@ from read_parquet($file)
 where regexp_matches(title, $titles, 'i') and is_stale is not true
   and (posted_at is null or left(posted_at, 10) >= $since)
   and (not $remote or is_remote or workplace_type = 'remote' or regexp_matches(location, '\\bremote\\b', 'i'))
-  and (len($countries) = 0 or list_contains($countries, country_iso) or ($remote and country_iso is null))
+  and (len($countries) = 0 or list_contains($countries, country_iso)
+       or ($remote and (country_iso is null or regexp_matches(location, $open_to_all, 'i'))))
 """
 
 
@@ -102,7 +107,7 @@ def find_jobs(wanted: Wanted, today: date, done: Callable[[str, int], None] | No
     import duckdb
 
     asked = {"titles": "|".join(rf"(?:^|\W){re.escape(t)}" for t in wanted.titles), "remote": wanted.remote,
-             "countries": list(wanted.countries), "since": (today - timedelta(days=wanted.days)).isoformat()}
+             "countries": list(wanted.countries), "open_to_all": _OPEN_TO_ALL, "since": (today - timedelta(days=wanted.days)).isoformat()}
     found, unread, cursors = [], set(SYSTEMS), {}
     try:
         db = duckdb.connect()
