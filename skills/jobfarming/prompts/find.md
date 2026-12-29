@@ -35,4 +35,4 @@ Skim the profile, then show at most 10 of the `[NEW]` jobs, the closest to their
 
 Ask which ones to add, or offer to check the best 10 in one go (`prompts/batch.md`). Add nothing they didn't pick or ask you to choose. For a single pick, follow `prompts/add-job.md` with its link, writing the company's name to the names file (`{"company": "..."}`) and passing `--names-file` with `--url`; for several, follow `prompts/batch.md`. If it says `[FALLBACK]`, the job is on a system jobfarming can't read by link (Paylocity and JazzHR, or a company's own site): read the page as that prompt says.
 
-If they like a company, offer to track its board (`prompts/scan.md`), so its next jobs come in with each scan.
+If they track no companies yet, offer to suggest some (`prompts/scan.md`). If they like a company, offer to track its board (`prompts/scan.md`), so its next jobs come in with each scan.

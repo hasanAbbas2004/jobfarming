@@ -15,7 +15,7 @@ from jobfarming.output import (
 )
 from jobfarming.profile import ProfileInvalid, load_profile
 from jobfarming.search.feeds import FEEDS, FeedError, add_feed
-from jobfarming.search.filters import passes_filters
+from jobfarming.search.filters import company_key, passes_filters
 from jobfarming.search.scan import CLOSED_KEPT_DAYS, BoardFailure, ScanError, add_company, remove_company, scan
 
 
@@ -246,6 +246,95 @@ def _find(root: Path, file: str | None) -> int:
     return 0
 
 
+COMPANIES_SHOWN = 50
+COUNTRIES_SHOWN = 8  # of each company
+MOST_COMPANIES = 100  # tracked in one go: a scan waits a second between two boards of one job system
+
+
+def _request(root: Path, file: str):
+    """A JSON file the skill wrote. OSError or ValueError when it can't be read."""
+    from jobfarming.output import parse_json, user_path
+
+    return parse_json(user_path(root, file).read_bytes().decode("utf-8-sig"))
+
+
+def _companies(root: Path, file: str | None) -> int:
+    """Companies on the shipped list that aren't tracked yet, by the kinds of job and the countries they hire for."""
+    from jobfarming.search.companies import KINDS, suggested
+    from jobfarming.search.find import FindError, country_codes
+    from jobfarming.search.scan import tracked_boards
+
+    try:
+        given = _request(root, file) if file is not None else {}
+        if not isinstance(given, dict) or not given.keys() <= {"kinds", "countries", "skip"}:
+            raise ValueError("not a request")
+        kinds, countries, skip = given.get("kinds", []), given.get("countries", []), given.get("skip", 0)
+        if (not isinstance(kinds, list) or not isinstance(countries, list) or not all(kind in KINDS for kind in kinds)
+                or not all(isinstance(code, str) and len(code.strip()) == 2 for code in countries) or type(skip) is not int or skip < 0):
+            raise ValueError("not kinds or countries")
+        codes, tracked = country_codes(countries), tracked_boards(root)
+        preferences = load_profile(root).preferences
+    except OSError as e:
+        return fail(cant("read", e, file or root / "data" / "companies.yaml"))
+    except (FindError, ScanError, ProfileInvalid) as e:
+        return fail(f"[FAIL] {e}")
+    except (ValueError, TypeError):
+        return fail('[FAIL] The request should be a JSON object like {"kinds": ["product"], "countries": ["GB"]}, each part optional: '
+                    f"countries as two-letter codes, and kinds from {', '.join(KINDS)}.")
+    blocked = {company_key(company.name) for company in preferences.blocked_companies} if preferences else set()
+    fits = [c for c in suggested() if c.board.lower() not in tracked and company_key(c.name) not in blocked
+            and (not kinds or set(kinds) & set(c.kinds)) and (not codes or set(codes) & set(c.countries))][skip:]
+    if not fits:
+        print("No other company on the list fits that." if skip else "No company on the list fits that and isn't tracked already. Ask for more kinds or countries, or track any company by "
+              "its board's link with `jobfarming add-company`.")
+        return 0
+    for c in fits[:COMPANIES_SHOWN]:
+        countries = sorted(c.countries, key=lambda code: code not in codes)  # those asked for first
+        more = f" and {len(countries) - COUNTRIES_SHOWN} more" if len(countries) > COUNTRIES_SHOWN else ""
+        print(f"- {c.name} ({', '.join(c.kinds)}; {', '.join(countries[:COUNTRIES_SHOWN])}{more}) {c.board}")
+    if len(fits) > COMPANIES_SHOWN:
+        print(f"{len(fits) - COMPANIES_SHOWN} more fit. For the next ones, add \"skip\": {skip + COMPANIES_SHOWN} to the request.")
+    return 0
+
+
+def _add_companies(root: Path, file: str) -> int:
+    """Track companies picked from the shipped list, by their boards' links."""
+    from jobfarming.search.companies import suggested
+    from jobfarming.search.job_systems import find_board
+    from jobfarming.search.scan import track_companies, tracked_boards
+
+    try:
+        links = _request(root, file)
+        if not isinstance(links, list) or not links or not all(isinstance(link, str) for link in links):
+            raise ValueError("not a list of links")
+    except OSError as e:
+        return fail(cant("read", e, file))
+    except ValueError:
+        return fail('[FAIL] The picks should be a JSON list of board links from `jobfarming companies`, like ["https://jobs.lever.co/acme"].')
+    if len(links) > MOST_COMPANIES:
+        return fail(f"[FAIL] That is {len(links)} companies: track at most {MOST_COMPANIES} at a time, so a scan stays short. Nothing was changed.")
+    listed, picked = {c.board.lower(): c for c in suggested()}, {}
+    for link in links:
+        found = find_board(link)
+        company = listed.get(found[1].link.lower()) if found else None
+        if company is None:
+            return fail(f"[FAIL] {link} isn't on the list. Track it with `jobfarming add-company`, which reads the board first. Nothing was changed.")
+        picked[company.board] = company.name
+    try:
+        before = tracked_boards(root)
+        track_companies(root, [(name, board) for board, name in picked.items() if board.lower() not in before])
+    except ScanError as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(cant("write", e, root / "data" / "companies.yaml"))
+    new = [name for board, name in picked.items() if board.lower() not in before]
+    if new:
+        print(f"[OK] Tracking {len(new)} more {'company' if len(new) == 1 else 'companies'}: {', '.join(new)}. Run `jobfarming scan` to read their boards.")
+    if len(new) < len(picked):
+        print(f"{len(picked) - len(new)} {verb(len(picked) - len(new), 'was', 'were')} tracked already.")
+    return 0
+
+
 MATCHES_SHOWN = 100
 
 
@@ -371,6 +460,8 @@ COMMANDS = {
     "sponsor": lambda root, args: _sponsor(root, args.company, args.company_file),
     "add-postings": lambda root, args: _add_postings(root, args.file),
     "find": lambda root, args: _find(root, args.file),
+    "companies": lambda root, args: _companies(root, args.file),
+    "add-companies": lambda root, args: _add_companies(root, args.file),
     "matches": lambda root, args: _matches(root),
     "filters": lambda root, args: _filters(root, args.job),
     "add-company": lambda root, args: _add_company(root, args.link, args.name),
