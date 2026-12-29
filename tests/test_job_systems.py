@@ -4,6 +4,7 @@ The saved answers (tests/fixtures/systems/) are shaped like the real ones, with 
 
 import json
 import threading
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -885,3 +886,29 @@ def test_a_bamboohr_posting_fills_a_place_from_either_field_and_keeps_its_pay_on
 def test_a_bamboohr_board_that_isnt_there_says_how_to_stop_tracking_it():
     board = read_board("https://globex.bamboohr.com/careers", answering((302, b"")))
     assert isinstance(board, BoardFailure) and "remove-company https://globex.bamboohr.com/careers" in board.message
+
+
+def test_a_rippling_answer_about_another_posting_is_never_taken_for_the_one_asked_for():
+    assert isinstance(fetch_job(RIPPLING_JOB.replace(UUID, OTHER_UUID), answering(saved("rippling-posting.json"))), Unreadable)
+
+
+def test_a_pinpoint_deadline_given_as_a_day_lasts_until_that_day_is_over():
+    status, body = saved("pinpoint-board.json")
+    board = json.loads(body)
+    board["data"][0]["deadline_at"] = "2026-12-29"
+    answer = (status, json.dumps(board).encode())
+
+    assert isinstance(fetch_job(PINPOINT_JOB, answering(answer), now=datetime(2026, 12, 29, 18, tzinfo=UTC)), Fetched)
+    assert isinstance(fetch_job(PINPOINT_JOB, answering(answer), now=datetime(2026, 12, 31, 18, tzinfo=UTC)), Closed)
+
+
+def test_a_personio_feed_that_starts_with_a_byte_order_mark_is_read():
+    status, body = PERSONIO_ENGLISH
+    assert isinstance(fetch_job("https://globex.jobs.personio.de/job/43", answering((status, b"\xef\xbb\xbf" + body))), Fetched)
+
+
+def test_a_pinpoint_deadline_that_never_comes_is_no_deadline():
+    status, body = saved("pinpoint-board.json")
+    board = json.loads(body)
+    board["data"][0]["deadline_at"] = "9999-12-31"
+    assert isinstance(fetch_job(PINPOINT_JOB, answering((status, json.dumps(board).encode()))), Fetched)

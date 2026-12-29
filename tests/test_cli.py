@@ -510,7 +510,7 @@ def test_a_names_file_that_is_not_names_fails_with_its_fix(tmp_path, monkeypatch
 
     assert main(["add-job", "--description-file", "data/jobs/_pasted.txt", "--names-file", "data/jobs/_names.json"]) == 1
     assert capsys.readouterr().out.startswith(
-        '[FAIL] The names file should be JSON like {"company": "Globex", "role": "Data Engineer"}')
+        '[FAIL] The names file should be JSON like {"company": "Globex", "role": "Data Engineer", "location": "Remote, Portugal"}')
 
 
 def saved_job(root, url=None):

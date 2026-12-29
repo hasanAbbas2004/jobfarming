@@ -56,7 +56,7 @@ def test_matches_lists_what_is_waiting_newest_first(tmp_path, monkeypatch, capsy
     assert f"- Newer: Engineer (Berlin) {LEVER.format('newer')}" in out
 
 
-def test_matches_leaves_out_saved_jobs_and_says_when_none_wait(tmp_path, monkeypatch, capsys):
+def test_matches_lists_a_saved_job_until_it_has_a_fit_report_or_is_over(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     waiting(root, {"company": "Globex"})
     (root / "job.txt").write_text("An engineer.", encoding="utf-8")
@@ -64,7 +64,43 @@ def test_matches_leaves_out_saved_jobs_and_says_when_none_wait(tmp_path, monkeyp
     capsys.readouterr()
 
     assert main(["matches"]) == 0
-    assert "No matches are waiting" in capsys.readouterr().out
+    out = capsys.readouterr().out  # as the saved job, not as the pipeline's posting too
+    assert "with no fit report" in out and out.count("Globex: Engineer") == 1
+    assert "- Globex: Engineer data/jobs/globex-engineer" in out.replace("\\", "/")
+
+    state = root / "data" / "jobs" / "globex-engineer" / "state.yaml"
+    before = state.read_text(encoding="utf-8")
+    for no_longer in (before + "status: Applied\n", before + "status: Discarded\n", before + "open: false\n", before + "career_ops_score: 4.2\n",
+                      before.replace("outputs: []", "outputs: [fit-report]")):
+        assert no_longer != before
+        state.write_text(no_longer, encoding="utf-8")
+        assert main(["matches"]) == 0
+        assert "No matches are waiting" in capsys.readouterr().out, no_longer
+
+
+def test_matches_puts_the_postings_jobfarming_cant_read_last(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    waiting(root, {"company": "Blocked", "url": "https://startup.jobs/engineer-1"}, {"company": "Globex"},
+            {"company": "Wwr", "url": "https://weworkremotely.com/remote-jobs/wwr-engineer"},
+            {"company": "Jobicy", "url": "https://jobicy.com/jobs/123-engineer"})
+    capsys.readouterr()
+
+    assert main(["matches"]) == 0
+
+    readable, _, by_page = capsys.readouterr().out.partition("can't read")
+    assert "- Globex" in readable and "- Jobicy" in readable
+    assert "- Blocked" in by_page and "- Wwr" in by_page
+
+
+def test_a_job_saved_under_another_name_for_the_role_isnt_listed_again(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    waiting(root, {"company": "Globex", "role": "Engineer II"})
+    (root / "job.txt").write_text("An engineer.", encoding="utf-8")
+    assert main(["add-job", "--company", "Globex", "--role", "Engineer", "--description-file", "job.txt", "--link", LEVER.format("globex")]) == 0
+    capsys.readouterr()
+
+    assert main(["matches"]) == 0
+    assert "Engineer II" not in capsys.readouterr().out
 
 
 def test_matches_shows_a_hundred_and_counts_the_rest(tmp_path, monkeypatch, capsys):
@@ -111,7 +147,8 @@ def test_a_pick_that_cant_be_saved_says_why_and_the_rest_go_on(tmp_path, monkeyp
     assert str(now["Gone"]["closed"]) == TODAY and now["Senior"]["filter"] == "skipped" and "8" in now["Senior"]["reason"]
     capsys.readouterr()
     assert main(["matches"]) == 0
-    assert "No matches are waiting" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "- Globex: Engineer" in out and "Gone" not in out and "Senior" not in out
 
 
 @pytest.mark.parametrize(("picks", "said"), [
@@ -171,3 +208,51 @@ def test_a_pipeline_that_cant_be_read_is_said_with_a_fix(tmp_path, monkeypatch, 
 
     assert main(command) == 1
     assert "[FAIL]" in capsys.readouterr().out
+
+
+def test_a_skip_the_user_wrote_keeps_their_reason_when_the_job_is_picked(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch, preferences="max_years_required: 2\n")
+    waiting(root, {"company": "Senior", "filter": "skipped", "reason": "a friend warned me"})
+    answers(monkeypatch, senior=posting(**EIGHT_YEARS))
+
+    assert pick(root, LEVER.format("senior")) == 0
+    assert [(e["filter"], e["reason"]) for e in entries_of(root)] == [("skipped", "a friend warned me")]
+
+
+def test_a_posting_ruled_out_by_its_text_passes_again_once_the_limit_allows_it(tmp_path):
+    from jobfarming.search.scan import scan
+    root = tracked(tmp_path, "- {name: Globex, board: https://jobs.smartrecruiters.com/Globex}\n", preferences="max_years_required: 10\n")
+    waiting(root, {"company": "Globex", "url": "https://jobs.smartrecruiters.com/Globex/744000012345678", "filter": "skipped",
+                   "reason": "The job asks for 8+ years of experience; your limit is 2."})
+    listed = {"totalFound": 1, "content": [{"id": "744000012345678", "name": "Engineer", "company": {"identifier": "Globex", "name": "Globex"},
+                                            "location": {"city": "Berlin", "country": "de"}}]}
+
+    scan(root, lambda *a: (200, json.dumps(listed).encode()), wait=lambda s: None)
+
+    assert [(e["filter"], e.get("reason")) for e in entries_of(root)] == [("passed", None)]
+
+
+def test_a_job_saved_from_pasted_text_keeps_its_location_for_the_filters(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="blocked_locations: [Canada]\n")
+    (root / "job.txt").write_text("We need an engineer to look after our payments.", encoding="utf-8")
+    (root / "names.json").write_text(json.dumps({"company": "Globex", "role": "Engineer", "location": "Toronto, Canada"}), encoding="utf-8")
+    assert main(["add-job", "--description-file", "job.txt", "--names-file", "names.json"]) == 0
+    capsys.readouterr()
+
+    assert main(["filters", "globex-engineer"]) == 0
+    out = capsys.readouterr().out
+    assert "[WARN]" in out and "Toronto, Canada" in out
+    assert main(["matches"]) == 0
+    assert "- Globex: Engineer (Toronto, Canada) " in capsys.readouterr().out
+
+
+def test_a_location_written_by_hand_as_a_list_doesnt_stop_matches(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    (root / "job.txt").write_text("An engineer.", encoding="utf-8")
+    assert main(["add-job", "--company", "Globex", "--role", "Engineer", "--description-file", "job.txt"]) == 0
+    with (root / "data" / "jobs" / "globex-engineer" / "state.yaml").open("a", encoding="utf-8") as file:
+        file.write("location: [Berlin, Paris]\n")
+    capsys.readouterr()
+
+    assert main(["matches"]) == 0
+    assert "- Globex: Engineer data/jobs/globex-engineer" in capsys.readouterr().out

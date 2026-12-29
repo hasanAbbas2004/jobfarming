@@ -23,3 +23,11 @@ Write the list as JSON with your file-writing tool to `data/_postings.json`, nev
 Offer the best matches among the new ones, as `prompts/scan.md` steps 3 to 6 say. A LinkedIn or Indeed posting can't be read by jobfarming: to save one as a job, ask the user to paste its description (`prompts/add-job.md` step 1), and look for the same posting on the company's own board first, which `prompts/scan.md` step 4 explains.
 
 If the company has a board on a job system jobfarming reads, offer to track it (write the company's name as the only line of `data/_company.txt` with the Write tool, then run `jobfarming discover --company-file data/_company.txt`: a name from an alert never goes on a command line; then `prompts/scan.md`), so its next postings come in by themselves.
+
+## Sites to look through by hand ("where else can I look?", "check Landed")
+
+Job sites worth the user's time whose terms don't let a tool copy their listings. Give the link for the user to open; never fetch these pages, or their postings, yourself.
+
+- **Landed**: remote jobs open to people in one country, which most sites don't sort by. `https://www.landed.jobs/remote-jobs/<country>`, such as [remote jobs open to Pakistan](https://www.landed.jobs/remote-jobs/pakistan), and for one kind of job `https://www.landed.jobs/remote-jobs/pakistan/product-manager` (also software-engineer, ai, data-science, marketing, sales, customer-support, finance). It has pages for argentina, australia, bangladesh, brazil, bulgaria, canada, chile, colombia, egypt, germany, ghana, india, indonesia, ireland, kenya, malaysia, mexico, morocco, nepal, nigeria, pakistan, peru, philippines, poland, portugal, romania, serbia, south-africa, spain, sri-lanka, turkey, uk, ukraine and vietnam; for any other country, `https://www.landed.jobs/remote-jobs`.
+
+Choose the page for their country and target role from `data/profile/preferences.yaml`. Ask them to paste the jobs they like (company, title and link are enough), and add those with steps 1 and 2 above, `via` the site's name. To save one, look for the same job on the company's own board first (step 3).

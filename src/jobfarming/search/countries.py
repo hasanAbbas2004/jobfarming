@@ -1,6 +1,7 @@
 """Each country's name by its two-letter code (ISO 3166), as people write it in a job's location."""
 
 COUNTRIES = {
+    "XK": "Kosovo",  # in no ISO list, but the code job systems use
     "AD": "Andorra", "AE": "United Arab Emirates", "AF": "Afghanistan", "AG": "Antigua and Barbuda", "AI": "Anguilla",
     "AL": "Albania", "AM": "Armenia", "AO": "Angola", "AQ": "Antarctica", "AR": "Argentina", "AS": "Samoa (American)",
     "AT": "Austria", "AU": "Australia", "AW": "Aruba", "AX": "Åland Islands", "AZ": "Azerbaijan",

@@ -7,7 +7,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-NAMES_EXAMPLE = '{"company": "Globex", "role": "Data Engineer"}'  # a names file, as add-job's help and its errors show it
+NAMES_EXAMPLE = '{"company": "Globex", "role": "Data Engineer", "location": "Remote, Portugal"}'  # a names file, as add-job's help and its errors show it
 NO_JOBS = "No job is saved yet: add one with add-job."
 
 

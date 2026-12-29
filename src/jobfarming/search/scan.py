@@ -460,8 +460,8 @@ def _still_out_by_text(now: Found, entry, preferences, today: date) -> Found:
 
 
 def _ruling_out(hits: list, entry) -> list:
-    """The filter hits that skip an entry: all, but for one `find` added, whose title the user asked for, not its title."""
-    asked_for = entry is not None and entry.get("via") == PUBLIC_LIST
+    """The filter hits that skip an entry: all, but for one `find` added or let through, whose title the user asked for, not its title."""
+    asked_for = entry is not None and (entry.get("via") == PUBLIC_LIST or entry.get("asked_for") is True)
     return [hit for hit in hits if not (asked_for and hit.preference == "title_keywords")]
 
 
@@ -1051,13 +1051,45 @@ def add_to_pipeline(root: Path, postings: list[Found], as_scan: bool = False) ->
     return added
 
 
-def not_in_pipeline(root: Path, postings: list[Found]) -> list[Found]:
+def not_in_pipeline(root: Path, postings: list[Found], titles_asked_for: bool = False) -> list[Found]:
     """The postings that are new to the user: neither the link nor the company and role is in the pipeline, saved as a job, or
-    (the link) in data/seen.txt."""
+    (the link) in data/seen.txt. With `titles_asked_for`, a role a scan skipped only for its title doesn't count: the same
+    role elsewhere, under its own link, is one the user hasn't been shown."""
     entries = [e for e in _load_pipeline(pipeline_file(root)).entries if isinstance(e, dict)]
     links = {posting_key(link) for link in [*(e.get("url") for e in entries), *saved_links(root), *_seen_links(root)]}
-    roles = {same_job(e.get("company"), e.get("role")) for e in entries} | {same_job(s["company"], s["role"]) for s in saved_states(root)}
+    roles = {same_job(e.get("company"), e.get("role")) for e in entries if not (titles_asked_for and _skipped_for_its_title(e))} | {same_job(s["company"], s["role"]) for s in saved_states(root)}
     return [p for p in postings if posting_key(p.url) not in links and (same_job(p.company, p.role) or p.url) not in roles]
+
+
+def _skipped_for_its_title(entry) -> bool:
+    """Whether a scan skipped an open entry only for its title, not for anything else."""
+    return (isinstance(entry, CommentedMap) and "closed" not in entry and _skipped_by_scan(entry)
+            and {key for key, _ in reasons_in(entry["reason"]) or []} == {"title_keywords"})
+
+
+def bring_back(root: Path, wanted: list[Found], most: int) -> tuple[list[Found], int]:
+    """Let through the entries a scan skipped only for their title, when the user now asked for that title: those with the link
+    of one `wanted` (which pass every other filter), the first `most` of them. Each is marked `asked_for`, so its title no
+    longer rules it out, and every other filter still can. Returns them, and how many more there are."""
+    path = pipeline_file(root)
+    pipe = _load_pipeline(path)
+    order = {posting_key(p.url): n for n, p in reversed(list(enumerate(wanted)))}
+    saved = {posting_key(link) for link in saved_links(root)}
+    saved_roles = {same_job(state["company"], state["role"]) for state in saved_states(root)}
+    fits = [(order[key], entry) for entry in pipe.entries if _skipped_for_its_title(entry) and (key := posting_key(entry.get("url"))) in order
+            and key not in saved and same_job(entry.get("company"), entry.get("role")) not in saved_roles]
+    fits.sort(key=lambda fit: fit[0])
+    back = []
+    for n, entry in fits[:most]:
+        _recheck(entry, replace(wanted[n], filter="passed", reason=None))
+        last = list(entry)[-1]
+        entry["asked_for"] = True
+        _keep_trailing_comments(entry, last)
+        back.append(Found(str(entry["url"]), one_line(entry.get("company")), one_line(entry.get("role")), one_line(entry.get("location")) or None,
+                          str(entry.get("found")), "passed", via=entry.get("via")))
+    if back:
+        _write_pipeline(path, pipe)
+    return back, len(fits) - len(back)
 
 
 def matches(root: Path, preferences, today: date) -> list[Found]:

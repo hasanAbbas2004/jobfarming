@@ -38,16 +38,16 @@ from jobfarming.search import (
 
 
 def _names(root: Path, names_file: str | None) -> dict | str:
-    """Company and role from a names file (the skill writes it, so names from a posting never reach a shell), or the error."""
+    """Company, role and location from a names file (the skill writes it, so names from a posting never reach a shell), or the error."""
     if names_file is None:
         return {}
     path = user_path(root, names_file)
-    fix = f"[FAIL] The names file should be JSON like {NAMES_EXAMPLE} (either may be left out): fix {path}."
+    fix = f"[FAIL] The names file should be JSON like {NAMES_EXAMPLE} (each may be left out): fix {path}."
     try:
         names = parse_json(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return fix
-    if not isinstance(names, dict) or set(names) - {"company", "role"} or not all(isinstance(v, str) for v in names.values()):
+    if not isinstance(names, dict) or set(names) - {"company", "role", "location"} or not all(isinstance(v, str) for v in names.values()):
         return fix
     return names
 
@@ -89,7 +89,7 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
                 return fail("[FAIL] --link should be the job's web address, like https://careers.globex.com/jobs/42. "
                             "Copy it from the browser's address bar, or leave --link out.")
     try:
-        job = add_job(root, company or "", role or "", description, url=url)
+        job = add_job(root, company or "", role or "", description, url=url, location=None if found else names.get("location"))
         if job.created and found is not None and found.listed:
             record_check(job.folder, True)  # its job system just served it: open today
     except JobError as e:

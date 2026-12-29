@@ -30,8 +30,17 @@ from jobfarming.search.job_systems import find_board
 SYSTEMS = ("greenhouse", "ashby", "lever", "recruitee", "teamtailor", "smartrecruiters", "breezy", "bamboohr", "personio", "rippling", "pinpoint")
 LEAST_OFFICE, LEAST_REMOTE, LEAST_RECENT, MOST_JOBS = 8, 3, 3, 500
 MOST_ON_A_SYSTEM = 450  # those with the most remote jobs: each takes about 3 seconds to open
-STAFFING = re.compile(r"\b(?:staffing|recruit(?:ment|ing|ers?)|headhunt\w*|talent (?:pool|network|solutions)|outsourc\w*|clients?|demo|sandbox|test)\b", re.I)
+STAFFING = re.compile(r"\b(?:staffing|recruit(?:ment|ing|ers?)|headhunt\w*|talent (?:pool|network|solutions)|outsourc\w*|clients?|demo|sandbox|test|manpower|staff|recruit"
+                      r"|hire hangar|onhires|recruitgo|scale army|smart working solutions|wing assistant)\b", re.I)
 REMOTE = re.compile(r"\bremote\b", re.I)
+NOT_THE_NAME = re.compile(r"\s*(?:\((?:production|careers)\)|\bcareers?(?: page)?$|,? company no\b.*|,? vat (?:no|number)\b.*)", re.I)
+NO_NAME = re.compile(r"(?:jobs?|careers?|\S+\.jobs\.personio\.\w+)?", re.I)  # the job system's words, not a company's
+
+
+def called(names: Counter, slug: str) -> str:
+    """A company's name as its postings give it, without what isn't part of it; else as its board's address does."""
+    name = NOT_THE_NAME.sub("", names.most_common(1)[0][0]).strip()
+    return " ".join(word.capitalize() for word in re.split(r"[-_]+", slug)) if NO_NAME.fullmatch(name) else name
 
 
 def candidates() -> list[dict]:
@@ -46,8 +55,8 @@ def candidates() -> list[dict]:
         found = find_board(url or "")
         if not found or not found[1].name or not title:
             continue
-        b = boards.setdefault(found[1].link.lower(), {"link": found[1].link, "system": found[0].name, "names": Counter(), "titles": set(), "jobs": 0,
-                                                      "remote": 0, "recent": 0, "kinds": Counter(), "countries": Counter(), "undated": 0})
+        b = boards.setdefault(found[1].link.lower(), {"link": found[1].link, "slug": found[1].name, "system": found[0].name, "names": Counter(), "titles": set(), "jobs": 0,
+                                                      "remote": 0, "recent": 0, "kinds": Counter(), "places": {}, "countries": Counter(), "undated": 0})
         if name := one_line(company):
             b["names"][name] += 1
         b["titles"].add(title.casefold())
@@ -57,7 +66,9 @@ def candidates() -> list[dict]:
         b["undated"] += not posted
         b["countries"][country] += bool(country)
         for kind, pattern in KINDS.items():
-            b["kinds"][kind] += bool(pattern.search(title))
+            if pattern.search(title):
+                b["kinds"][kind] += 1
+                b["places"].setdefault(kind, Counter())[country] += bool(country)
     kept = [b for b in boards.values() if b["names"] and b["remote"] >= LEAST_REMOTE and b["jobs"] <= MOST_JOBS and len(b["titles"]) >= 0.6 * b["jobs"]
             and sum(b["kinds"].values()) >= max(LEAST_OFFICE, 0.4 * b["jobs"]) and b["recent"] + b["undated"] >= LEAST_RECENT
             and not STAFFING.search(b["names"].most_common(1)[0][0])]
@@ -95,9 +106,12 @@ def main() -> int:
     rows = csv.writer(text, lineterminator="\n")
     rows.writerow(["name", "board", "kinds", "countries"])
     for b in (b for b in found if b["link"] in good):
-        kinds = [kind for kind, n in b["kinds"].most_common() if n >= 2]
+        kinds = []
+        for kind in (kind for kind, n in b["kinds"].most_common() if n >= 2):
+            places = ",".join(country for country, n in b["places"][kind].most_common() if n)
+            kinds.append(f"{kind}:{places}" if places else kind)
         countries = [country for country, n in b["countries"].most_common() if n]
-        rows.writerow([b["names"].most_common(1)[0][0], b["link"], " ".join(kinds), " ".join(countries)])
+        rows.writerow([called(b["names"], b["slug"]), b["link"], " ".join(kinds), " ".join(countries)])
     write_atomic(Path(FILE), text.getvalue().encode("utf-8"))
     print(f"{len(good)} companies written to {FILE}")
     return 0

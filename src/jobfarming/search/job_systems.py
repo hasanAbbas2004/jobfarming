@@ -625,6 +625,9 @@ def _past_deadline(value, now: datetime) -> Closed | None:
     if not value:
         return None
     deadline = datetime.fromisoformat(value)
+    if len(value) == len("2026-12-29"):  # a day alone: open until it is over everywhere
+        over = deadline.date() < (now.astimezone(UTC) - timedelta(hours=12)).date()
+        return Closed(f"Its application deadline, {value}, has passed.") if over else None
     if deadline.tzinfo is None:
         deadline = deadline.replace(tzinfo=UTC)
     return Closed(f"Its application deadline, {deadline:%Y-%m-%d %H:%M} ({deadline:%Z}), has passed.") if deadline < now else None
@@ -881,7 +884,7 @@ class Personio(Subdomain):
         return Unreadable("This company has no public feed on Personio at this address.") if status in (404, 410) else None
 
     def parse(self, body):
-        text = body.decode("utf-8")
+        text = body.decode("utf-8-sig")
         # Nothing but the XML line may come first, as for Teamtailor: a document type can define text that grows without end.
         if not re.match(r"\s*(?:<\?xml\s[^<>]*\?>\s*)?<workzag-jobs[\s/>]", text):
             raise ValueError("not a feed")

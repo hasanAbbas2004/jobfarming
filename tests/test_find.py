@@ -2,12 +2,14 @@
 Parquet files here, read by the real DuckDB, so only the network is left out."""
 
 import json
+import time
 from datetime import date, timedelta
 
 import duckdb
 from test_cli import repo
 from test_scan import pipeline as entries_of
 
+from jobfarming.jobs import add_job
 from jobfarming.search import find
 from jobfarming.search.scan import scan
 from jobfarming.tools import main
@@ -280,3 +282,165 @@ def test_a_blank_title_keyword_is_left_out(tmp_path, monkeypatch):
 
     assert main(["find"]) == 0
     assert [e["company"] for e in entries_of(root)] == ["Globex"]
+
+
+def test_a_title_asked_for_brings_back_a_job_a_scan_skipped_only_for_its_title(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\n")
+    track_globex(root)
+    scan(root, lever_board(("1", "Product Owner", "Berlin")), wait=lambda s: None)
+    with (root / "data" / "pipeline.yaml").open("a", encoding="utf-8") as file:
+        file.write("- {url: https://jobs.lever.co/hooli/1, company: Hooli, role: Product Owner, found: 2026-12-01, filter: skipped, reason: not them}\n")
+    published(tmp_path, monkeypatch, lever=[job("Product Owner", company) for company in ("Globex", "Hooli", "Acme")])
+    capsys.readouterr()
+
+    assert ask(root, titles=["Product Owner"]) == 0
+
+    out = capsys.readouterr().out
+    assert "[PASSES NOW] Globex: Product Owner" in out and "[NEW] Acme: Product Owner" in out and "Hooli" not in out
+    assert {e["company"]: e["filter"] for e in entries_of(root)} == {"Globex": "passed", "Hooli": "skipped", "Acme": "passed"}
+    scan(root, lever_board(("1", "Product Owner", "Berlin")), wait=lambda s: None)  # and it stays
+    assert next(e["filter"] for e in entries_of(root) if e["company"] == "Globex") == "passed"
+    capsys.readouterr()
+    assert main(["matches"]) == 0
+    assert "Globex: Product Owner" in capsys.readouterr().out
+
+
+def test_a_remote_job_open_worldwide_fits_any_country_asked_for(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Engineer]\n")
+    published(tmp_path, monkeypatch, lever=[job("Engineer", "Globex", location="Anywhere in the World", country_iso="US", is_remote=True),
+                                            job("Engineer", "Initech", location="Remote - Worldwide", country_iso="US"),
+                                            job("Engineer", "Hooli", location="Anywhere", country_iso="US", is_remote=True),
+                                            job("Engineer", "Acme", location="Anywhere in the US", country_iso="US", is_remote=True)])
+
+    assert ask(root, remote=True, countries=["PK"]) == 0
+    assert {e["company"] for e in entries_of(root)} == {"Globex", "Initech", "Hooli"}
+
+
+def test_the_edges_of_a_search(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    published(tmp_path, monkeypatch, lever=[job("Intern", "Lastday", country_iso="GB", posted_at=ago(30)), job("Intern", "Dayolder", country_iso="GB", posted_at=ago(31)),
+                                            job("Intern", "Nocountry", country_iso=None), job("International Lead", "Startsso", country_iso="GB"),
+                                            job("Paintern", "Midword", country_iso="GB")])
+
+    assert ask(root, titles=["Intern"], countries=["GB"]) == 0
+    # A title matches from the start of a word, as title_keywords do, never from its middle.
+    assert {e["company"] for e in entries_of(root)} == {"Lastday", "Startsso"}
+
+
+def test_jobs_seen_or_saved_before_dont_take_the_place_of_new_ones(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch)
+    published(tmp_path, monkeypatch, lever=[*(job("Engineer", f"Seen{n}", posted_at=ago(1)) for n in range(50)),
+                                            *(job("Engineer", f"Saved{n}", posted_at=ago(1)) for n in range(50)), job("Engineer", "Older", posted_at=ago(9))])
+    (root / "data" / "seen.txt").write_text("".join(f"https://jobs.lever.co/seen{n}/1\n" for n in range(50)), encoding="utf-8")
+    for n in range(50):
+        add_job(root, f"Saved{n}", "Engineer", "A job.")
+
+    assert ask(root, titles=["Engineer"]) == 0
+    assert [e["company"] for e in entries_of(root)] == ["Older"]
+
+
+def test_a_system_that_takes_too_long_is_named_and_the_rest_are_kept(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    published(tmp_path, monkeypatch, lever=[job("Engineer", "Globex")])
+    monkeypatch.setattr(find, "LONGEST_SECONDS", 3)
+    listed = find._listed
+    published_ashby = tmp_path / "public-list" / "ashby" / "jobs.parquet"
+    db = duckdb.connect()
+    published_ashby.unlink()
+    db.execute(f"copy (select 'Engineer' as title, 'Slow' as company, 'Berlin' as location, 'DE' as country_iso, false as is_remote, null::varchar as workplace_type, "
+               f"'{ago(2)}' as posted_at, 'https://jobs.ashbyhq.com/slow/1' as url, false as is_stale) to '{published_ashby.as_posix()}' (format parquet)")
+
+    def slow(url, company, *rest):
+        if company == "Slow":
+            time.sleep(5)
+        return listed(url, company, *rest)
+    monkeypatch.setattr(find, "_listed", slow)
+    capsys.readouterr()
+
+    assert ask(root, titles=["Engineer"]) == 0
+
+    out = capsys.readouterr().out
+    assert "[NOTE] Ashby couldn't be searched this time" in out
+    assert [e["company"] for e in entries_of(root)] == ["Globex"]
+
+
+SKIPPED_FOR_ITS_TITLE = "The title has none of your title keywords."
+
+
+def in_pipeline(root, *entries):
+    lines = [json.dumps({"role": "Product Owner", "found": "2026-12-01", "filter": "skipped", "reason": SKIPPED_FOR_ITS_TITLE} | e) for e in entries]
+    (root / "data" / "pipeline.yaml").write_text("".join(f"- {line}\n" for line in lines), encoding="utf-8")
+
+
+def test_the_same_role_in_another_place_is_added_and_the_one_skipped_there_stays_skipped(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\n")
+    in_pipeline(root, {"company": "Globex", "url": "https://jobs.lever.co/globex/1", "location": "Berlin"})
+    published(tmp_path, monkeypatch, lever=[job("Product Owner", "Globex", 1), job("Product Owner", "Globex", 2, location="London", country_iso="GB")])
+    capsys.readouterr()
+
+    assert ask(root, titles=["Product Owner"], countries=["GB"]) == 0
+
+    assert "[NEW] Globex: Product Owner (London, United Kingdom) https://jobs.lever.co/globex/2" in capsys.readouterr().out
+    assert [(e["url"][-1], e["filter"]) for e in entries_of(root)] == [("1", "skipped"), ("2", "passed")]
+
+
+def test_a_job_from_a_feed_brought_back_for_its_title_still_meets_the_other_filters(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\nmax_years_required: 2\n")
+    link = "https://jobs.lever.co/globex/6ed76ce8-4156-4b60-b120-403538bd66cd"
+    in_pipeline(root, {"company": "Globex", "url": link, "via": "Himalayas"})
+    published(tmp_path, monkeypatch, lever=[job("Product Owner", "Globex", url=link)])
+    assert ask(root, titles=["Product Owner"]) == 0
+    assert [(e["filter"], e["via"]) for e in entries_of(root)] == [("passed", "Himalayas")]
+    posting = {"id": link[-36:], "text": "Product Owner", "hostedUrl": link, "categories": {}, "lists": [], "additional": "", "additionalPlain": "",
+               "description": "<p>Must have 10+ years of experience.</p>", "descriptionPlain": "Must have 10+ years of experience."}
+    monkeypatch.setattr("jobfarming.search.fetch._urlopen", lambda *a, **k: (200, json.dumps(posting).encode()))
+    (root / "picks.json").write_text(json.dumps([link]), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["add-jobs", "--file", "picks.json"]) == 0
+    assert "[SKIP] Globex: Product Owner" in capsys.readouterr().out
+
+
+def test_a_job_saved_without_its_link_isnt_brought_back(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\n")
+    in_pipeline(root, {"company": "Globex", "url": "https://jobs.lever.co/globex/1"})
+    add_job(root, "Globex", "Product Owner", "A job.")
+    published(tmp_path, monkeypatch, lever=[job("Product Owner", "Globex")])
+    capsys.readouterr()
+
+    assert ask(root, titles=["Product Owner"]) == 0
+    assert "Globex" not in capsys.readouterr().out and entries_of(root)[0]["filter"] == "skipped"
+
+
+def test_fifty_at_a_time_counts_those_brought_back(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\n")
+    in_pipeline(root, *({"company": f"Old{n}", "url": f"https://jobs.lever.co/old{n}/1"} for n in range(45)))
+    published(tmp_path, monkeypatch, lever=[job("Product Owner", f"{kind}{n}") for kind in ("Old", "New") for n in range(45)])
+    capsys.readouterr()
+
+    assert ask(root, titles=["Product Owner"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.count("[PASSES NOW]") + out.count("[NEW]") == 50 and "40 more match" in out
+    assert ask(root, titles=["Product Owner"]) == 0
+    assert sum(e["filter"] == "passed" for e in entries_of(root)) == 90
+
+
+def test_global_in_a_place_that_names_another_country_isnt_worldwide(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Engineer]\n")
+    places = ["US - Anywhere", "Remote US, Anywhere", "Remote - US (Global team)", "Remote, Global Business Center, Dallas", "Global, Remote", "Remote (Worldwide)"]
+    published(tmp_path, monkeypatch, lever=[job("Engineer", f"Co{n}", location=place, country_iso="US", is_remote=True) for n, place in enumerate(places)])
+
+    assert ask(root, remote=True, countries=["PK"]) == 0
+    assert {e["company"] for e in entries_of(root)} == {"Co4", "Co5"}
+
+
+def test_a_job_a_scan_skipped_for_its_text_too_isnt_brought_back(tmp_path, monkeypatch):
+    root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\nmax_years_required: 2\n")
+    years = "The job asks for 8+ years of experience; your limit is 2."
+    in_pipeline(root, {"company": "Globex", "url": "https://jobs.lever.co/globex/1", "reason": years},
+                {"company": "Acme", "url": "https://jobs.lever.co/acme/1", "reason": f"{years} {SKIPPED_FOR_ITS_TITLE}"})
+    published(tmp_path, monkeypatch, lever=[job("Product Owner", "Globex"), job("Product Owner", "Acme")])
+
+    assert ask(root, titles=["Product Owner"]) == 0
+    assert {e["filter"] for e in entries_of(root)} == {"skipped"}

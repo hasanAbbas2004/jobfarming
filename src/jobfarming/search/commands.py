@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from jobfarming.jobs import load_job
+from jobfarming.jobs import load_job, posting_key
 from jobfarming.output import (
     cant,
     fail,
@@ -195,7 +195,7 @@ def _find(root: Path, file: str | None) -> int:
     from jobfarming.output import parse_json, user_path
     from jobfarming.search import add_to_pipeline
     from jobfarming.search.find import MOST_DAYS, NAME, SYSTEMS, FindError, find_jobs, one_per_role, read_request
-    from jobfarming.search.scan import Found, not_in_pipeline
+    from jobfarming.search.scan import Found, bring_back, not_in_pipeline
 
     path = user_path(root, file) if file is not None else None
     try:
@@ -225,18 +225,21 @@ def _find(root: Path, file: str | None) -> int:
             passed.append(job)
     passed = one_per_role(passed)
     try:
-        new = not_in_pipeline(root, [Found(job.url, job.company, job.role, job.location, today.isoformat(), "passed", via=NAME)
-                                     for job in passed])
-        added = add_to_pipeline(root, new[:ADDED_AT_ONCE], as_scan=True)
+        found = [Found(job.url, job.company, job.role, job.location, today.isoformat(), "passed", via=NAME) for job in passed]
+        back, more_back = bring_back(root, found, ADDED_AT_ONCE) if "titles" in given else ([], 0)
+        kept = {posting_key(posting.url) for posting in back}
+        new = [posting for posting in not_in_pipeline(root, found, titles_asked_for="titles" in given) if posting_key(posting.url) not in kept]
+        added = add_to_pipeline(root, new[:ADDED_AT_ONCE - len(back)], as_scan=True)
     except ScanError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
         return fail(cant("write", e, root / "data" / "pipeline.yaml"))
-    for found in added:
-        print(f"[NEW] {found.company}: {found.role}" + (f" ({found.location})" if found.location else "") + f" {found.url}")
-    if not added:
+    for label, postings in (("NEW", added), ("PASSES NOW", back)):  # the second: in the pipeline, skipped until now
+        for found in postings:
+            print(f"[{label}] {found.company}: {found.role}" + (f" ({found.location})" if found.location else "") + f" {found.url}")
+    if not added and not back:
         print("No jobs found that aren't in your pipeline already.")
-    ruled_out, left = len(one_per_role(jobs)) - len(passed), len(new) - len(added)
+    ruled_out, left = len(one_per_role(jobs)) - len(passed), len(new) - len(added) + more_back
     if ruled_out:
         print(f"{ruled_out} more {verb(ruled_out, 'was', 'were')} ruled out by your search filters.")
     if left:
@@ -282,18 +285,36 @@ def _companies(root: Path, file: str | None) -> int:
         return fail('[FAIL] The request should be a JSON object like {"kinds": ["product"], "countries": ["GB"]}, each part optional: '
                     f"countries as two-letter codes, and kinds from {', '.join(KINDS)}.")
     blocked = {company_key(company.name) for company in preferences.blocked_companies} if preferences else set()
-    fits = [c for c in suggested() if c.board.lower() not in tracked and company_key(c.name) not in blocked
-            and (not kinds or set(kinds) & set(c.kinds)) and (not codes or set(codes) & set(c.countries))][skip:]
+
+    def asked_for(c) -> list[str]:
+        """The kinds asked for that this company has, in one of the countries asked for."""
+        return [kind for kind in c.kinds if kind in kinds and (not codes or set(codes) & set(c.kinds[kind]))]
+
+    # `skip` counts every company that fits, tracked or not, so tracking some doesn't move the rest.
+    listed = [c for c in suggested() if company_key(c.name) not in blocked
+              and (asked_for(c) if kinds else not codes or set(codes) & set(c.countries))]
+    fits = [(at, c) for at, c in enumerate(listed) if at >= skip and c.board.lower() not in tracked]
     if not fits:
         print("No other company on the list fits that." if skip else "No company on the list fits that and isn't tracked already. Ask for more kinds or countries, or track any company by "
               "its board's link with `jobfarming add-company`.")
         return 0
-    for c in fits[:COMPANIES_SHOWN]:
-        countries = sorted(c.countries, key=lambda code: code not in codes)  # those asked for first
+
+    def some(countries: tuple[str, ...]) -> str:
+        countries = sorted(countries, key=lambda code: code not in codes)  # those asked for first
         more = f" and {len(countries) - COUNTRIES_SHOWN} more" if len(countries) > COUNTRIES_SHOWN else ""
-        print(f"- {c.name} ({', '.join(c.kinds)}; {', '.join(countries[:COUNTRIES_SHOWN])}{more}) {c.board}")
+        return ", ".join(countries[:COUNTRIES_SHOWN]) + more
+
+    for _, c in fits[:COMPANIES_SHOWN]:
+        if kinds:
+            wanted = asked_for(c)
+            also = [kind for kind in c.kinds if kind not in wanted]
+            hires = "; ".join([f"{kind} in {some(c.kinds[kind])}" if c.kinds[kind] else kind for kind in wanted]
+                              + ([f"also {', '.join(also)}"] if also else []))
+        else:
+            hires = f"{', '.join(c.kinds)}; {some(c.countries)}"
+        print(f"- {c.name} ({hires}) {c.board}")
     if len(fits) > COMPANIES_SHOWN:
-        print(f"{len(fits) - COMPANIES_SHOWN} more fit. For the next ones, add \"skip\": {skip + COMPANIES_SHOWN} to the request.")
+        print(f"{len(fits) - COMPANIES_SHOWN} more fit. For the next ones, add \"skip\": {fits[COMPANIES_SHOWN - 1][0] + 1} to the request.")
     return 0
 
 
@@ -321,9 +342,14 @@ def _add_companies(root: Path, file: str) -> int:
             return fail(f"[FAIL] {link} isn't on the list. Track it with `jobfarming add-company`, which reads the board first. Nothing was changed.")
         picked[company.board] = company.name
     try:
-        before = tracked_boards(root)
+        before, preferences = tracked_boards(root), load_profile(root).preferences
+        why = {company_key(b.name): b.reason for b in preferences.blocked_companies} if preferences else {}
+        blocked = [(board, name) for board, name in picked.items() if company_key(name) in why and board.lower() not in before]
+        for board, name in blocked:
+            del picked[board]
+            print(f"[LEFT] {name}: you blocked it ({why[company_key(name)]}). To track it, take it out of blocked_companies in preferences.yaml first.")
         track_companies(root, [(name, board) for board, name in picked.items() if board.lower() not in before])
-    except ScanError as e:
+    except (ScanError, ProfileInvalid) as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
         return fail(cant("write", e, root / "data" / "companies.yaml"))
@@ -339,21 +365,38 @@ MATCHES_SHOWN = 100
 
 
 def _matches(root: Path) -> int:
-    """The postings waiting in the pipeline, to pick from: what earlier scans and searches found."""
+    """What there is to pick from: the jobs saved with no fit report yet, then the postings waiting in the pipeline, those
+    jobfarming can read by their link first."""
     from datetime import date
 
+    from jobfarming.basics import one_line
+    from jobfarming.jobs import unreported
+    from jobfarming.search.fetch import can_read
+    from jobfarming.search.filters import place_of
     from jobfarming.search.scan import matches
 
     try:
-        waiting = matches(root, load_profile(root).preferences, date.today())
+        saved, waiting = unreported(root), matches(root, load_profile(root).preferences, date.today())
     except (ScanError, ProfileInvalid) as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
         return fail(cant("read", e, root / "data" / "pipeline.yaml"))
+    if saved:
+        print("Saved as jobs, with no fit report that passed its check yet:")
+        for folder, state, description in saved:
+            place = place_of({**state, "description": description})
+            print(f"- {one_line(state['company'])}: {one_line(state['role'])}" + (f" ({place})" if place else "") + f" data/jobs/{folder.name}")
     if not waiting:
+        if saved:
+            return 0
         print("No matches are waiting in your pipeline. Run `jobfarming find` or `jobfarming scan` to look for new ones.")
         return 0
+    waiting.sort(key=lambda found: not can_read(found.url))  # each half stays newest first
+    heading = None
     for found in waiting[:MATCHES_SHOWN]:
+        says = "In your pipeline:" if can_read(found.url) else "In your pipeline, on sites jobfarming can't read, so each page has to be opened:"
+        if says != heading:
+            print(heading := says)
         print(f"- {found.company}: {found.role}" + (f" ({found.location})" if found.location else "") + f" {found.url}")
     if len(waiting) > MATCHES_SHOWN:
         print(f"{len(waiting) - MATCHES_SHOWN} more, found earlier. Tighter search filters in preferences.yaml would shorten the list.")

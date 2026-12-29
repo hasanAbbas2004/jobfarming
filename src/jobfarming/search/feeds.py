@@ -262,6 +262,12 @@ def _posting(feed: Feed, item: Item) -> Posting | None:
 PASTE = "Paste the posting's text instead."
 
 
+def gives_postings(url: str) -> bool:
+    """Whether fetch_posting can ask this link's feed about the one posting it names."""
+    feed = next((feed for feed in FEEDS.values() if _link(feed, url)), None)
+    return bool(feed and feed.lookup and not feed.not_checked and feed.lookup(urlsplit(_link(feed, url)).path))
+
+
 def fetch_posting(url: str, opener: Opener) -> Fetched | Closed | NotSupported | Unreadable | None:
     """Read one posting on a job feed whose API gives one posting (Himalayas, whose pages a browser check guards, and
     Jobicy), for add-job; None for a link on no feed jobfarming reads, or on a feed whose API can't (its page is read).
