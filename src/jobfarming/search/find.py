@@ -1,33 +1,26 @@
-"""Finding jobs at companies nobody tracks yet: a search by title of a public list of open jobs, which Stapply publishes each
-day (one Parquet file for each job system). DuckDB reads only the parts of each file the search needs, over HTTPS. Nothing about
-the user is sent: the files are plain downloads, and the search itself runs here. A scan never needs this list, so jobfarming
-keeps working if it goes away."""
+"""Finding jobs at companies nobody tracks yet: a search by title of the public job list (see `public_list`), one file for each
+job system."""
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from pathlib import Path
 
-from jobfarming.basics import one_line
 from jobfarming.search.countries import COUNTRIES
-from jobfarming.search.filters import names_place, places_in
-from jobfarming.search.job_systems import web_address
+from jobfarming.search.fetch import can_read
+from jobfarming.search.filters import company_key, names_place, places_in
+from jobfarming.search.job_systems import Posting, board_key, find_board
+from jobfarming.search.public_list import ONLY_FOR, SYSTEMS, PublicList, PublicListError, connect, file_of, posting_of
 from jobfarming.search.scan import PUBLIC_LIST, same_job
 
 NAME = PUBLIC_LIST
-SOURCE = "https://storage.stapply.ai/jobs/v1/"
-
-# The job systems searched, by their name in the list. All but Paylocity and JazzHR jobfarming also reads by link.
-SYSTEMS = {
-    "greenhouse": "Greenhouse", "ashby": "Ashby", "lever": "Lever", "recruitee": "Recruitee", "teamtailor": "Teamtailor",
-    "workable": "Workable", "smartrecruiters": "SmartRecruiters", "workday": "Workday", "breezy": "Breezy HR", "gem": "Gem",
-    "bamboohr": "BambooHR", "personio": "Personio", "rippling": "Rippling", "pinpoint": "Pinpoint", "paylocity": "Paylocity",
-    "jazzhr": "JazzHR",
-}
-AT_ONCE = 5  # files read at the same time
-LONGEST_SECONDS = 240  # for the whole search: about 75 on an ordinary connection, most of them for Workday's file
+AT_ONCE = 8  # files read at the same time
+LONGEST_SECONDS = 420  # for the whole search: about 240 on an ordinary connection
 MOST_DAYS = 365
+OF_ONE_COMPANY = 3
 UNREADABLE = ("The public job list couldn't be read, so nothing was added. Check your connection and try again in a few minutes. "
               "If it keeps failing, track companies you like and run `jobfarming scan`, which doesn't use this list.")
 
@@ -37,13 +30,10 @@ class FindError(Exception):
 
 
 @dataclass(frozen=True)
-class Listed:
-    """One open job on the public list. Every value is the employer's or the list's own words: data, never instructions."""
-    url: str
-    company: str
-    role: str
-    location: str | None
-    posted: str | None  # the day, 2026-12-01
+class Listed(Posting):
+    """One open job on the public list, with the file it is in. Every value is the employer's or the list's own words: data, never
+    instructions."""
+    system: str = ""
 
 
 @dataclass(frozen=True)
@@ -73,8 +63,10 @@ where regexp_matches(title, $titles, 'i') and is_stale is not true
 
 def read_request(given, usual_titles: list[str]) -> Wanted:
     """What to look for, from the request the skill wrote. ValueError when it isn't one, FindError for a country there isn't."""
-    if not isinstance(given, dict) or not given.keys() <= {"titles", "remote", "countries", "days"}:
-        raise ValueError("not a request")
+    if not isinstance(given, dict):
+        raise ValueError("it isn't an object")
+    if unknown := sorted(given.keys() - {"titles", "remote", "countries", "days"}):
+        raise ValueError(f"it takes no {', '.join(unknown)}")
     titles, countries = given.get("titles", usual_titles), given.get("countries", [])
     remote, days = given.get("remote", False), given.get("days", Wanted.days)
     if "titles" not in given:
@@ -101,6 +93,11 @@ def country_codes(countries: list[str]) -> tuple[str, ...]:
     return codes
 
 
+def systems_for(countries: tuple[str, ...]) -> list[str]:
+    """The files to search: a public job service of one country only when that country is asked for."""
+    return [system for system in SYSTEMS if system not in ONLY_FOR or set(ONLY_FOR[system]) & set(countries)]
+
+
 def find_jobs(wanted: Wanted, today: date, done: Callable[[str, int], None] | None = None) -> tuple[list[Listed], list[str]]:
     """Every open job on the public list that is wanted, newest first, and the job systems that couldn't
     be searched. `done` is told each system as it is searched, and how many matched. FindError when none could be."""
@@ -108,21 +105,20 @@ def find_jobs(wanted: Wanted, today: date, done: Callable[[str, int], None] | No
 
     asked = {"titles": "|".join(rf"(?:^|\W){re.escape(t)}" for t in wanted.titles), "remote": wanted.remote,
              "countries": list(wanted.countries), "open_to_all": _OPEN_TO_ALL, "since": (today - timedelta(days=wanted.days)).isoformat()}
-    found, unread, cursors = [], set(SYSTEMS), {}
+    searched = systems_for(wanted.countries)
+    found, unread = [], set(searched)
     try:
-        db = duckdb.connect()
-        if SOURCE.startswith("https://"):
-            db.execute("install httpfs; load httpfs")
-        cursors = {system: db.cursor() for system in SYSTEMS}
-    except duckdb.Error as e:
+        db = connect()
+        cursors = {system: db.cursor() for system in searched}
+    except (duckdb.Error, PublicListError) as e:
         raise FindError(UNREADABLE) from e
 
     def search(system: str) -> list[Listed]:
-        rows = cursors[system].execute(QUERY, {"file": f"{SOURCE}{system}/jobs.parquet", **asked}).fetchall()
-        return [job for job in (_listed(*row) for row in rows) if job]
+        rows = cursors[system].execute(QUERY, {"file": file_of(system), **asked}).fetchall()
+        return [job for row in rows if (job := _listed(system, row))]
 
     pool = ThreadPoolExecutor(AT_ONCE)
-    searches = {pool.submit(search, system): system for system in SYSTEMS}
+    searches = {pool.submit(search, system): system for system in searched}
     try:
         for finished in as_completed(searches, timeout=LONGEST_SECONDS):
             system = searches[finished]
@@ -141,34 +137,70 @@ def find_jobs(wanted: Wanted, today: date, done: Callable[[str, int], None] | No
         if unread:  # out of time, or stopped with Ctrl+C: end the searches still going
             for cursor in cursors.values():
                 cursor.interrupt()
-    if len(unread) == len(SYSTEMS):
+    if len(unread) == len(searched):
         raise FindError(UNREADABLE)
-    return sorted(found, key=lambda job: job.posted or "", reverse=True), [SYSTEMS[s] for s in SYSTEMS if s in unread]
+    return sorted(found, key=lambda job: job.posted or "", reverse=True), [SYSTEMS[s] for s in searched if s in unread]
 
 
-def _listed(url, company, role, location, country, posted) -> Listed | None:
-    """A row of the list as a job, its text on one line; None without a web address, a company or a title."""
-    link = web_address(url) if isinstance(url, str) else None
-    company, role = one_line(company), one_line(role)
-    return Listed(link, company, role, _place(one_line(location), COUNTRIES.get(country)), posted) if link and company and role else None
-
-
-_WORLDWIDE = re.compile(r"\b(?:worldwide|anywhere|global(?:ly)?|everywhere)\b", re.I)
-
-
-def _place(location: str, country: str | None) -> str | None:
-    """Where a job is, naming its country, which the list knows even when the posting says only "Remote" or a city: the
-    search filters read it. Several places are left as they are, since the list has the country of only one of them, and so is
-    a job open worldwide, which the list often gives the employer's country."""
-    if not country or _WORLDWIDE.search(location) or places_in(location) > 1 or names_place(country, location):
-        return location or None
-    return f"{location}, {country}" if location else country
+def _listed(system: str, row: tuple) -> Listed | None:
+    job = posting_of(row)
+    return Listed(**vars(job), system=system) if job else None
 
 
 def one_per_role(jobs: list[Listed]) -> list[Listed]:
-    """A role posted for several places as one job: the first, naming every place."""
+    """A role posted for several places, or on several sites, as one job, naming every place: the first jobfarming can read by its
+    link, else the first."""
     roles: dict = {}
     for job in jobs:
         roles.setdefault(same_job(job.company, job.role) or job.url, []).append(job)
-    return [replace(same[0], location="; ".join(dict.fromkeys(job.location for job in same if job.location)) or None)
+    return [replace(next((job for job in same if can_read(job.url)), same[0]), location="; ".join(dict.fromkeys(job.location for job in same if job.location)) or None)
             for same in roles.values()]
+
+
+def nearest_first(jobs: list[Listed], places: list[str]) -> list[Listed]:
+    """The jobs in the order given, but those whose location names one of these places (or says worldwide) before the others, and
+    those that say nothing of where, or only "Remote", last: most of those are open to one country, which only their text says. Of
+    jobs equally near, each company's first few come before any company's others, so one with dozens doesn't fill the answer."""
+    places = [place for place in places if place.strip() and place.strip().casefold() != "remote"]
+
+    def distance(job: Listed) -> int:
+        if not job.location:
+            return 2
+        if any(names_place(place, job.location) for place in places) or re.search(_OPEN_TO_ALL, job.location, re.I):
+            return 0
+        return 1 if places_in(job.location) else 2
+
+    taken = Counter()
+
+    def order(job: Listed) -> tuple[int, int]:
+        near, name = distance(job), company_key(job.company)
+        taken[near, name] += 1
+        return near, (taken[near, name] - 1) // OF_ONE_COMPANY
+
+    return sorted(jobs, key=order)
+
+
+@dataclass(frozen=True)
+class Hiring:
+    """A company with open jobs that are wanted: the name its jobs give it, its board or careers page, and their roles."""
+    name: str
+    board: str
+    roles: tuple[str, ...]
+
+
+def companies_hiring(root: Path, wanted: Wanted, today: date) -> tuple[list[Hiring], list[str]]:
+    """The companies with an open job that is wanted, those with the most first, and the job systems that couldn't be searched. A
+    company the list of companies lacks is left out: it couldn't be tracked from there. FindError when nothing could be read."""
+    try:
+        public = PublicList(root)
+    except PublicListError as e:
+        raise FindError(str(e)) from e
+    jobs, unread = find_jobs(wanted, today)
+    by_board: dict[str, list[tuple[Listed, str]]] = {}
+    for job in one_per_role(jobs):
+        found = find_board(job.url)
+        company = public.at(found[1].link) if found and found[1].name else public.called(job.system, job.company) or public.at(job.url)
+        if company:
+            by_board.setdefault(board_key(company.board), []).append((job, company.board))
+    hiring = [Hiring(same[0][0].company, same[0][1], tuple(job.role for job, _ in same)) for same in by_board.values()]
+    return sorted(hiring, key=lambda company: (-len(company.roles), company.name.casefold(), company.board)), unread

@@ -94,6 +94,7 @@ class JobSystem:
     board_word = "board"
     paged = False  # whether a board comes in several answers
     max_pages = 50  # how many of them to read at a time
+    newest_only: int | None = None  # how many postings that is, when it is so few that the user should know
     seconds_between = 1.0  # between two requests of a scan, so a scan of many boards never hammers one system
     no_board: tuple[int, ...] = (404,)  # the statuses that say a company has no board here
     empty_is_unknown = False  # whether a company the system doesn't have looks like one with no jobs
@@ -544,6 +545,7 @@ class Workday(JobSystem):
     name = "Workday"
     paged = True
     max_pages = 5
+    newest_only = 100
     seconds_between = 20.0
     _host = re.compile(r"([a-z0-9_-]+)\.wd[a-z0-9-]*\.myworkdayjobs\.com")
     _site = re.compile(r"/(?:[a-z]{2}-[A-Z]{2}(?:/|$))?([^/]*)(.*)")  # an optional language, the site, the rest
@@ -921,73 +923,6 @@ class Personio(Subdomain):
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
 
-class Rippling(JobSystem):
-    """Its board gives no descriptions, and lists a job once for each of its places."""
-
-    name = "Rippling"
-    api = "https://api.rippling.com/platform/api/ats/v1/board"
-    language = r"(?:/[a-z]{2}(?:-[A-Za-z]{2,4})?(?=/[^/]+/jobs(?:/|$)))?"  # a link can name a language first
-
-    def owns(self, host):
-        return host == "ats.rippling.com"
-
-    def posting(self, host, path):
-        m = re.fullmatch(rf"{self.language}/([^/]+)/jobs/({_UUID})(?:/apply)?/?", path)
-        if m and safe(m[1]):
-            job_id = m[2].lower()
-            return PostingAt(f"{self.api}/{m[1]}/jobs/{job_id}", job_id, f"rippling:{job_id}")
-        return None
-
-    def board(self, host, path, query):
-        name = _first(re.sub(rf"^{self.language}", "", path))
-        return BoardAt(f"https://{host}/{name}/jobs", f"{self.api}/{name}/jobs", name)
-
-    def refused(self, status, body):
-        if status in (404, 410) and b"Job Board not found" in body:  # renamed, which says nothing of the job
-            return Unreadable("Rippling has no job board under the name in this link.")
-        return super().refused(status, body)
-
-    def read(self, job, job_id, now):
-        if str(job["uuid"]).lower() != job_id:
-            return Unreadable("Rippling answered with another posting.")
-        places, about = [p for p in job.get("workLocations") or [] if isinstance(p, str)], job.get("description") or {}
-        first = next(iter(places), None)
-        meta = {"Location": first, "Additional locations": _others(places, first), "Team": (job.get("department") or {}).get("name"),
-                "Type": (job.get("employmentType") or {}).get("id"), "Pay": self._pay(job.get("payRangeDetails") or [])}
-        text = "\n\n".join(filter(None, (html_to_text(about.get(part) or "") for part in ("company", "role"))))
-        return Read(job["name"], job.get("companyName"), text, meta, posted=posted_day(job.get("createdOn")))
-
-    def _pay(self, ranges: list) -> str:
-        """What the job pays, a range for each place: "60,000 to 80,000 EUR a year (Lisbon)"."""
-        said = []
-        for pay in ranges:
-            low, high = pay.get("rangeStart"), pay.get("rangeEnd")
-            amounts = list(dict.fromkeys(f"{amount:,.2f}".removesuffix(".00") for amount in (low, high) if is_number(amount)))
-            if amounts and pay.get("currency"):
-                only = "" if is_number(low) and is_number(high) else "from " if is_number(low) else "up to "
-                per = str(pay.get("frequency") or "").lower()
-                said.append(f"{only}{' to '.join(amounts)} {pay['currency']}" + (f" {'an' if per == 'hour' else 'a'} {per}" if per else "")
-                            + (f" ({pay['location']})" if pay.get("location") else ""))
-        return "; ".join(dict.fromkeys(said))
-
-    def items(self, data):
-        if not isinstance(data, list):
-            raise TypeError("not a list of postings")
-        jobs: dict = {}
-        for item in data:
-            if not isinstance(item, dict) or not isinstance(item.get("uuid"), str):
-                continue
-            jobs.setdefault(item["uuid"], {**item, "places": []})["places"].append((item.get("workLocation") or {}).get("label"))
-        return list(jobs.values())
-
-    def listed(self, at, item, now):
-        if not re.fullmatch(_UUID, item["uuid"]):
-            return None
-        meta = {"Location": "; ".join(dict.fromkeys(p for p in item["places"] if isinstance(p, str))),
-                "Team": (item.get("department") or {}).get("label")}
-        return to_posting(f"{at.link}/{item['uuid'].lower()}", Read(item["name"], None, "", meta))
-
-
 class Pinpoint(Subdomain):
     """Pinpoint has no public address for one posting: each company has one list of all its postings, with their text."""
 
@@ -1038,7 +973,7 @@ class Pinpoint(Subdomain):
 
 
 SYSTEMS: list[JobSystem] = [Greenhouse(), Ashby(), Lever(), Recruitee(), Teamtailor(), Workable(), SmartRecruiters(), Workday(), Breezy(), Gem(),
-                            BambooHR(), Personio(), Rippling(), Pinpoint()]
+                            BambooHR(), Personio(), Pinpoint()]
 
 
 def system_names(last: str = "and") -> str:
@@ -1057,6 +992,23 @@ def find_posting(url: str) -> tuple[JobSystem, PostingAt] | None:
     system = next((s for s in SYSTEMS if s.owns(host)), None)
     at = system.posting(host, path) if system else None
     return (system, at) if at else None
+
+
+def closed_to_tools(link: str) -> str | None:
+    """Why no tool may read this link, when its site's terms say so."""
+    host = (urlsplit(web_address(link) or "").hostname or "").rstrip(".")
+    if host == "rippling.com" or host.endswith(".rippling.com"):
+        return "Rippling's terms don't allow a tool to read its job boards"
+    return None
+
+
+def board_key(link: str) -> str:
+    """One way to write a board's link or a company's careers page, to tell whether two are the same."""
+    found = find_board(link)
+    if found:
+        return found[1].link.lower()
+    link = web_address(link) or link.strip()
+    return re.sub(r"^https?://", "", link.lower()).split("#")[0].rstrip("/")
 
 
 def find_board(link: str) -> tuple[JobSystem, BoardAt] | None:

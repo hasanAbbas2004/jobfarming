@@ -41,6 +41,7 @@ from jobfarming.search import (
     add_feed,
     add_seen,
     add_to_pipeline,
+    board_key,
     feed_id,
     filter_result,
     find_board,
@@ -608,12 +609,11 @@ def _readable(root: Path, wanted: list[tuple[str, str]], boards: _BoardReader, r
         companies = load_companies(root, feeds=[None])  # none tracked is no problem here
     except ScanError:
         return wanted  # tracking them says why data/companies.yaml can't be read
-    tracked = {found[1].link.lower() for c in companies
-               if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))}
+    tracked = {board_key(c["board"]) for c in companies if isinstance(c, dict) and isinstance(c.get("board"), str)}
     problems: dict[str, str | None] = {}
     readable = []
     for name, link in wanted:
-        board = find_board(link)[1].link.lower()
+        board = board_key(link)
         if board not in tracked and board not in problems:
             problems[board] = boards.problem(name, link)
         if problems.get(board):

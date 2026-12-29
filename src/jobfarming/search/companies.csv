@@ -89,7 +89,6 @@ Moonlaketx,https://moonlaketx.jobs.personio.com,"sales:US marketing:US,GB",US GB
 1Password,https://jobs.ashbyhq.com/1password,"engineering:US,IL,GB,AU,CA sales:US,AU,GB,DE,CA marketing:US product:US ai:CA,GB,US projects:US people:US",US IL AU GB CA DE
 Aurora,https://jobs.ashbyhq.com/aurora-operations-inc,engineering:US projects:US ai:US people:US finance:US support:US,US
 Rehire,https://jobs.ashbyhq.com/rehire,"marketing:AR,CO,MX,GT sales:AR,CO,MX engineering:AR,MX,CO projects:MX,CO,AR product:AR,MX finance:AR,CO support:CO,AR",AR MX CO SV ES CL GT PY US PE VE
-DLB Associates,https://ats.rippling.com/dlb-associates/jobs,engineering:US projects:US design:US,US
 Pragmatike,https://jobs.ashbyhq.com/pragmatike,"engineering:US,UA,CN,AM,PL,RO,GB,AR,SG,TR,LV,TW,FR,CO ai:US,UA,AM,RO,TR,LV,CN,TW,SG,PL sales:CA,PL,US,SG,GB,FR marketing:CA,BR,CO people:PT,CA finance:ES,BG projects:JP,FR legal:SG,US design:BR,CA",US UA AM CA CN AR SG GB JP PL CO BR RO FR PT ES TR LV MX TW BG AL
 Sigma Software,https://jobs.smartrecruiters.com/sigmasoftware2,"engineering:PL,UA,BR,PT,RO,HR,DE,SI,SK,ES,AL,SE data:PL,UA,BR ai:UA,PL,DE,PT,US,SE product:PL,UA projects:UA,BR,PL sales:DE,US,SE",PL UA BR DE RO PT SE HR SI SK ES AL US
 M3USA,https://jobs.smartrecruiters.com/m3usa,"sales:US,GB,ES,PH,DE,IN projects:US,GB,ES,BR,FR marketing:GB,BR,IN engineering:US ai:US",US GB PH BR ES DE FR IN SE
@@ -252,7 +251,6 @@ Saviynt,https://jobs.lever.co/saviynt,"sales:US,GB,IN,JP,CA,DE,SG engineering:US
 Lendbuzz,https://jobs.lever.co/lendbuzz,"sales:US engineering:IL,US ai:IL,US",US IL
 CrossCountry Consulting,https://jobs.lever.co/crosscountry-consulting,"finance:US,ZA engineering:US data:US support:US projects:US",US PH ZA
 Satellite Office,https://satelliteoffice-1742766257.teamtailor.com,"finance:PH projects:PH engineering:PH design:PH sales:PH support:PH marketing:PH,AU ai:PH people:PH data:PH",PH AU
-Rippling,https://ats.rippling.com/rippling/jobs,"engineering:US,IN,GB,AU,CA,IE sales:US,IE,IN,AU,DE,CA,SG,MX,FR finance:US,IN,IE,GB,NL,AU,DE,ID,BR,MX,JP,KR,PH,ES,TW,AE,CA support:US,IE,IN,CA,AU,DE,BR,MX projects:US,IN,IE,ID,NL,DE,JP,KR,PH,ES,TW,AE,CA,GB ai:US,IN,IE,AU marketing:US,DE,IN,MX people:US,IE,CA,IN,AU,IL,NL,MX,JP product:US,IN legal:US,MX,AU,NL,IN,IE data:US",US IN IE AU CA DE MX GB NL SG ID JP BR FR IL KR PH ES TW AE
 Machinify,https://job-boards.greenhouse.io/machinifyinc,engineering:US data:US ai:US marketing:US finance:US product:US legal:US projects:US,US
 G-P,https://job-boards.greenhouse.io/globalizationpartners,"people:IT,TW,MY,PH,AU,RO,IN,CO engineering:GB,IE,IN,US,CA,PL projects:MY,PH,ES,IE,GB ai:IN,GB,IE sales:BR,US,GB,IE support:CN,IE,PH legal:PH,MY marketing:US,CA",IE GB PH US IT IN MY CN BR MX TW AU RO CO ES CA PL NL
 Salmon Group,https://jobs.ashbyhq.com/salmon-group,"engineering:PH,GE projects:PH,KZ data:PH ai:PH,GE product:PH,GE finance:PH sales:PH marketing:PH,GE design:GE,KZ",PH GE KZ RS
@@ -473,7 +471,6 @@ The Nielsen Company,https://jobs.smartrecruiters.com/thenielsencompany,"sales:US
 Nemetschek SE2,https://jobs.smartrecruiters.com/NemetschekSE2,"engineering:US,IN,CA sales:IN,CA,DE,US,SG,AU,NL,GB support:GB,SK,CA,BE people:DE,US,IN,GB marketing:US,DE ai:IN,HU data:US,IN product:US,IN",US IN DE GB CA HU SG SK AU NL BR BE
 Wavestone,https://jobs.smartrecruiters.com/wavestone1,"ai:FR,LU,GB,US,BE,CH finance:FR engineering:FR,GB,BE data:FR,GB sales:FR people:FR legal:FR design:FR",FR US MA BE HK GB LU CA SG CH
 Marrina Decisions,https://marrinadecisions.bamboohr.com/careers,marketing projects engineering sales,
-Concept Plus,https://ats.rippling.com/conceptplus/jobs,engineering:US projects:US data:US,US
 Omada Health,https://job-boards.greenhouse.io/omadahealth,sales:US engineering:US projects:US marketing:US,US
 "The Lockwood Group, LLC",https://job-boards.greenhouse.io/lockwood,projects:US finance:US marketing:US sales design:US,US
 "Definitive Healthcare, US",https://job-boards.greenhouse.io/definitivehc,sales:US ai:US data:US engineering:US projects:US,US
@@ -508,7 +505,6 @@ Freshworks,https://jobs.smartrecruiters.com/freshworks,"sales:US,GB,IN,DE,FR,SG,
 Carda Health,https://cardahealth.breezy.hr,"engineering:AR marketing:PH,US sales:US",US PH AR
 Talentuch,https://talentuch.breezy.hr,"people:AR,UA,US engineering:US,UA,CA sales:CO,CA,US projects:US,CA finance:MK",US UA CA AR MK CO SG DE MT
 zerohash,https://zero-hash.breezy.hr,"engineering:US sales:US,GB projects:US legal:BR,US",US GB BR
-"Zaden Technologies, Inc.",https://ats.rippling.com/zadentech/jobs,engineering:US projects:US,US
 ScaleOps,https://job-boards.eu.greenhouse.io/scaleops,"engineering:IL,US sales:US,IL,GB marketing:IL,US ai:IL,US people:IL,US product:IL design:IL projects:IL",IL US GB
 Care Access,https://job-boards.greenhouse.io/careaccess,engineering:US ai:US sales:US finance:US data:US,US
 Censys,https://job-boards.greenhouse.io/censys,engineering:US sales:US product:US ai:US,US
@@ -700,7 +696,6 @@ Veta Virtual,https://veta-virtual-inc.breezy.hr,finance:US support marketing sal
 Marlabs,https://marlabs.breezy.hr,"engineering:US,IN ai:US,IN data:IN,US projects:US,IN sales:US",US IN CH
 Solace Corporation,https://solace.bamboohr.com/careers,"engineering:CA,SG,KR sales:SG,GB marketing support:KR,SG",CA SG GB KR
 OSC Global,https://oscglobal.bamboohr.com/careers,engineering:US projects:US sales people:US,US
-SmartTech Contracting LLC,https://ats.rippling.com/smarttech/jobs,engineering:US projects:US,US
 Verve,https://job-boards.greenhouse.io/verve,"sales:US,DE,ES,GB,CN engineering:IE,IN finance:IE,GB projects:US,IE data:IN,IE marketing:US support:US ai:IE",US IE GB DE ES IN CN
 Figure Lending,https://job-boards.greenhouse.io/figure,support:US data finance sales:US engineering product:US,US
 Neo4j,https://job-boards.greenhouse.io/neo4j,"engineering:GB,SE,US,AU,IT sales:US,IN,AU,BR,CO ai:GB,AU,US projects:AU,SE",US GB SE AU IN IT BR CO CZ
@@ -744,7 +739,6 @@ NavSav Holdings LLC,https://navsav.bamboohr.com/careers,sales:US,US
 Scope Group,https://scopegroup.bamboohr.com/careers,sales marketing,IE
 Aras Corporation,https://aras.bamboohr.com/careers,"engineering:DE,JP,US sales:US support:JP projects:JP,DE",US JP DE
 Matrix42,https://matrix42.jobs.personio.com,"support:DE,FI,CH,AT,SE sales:DE,DK,AT ai:FI,DE,CH projects:FI,DE,CH",DE AT FI PL CH DK RO SE
-Nerdio,https://ats.rippling.com/nerdio-careers/jobs,"sales:US,DE,NL,CA,AU,NO,GB engineering:US,DE support:US,DE",US DE NL NO JP CA AU ES GB
 Addepar,https://job-boards.greenhouse.io/addepar1,"engineering:US,IN,GB,PL,SG sales:US,SG,GB,IN,AE,BR data:IN,GB,US ai:US,GB,IN projects:IN,GB,CA,US marketing:US,GB product:US,IN finance:GB,IN,US design:US",US IN GB PL SG CA AE BR
 Hearst,https://job-boards.greenhouse.io/hearst,"sales:US,GB engineering:US marketing:US,GB projects:US product:US ai:US finance:US support:US design:US people:US,GB data:US",US GB
 Impiricus,https://job-boards.greenhouse.io/impiricus,engineering:US sales:US,US
@@ -772,7 +766,6 @@ Respond.io,https://respond-io.breezy.hr,"sales:MY,MX,EG,ES,US people:MY product:
 Solen Software Group,https://solen-software-group.breezy.hr,"finance:US,PT,CA sales:US,CA support:US projects:US engineering:US,CA",US CA BR PT
 WeAssist.io,https://weassist-io.breezy.hr,"projects:PH,US ai:PH engineering:PH finance:PH sales:PH people:PH marketing:PH",PH MX US
 beqom,https://beqom.bamboohr.com/careers,"sales:US,FR engineering:PL product:IE,PL",PL US IE FR PT
-Spectro Cloud,https://ats.rippling.com/spectrocloud/jobs,"engineering:US,IN,SG,GB sales:US ai:US product:US finance:US marketing:GB,US support:IN",US GB IN SG
 Nasstar,https://nasstar.pinpointhq.com,engineering:GB sales:GB data:GB,GB
 The Misch Group,https://themischgroup.pinpointhq.com,sales:US engineering:US projects:US marketing:US,US
 Beacon Biosignals,https://job-boards.greenhouse.io/beaconbiosignals,sales:US engineering:US,US
@@ -830,10 +823,6 @@ axiscare,https://axiscare.bamboohr.com/careers,sales product support:US,US
 Stellar Tech,https://stellartech.bamboohr.com/careers,data engineering product,
 Implico,https://implico-gmbh.jobs.personio.com,"engineering:DE projects:DE sales:US,DE",DE US
 myhotel.team GmbH,https://eorbit-gmbh.jobs.personio.com,sales:DE engineering:DE data:DE projects:DE support:DE,DE
-Aalyria,https://ats.rippling.com/aalyria-careers/jobs,"engineering:US,GB,CA marketing:US projects:US",US GB CA
-Positron,https://ats.rippling.com/positron/jobs,"engineering:US,CA ai:US",US CA
-expo,https://ats.rippling.com/expo/jobs,"engineering:US sales:US product:US marketing:GB,US",US GB
-Nexcess,https://ats.rippling.com/nexcess/jobs,"engineering:CY,SK,US,IN,VN,RS,BG support:US,SK,VN,RS marketing:US projects:US,BG",US CY SK IN BG VN RS NL
 Algomarketing®,https://algomarketing.pinpointhq.com,"marketing:PT,IN,GB,DE,AE,AU,JP,SG,TR,IT,CA projects:SG,PT,GB ai design",GB PT SG IN DE AE AU JP AR TR IT CA
 AlphaSense India,https://job-boards.greenhouse.io/alphasenseindia,engineering:IN marketing:IN legal:IN ai:IN,IN
 Medsien,https://job-boards.greenhouse.io/medsien,"engineering:TR support:TR,US,AR product:TR,US people:TR sales:US projects:US",US TR AR
@@ -882,7 +871,6 @@ centrilogic,https://centrilogic.bamboohr.com/careers,engineering projects:CA,CA
 Keystone Bookkeepers,https://keystonebookkeepers.bamboohr.com/careers,finance,
 Evorait,https://evorait.jobs.personio.com,engineering:BR sales:US finance:US projects:US,US BR
 Gocomo,https://gocomo.jobs.personio.com,marketing:DE sales:DE finance:DE,DE
-Community Phone,https://ats.rippling.com/community-phone-careers/jobs,"support:EG engineering:AR sales:EG,PK",EG US PK AR
 Blue Mantis,https://bluemantis.pinpointhq.com,engineering projects support sales marketing,
 Redwood Software,https://job-boards.greenhouse.io/redwoodsoftware,"engineering:IN,NL,CA,DE,GB,US sales:US,DE,GB ai:IN,CA support:DE,IN,GB,US finance:NL,US,IN",IN US CA DE GB NL
 YipitData (Alternative),https://job-boards.greenhouse.io/yipitdatajobs,sales:US legal:US product:US,US SG IN
@@ -919,12 +907,6 @@ cxm,https://cxm.bamboohr.com/careers,"sales:ZA,UZ,KH,TH,VN marketing:TH",TH ZA U
 Fresche Solutions,https://freschesolutions.bamboohr.com/careers,product sales,
 ontinue,https://ontinue.bamboohr.com/careers,engineering:CH projects sales,CH GB AT
 Polarise,https://polarise.jobs.personio.com,sales:DE engineering:DE,DE
-Divcon,https://ats.rippling.com/divcon-controls/jobs,engineering:US projects:US,US
-Halker Consulting,https://ats.rippling.com/halker-consulting/jobs,"engineering:US,CO,AR,PA design:US,PA,AR projects:US",US AR PA CO
-Steno,https://ats.rippling.com/steno-careers-page/jobs,sales:US finance:US engineering:US,US
-Workstreet,https://ats.rippling.com/workstreet/jobs,sales:US engineering:US,US
-"Aerospike, Inc.",https://ats.rippling.com/aerospike-inc/jobs,"sales:US,GB,IN,DE,IL engineering:US,IN,GB,AU,IL marketing:US,GB,IN ai:US,IN,GB",US IN GB DE AU IL
-Fullthrottle.ai,https://ats.rippling.com/fullthrottle1/jobs,engineering:US sales:US support:US marketing:US,US
 "Teaching Strategies, LLC",https://teaching-strategies.pinpointhq.com,engineering:US sales:US,US
 Boulevard,https://job-boards.greenhouse.io/boulevard,engineering:US ai:US sales:US marketing:US,US
 Fleetworthy,https://job-boards.greenhouse.io/bestpass,sales:US engineering:CA support:US,US CA
@@ -970,12 +952,6 @@ sai360,https://sai360.bamboohr.com/careers,sales,
 MillTech,https://milltech.bamboohr.com/careers,engineering product:GB,GB
 Septeo CNEE,https://stp-one.jobs.personio.com,sales:DE,DE CH
 Emil Group Gmbh,https://emil-group-gmbh.jobs.personio.com,"engineering:DE,PL product:DE sales:DE ai:PL,DE",DE PL
-Arcadia,https://ats.rippling.com/arcadiacareers/jobs,"engineering:IN,US,CL product:US,IN,CL projects:US,IN finance:IN,US data:IN support:US,IN",IN US CL
-CEO Lawyer,https://ats.rippling.com/ceo-lawyer/jobs,"legal:NI,US,MX,CO,AR,HN sales:CO,MX,PA design:EC,NI projects:HN,MX",US CO MX NI HN JO EC PA AR SV LB
-CoVet,https://ats.rippling.com/covetcareers/jobs,"sales:CA,GB,AU,NL marketing:CA,GB",CA GB AU NL NO FR
-Harbor Compliance,https://ats.rippling.com/harborcompliance/jobs,sales:US,US CZ
-Mykaarma,https://ats.rippling.com/mykaarma/jobs,"product:US engineering:IN projects:IN support:US,IN data:IN",US IN
-Accelint,https://ats.rippling.com/accelintjobboardtest/jobs,engineering:US projects:US data:US support:US,US
 Palmetto Clean Technology,https://job-boards.greenhouse.io/palmettocleantech,finance:US support:PH sales:US,US PH
 Ubiquiti,https://job-boards.greenhouse.io/ubiquiti,"engineering:TW,LV,CZ,UA,SE,LT,US,RO,PL,ID,PH,KR,TH,VN,DE design:TW,LV,CZ,PL,UA,SE sales:ID,KR,TH,VN,TW,SE,US,PH projects:TW,PL,SE,RO product:LV,LT,CZ,UA ai:LV,DE legal:TW",TW LV CZ UA SE LT US RO PL ID KR TH VN PH DE
 Zocdoc,https://job-boards.greenhouse.io/zocdoc,"engineering:US,IN sales:US,IN marketing:US support:IN,US design:US product:US finance:US projects:IN people:IN,US data:US,IN",US IN
@@ -1023,11 +999,6 @@ My IT Crew,https://myitcrew.bamboohr.com/careers,"engineering:US,DO support:US",
 ServBeyond Solutions,https://servbeyond.bamboohr.com/careers,engineering,
 ors,https://ors.bamboohr.com/careers,engineering:IE,IE
 1NCE,https://1nce.jobs.personio.com,"sales:GB,JP,US,FR,NO,IT,DE,SG,ES engineering:US,CN",US DE GB JP FR LV NO IT CN SG ES
-AbsenceSoft,https://ats.rippling.com/absencesoft/jobs,engineering:US,US
-Chess.com,https://ats.rippling.com/chess/jobs,engineering,US
-EBizCharge,https://ats.rippling.com/ebizcharge/jobs,"engineering:US,CA,MX sales:US design:US,CA product:US",US CA MX
-PreVeil Inc,https://ats.rippling.com/preveil/jobs,sales:US engineering:US support:US product:US,US
-Birdeye Inc.,https://ats.rippling.com/birdeye-inc/jobs,"sales:US,IN,GB,AU engineering:IN,US marketing:US,IN,GB ai:IN support:IN projects:IN,GB",IN US GB AU
 GLORY,https://gloryglobal.pinpointhq.com,"sales:SG,MY,PH,HK,AU engineering:GB,IN,PH,IE,SG projects:US,GB finance:MY,FR support:PH,US,SG legal:ES,US",US MY MX GB SG DE IN FR PH CH ES HK AU IE PT
 Newfire Global Partners,https://newfireglobal.pinpointhq.com,"engineering:CO,HR,US people:HR,US data:CO",HR CO US
 Rise Collective,https://rise-collective.pinpointhq.com,sales:US finance:US marketing:US,US PH CO AR
@@ -1100,9 +1071,6 @@ maropost,https://maropost.bamboohr.com/careers,sales engineering:IN finance,IN
 questel,https://questel.bamboohr.com/careers,"sales:US,FR,PE engineering:TN,SI,CN finance:PE,TN,FR support:TN,FR projects:TN,GB",TN FR PE CN JP US TW SI GB DE
 Toolbx US Inc.,https://toolbx.bamboohr.com/careers,sales support marketing product,
 Vyoma GmbH,https://vyoma-gmbh.jobs.personio.com,engineering:DE,DE
-Foundant,https://ats.rippling.com/foundant-careers/jobs,"sales:US,CA,IE engineering:IE,US,CA support:IE,US,CA projects:US,CA legal:US,CA",US CA IE ES
-Shield,https://ats.rippling.com/us-lawshield/jobs,sales:US,US
-Verndale,https://ats.rippling.com/verndale-llc/jobs,"data:US,EC,CA engineering:US,EC,CA marketing:CA,US projects:CA,US",US EC CA
 LegalMatch,https://legalmatch.pinpointhq.com,"sales:US,PH ai:PH marketing:PH engineering:PH",PH US
 AccuWeather,https://job-boards.greenhouse.io/accuweather,sales:US marketing:US engineering:US,US
 Aker Systems,https://job-boards.eu.greenhouse.io/akersystems,engineering:GB data:GB,GB
@@ -1156,14 +1124,6 @@ TEVEO GmbH,https://teveo-gmbh.jobs.personio.com,marketing:DE design:DE,DE DK
 Envelio,https://envelio.jobs.personio.com,"projects:DE engineering:DE,ES sales:DE",DE ES
 LiveEO GmbH,https://liveeo-gmbh.jobs.personio.com,"engineering:US sales:US,GB projects:GB",US GB
 Swissbit,https://swissbit.jobs.personio.com,"engineering:DE,JP,CH sales:JP,US,DE projects:DE finance:DE,CH marketing:DE,US product:DE",DE CH JP US
-Xplor Technologies,https://ats.rippling.com/clubessential-holdings-cjb/jobs,"support:AU,GB,US,IN engineering:US,GB,IN product:US ai:US finance:US projects:US",US GB AU FR MY IN
-DataSpring,https://ats.rippling.com/dataspring/jobs,projects:US engineering:US data:US,US
-exacare ai,https://ats.rippling.com/exacare-inc/jobs,"engineering:US sales:CA,US marketing:US,CA product:CA,US projects:CA ai:US",CA US
-Gaiias,https://ats.rippling.com/gaiias-open-positions/jobs,"engineering:CA,US",CA US
-Mission Underwriting Managers,https://ats.rippling.com/mission-underwriting-services/jobs,engineering:US ai:US projects:GB,US GB
-Net at Work,https://ats.rippling.com/netatwork/jobs,sales:US ai:US,US
-Limble Solutions,https://ats.rippling.com/limble-solutions/jobs,"sales:US,GB engineering:US",US GB
-Prime Data Centers,https://ats.rippling.com/prime-data-centers/jobs,"engineering:US,FR projects:US support:US sales:US people:US",US FR
 Franklin Electric,https://franklin-electric.pinpointhq.com,"sales:MX,US,IN,GB,SA,CA engineering:US,MX finance:US,MX legal:IT,CO,US projects:US,IN marketing:MX,US support:US",US MX BR CA CO IN GB IT SA AU TR GT
 Karman Space & Defense,https://job-boards.greenhouse.io/karmanspacedefense,engineering:US projects:US finance:US sales:US data:US,US
 Algolia,https://job-boards.greenhouse.io/algolia,"engineering:FR,GB sales:GB,NL,DE,FR ai:GB,FR product:FR,GB",FR GB US NL DE
@@ -1248,8 +1208,6 @@ technosylva,https://technosylva.bamboohr.com/careers,engineering product,
 Sungrow Europe,https://sungrow-emea.jobs.personio.com,"engineering:DE,PL,NL,RO,IT,BE,FR,GB,CZ,IE,UA,HU,GR,IL sales:DE,PL,NL,SE,IT,GR,CZ,RO,ES,GB,RS,LT,AT,UA,TR,IL projects:DE,RO,IL,PL,IT,ES,GB support:PL,DE,NL,DK,IT,CH,AT,RO,BG,CZ,UA,LT,HU,GR,BE people:DE,IT,PL,GR,RO legal:DE,IL finance:DE,PL product:GR,IT,RO marketing:DE,RO",DE PL RO IT NL IL GB GR CZ BE SE ES FR UA LT AT HU DK SI RS IE CH BG FI TR
 Vamo,https://vamo.jobs.personio.com,support:DE sales:DE,DE
 Hikrobot Europe,https://hikrobot.jobs.personio.com,"engineering:NL,ES,HU,GB,IT sales:NL,ES,HU,GB,DE,IT support:NL,ES,HU,GB,IT",NL ES HU GB IT DE FR
-Anaconda,https://ats.rippling.com/anaconda/jobs,"engineering:US,GB,SG,DE sales:US,GB,SG projects:US",US GB SG DE
-Forbes Advisor,https://ats.rippling.com/forbes-advisor/jobs,"data:IN,GB,CA,US engineering:IN product:GB,IL,US,CA marketing:IN,US,GB design:US sales:US",US GB IN IL CA
 Digital Science,https://digitalscience.pinpointhq.com,"engineering:GB,US sales:GB,US",GB US
 ESSS,https://esss.pinpointhq.com,"sales:BR,MX projects:BR,MX people:BR marketing:BR",BR MX ES
 Factbird,https://factbird.pinpointhq.com,"sales:DK,DE,IT,NL,PL",DK GB DE NL IT PL
@@ -1332,14 +1290,6 @@ Jedox GmbH,https://jedox.jobs.personio.com,"sales:GB,DE,US",DE GB US
 Legartis Technology AG,https://legartis.jobs.personio.com,"sales:DE,CH legal:DE,CH ai:DE,CH engineering:DE",DE CH
 Desotec,https://desotec.jobs.personio.com,"sales:US,BE,GB,DE,IE,NL,CH engineering:US,BE finance:BE projects:BE",BE US GB DE IE NL CH
 NFON AG,https://nfon.jobs.personio.com,"sales:JM,DE engineering:XK,DE",XK DE JM
-Azira,https://ats.rippling.com/azira-careers-page/jobs,"sales:US,AU projects:IN,US engineering:IN,US",US IN AU FR
-Bodwe Professional Services Group Companies,https://ats.rippling.com/bodwe-professional-services-group-companies/jobs,projects:US engineering:US,US
-Cerby,https://ats.rippling.com/cerby/jobs,engineering:US,US GB
-Forterra,https://ats.rippling.com/forterra/jobs,engineering:US marketing:US projects:US finance:US,US
-Netwrix Corporation,https://ats.rippling.com/netwrix-corporation/jobs,"engineering:PK,IN,US,PL sales:US,AE support:PK,PL,US product:GB,CA ai:IN",US PK IN PL PH AE GB CA
-RSA,https://ats.rippling.com/rsa-security/jobs,"engineering:EG,IN,MX,CO,US support:EG,MX,IN sales:US,CO,AU,EG marketing:US",US IN EG MX CO IL AU GB
-Veracity Insurance Solutions,https://ats.rippling.com/veracityinsurance-careers/jobs,support:US finance:US marketing:US projects:US,US
-Yaqeen Institute,https://ats.rippling.com/yaqeencareers/jobs,"design:MY,CA engineering:MY",MY US CA TR GB
 Emergn,https://emergn.pinpointhq.com,"engineering:PT,LV",PT LV US IE
 Forterro,https://forterro.pinpointhq.com,"engineering:MA,IN sales:DE,PL,GB,FR,ES,AT,CH support:MA,IN projects:DE,MA data:MA people:IN marketing:GB,DE",IN MA DE FR ES PL GB CH AT
 Heffernan Insurance Brokers,https://heffernan.pinpointhq.com,sales:US finance:US projects:US,US
@@ -1428,17 +1378,6 @@ MCC,https://mccsemi.bamboohr.com/careers,"sales:KR,IN engineering:GB support:MX,
 Ecovacs Europe GmbH,https://ecovacs-europe-gmbh.jobs.personio.com,"sales:DE,IT,GB,FR projects:FR,SE,DE marketing:DE finance:DE",DE FR IT GB SE NL
 Bikeleasing Gruppe,https://bikeleasing.jobs.personio.com,people:DE product:DE engineering:DE marketing:DE,DE
 FLEX Capital Management GmbH,https://flex-capital-management-gmbh.jobs.personio.com,ai:DE sales:DE product:DE,DE
-Accommodations Plus International,https://ats.rippling.com/accommodations-plus-international/jobs,"finance:US,BR,GB projects:US,BR,GB,PH,CA support:GB,US,IN,CA engineering:CA sales:BR,US,PT",US CA BR GB ES IN AE CO PH HK PT
-CData Software,https://ats.rippling.com/cdata-software/jobs,"sales:US,AL engineering:IN,US",US IN AL
-D-Wave Quantum,https://ats.rippling.com/d-wave-quantum/jobs,"engineering:US,CA,IE,JP",US CA IE JP
-EdgeConneX,https://ats.rippling.com/edgeconnex/jobs,"projects:US,MY,NL,IT,SE,SG,ID engineering:US,MY,ID,SE,NL finance:MY,US marketing:SE,US,NL people:US,MY",US MY NL SG ID IT SE FI JP NO
-Inspectoriocareers,https://ats.rippling.com/inspectoriocareers/jobs,"engineering:VN,PH sales:US,GB,ES,CN support:PH,CN,US",VN US CN PH HK GB ES
-"Leo Berwick, LP",https://ats.rippling.com/leoberwick/jobs,"finance:US,CA,GB,IN",US CA GB IN
-"Robertson, Anschutz, Schneid, Crane & Partners, PLLC",https://ats.rippling.com/raslegalgroup/jobs,legal:US finance:US support:US,US IN
-Theguarantors,https://ats.rippling.com/theguarantors-open-positions/jobs,sales:US marketing:US projects:US engineering:US,US
-Dockwa,https://ats.rippling.com/dockwa/jobs,support:US engineering:US,US
-"DealerOn, Inc.",https://ats.rippling.com/dealeron/jobs,"support:IN,US marketing:US,IN",IN US
-Forge,https://ats.rippling.com/forgelive/jobs,sales:US marketing:US finance:US,US GB
 Getnet,https://job-boards.eu.greenhouse.io/getnet,"engineering:BR,ES,MX ai:BR,MX,US sales:AR,MX,UY,BR,IT people:BR,UY finance:BR,MX projects:ES,UY marketing:MX,ES support:UY,BR legal:MX,ES data:BR",BR MX ES UY AR US IT
 "nCino, Inc.",https://job-boards.greenhouse.io/ncinoinc,"engineering:US projects:US,DE sales:DE,ZA,GB support:ZA,CA marketing:US",US GB DE ZA AU CA
 Flexport,https://job-boards.greenhouse.io/flexport,"projects:US,CN,NL,MX,IN,TH,MY,FR,JP,VN,PH,BE,CA,PL,DE,DK,KH,BR,AU sales:US,NL,BE,CN,DE,GB,AU,CA,KH,IN,CH,IE,IT,BR,PL,FR,ES,DK,TH,VN engineering:US,NL,CN people:US,NL finance:MX,CN,VN,US legal:US,NL marketing:US product:US,NL,CN data:CN support:US design:US,NL",US NL CN MX IN BE DE BR VN FR AU TH SG CA KH GB PH PL DK MY ES CH IE IT JP ID HK
@@ -1546,14 +1485,6 @@ Impower,https://impower.jobs.personio.com,"engineering:RO,DE sales:DE design:DE 
 Talentspring Academy,https://talentspring-academy.jobs.personio.com,sales:DE marketing:DE projects:DE ai:DE,DE
 Lanes & Planes GmbH,https://lanes-planes.jobs.personio.com,support:DE sales:DE people:DE marketing:DE data:DE projects:DE finance:DE,DE
 Orien Trade,https://orientrade.jobs.personio.com,"sales:DE,PL,EE",DE PL EE IT TR
-Create Music Group,https://ats.rippling.com/createmusicgroup/jobs,legal:US marketing:US,US CA IN
-Genios Ai,https://ats.rippling.com/genios-ai/jobs,"engineering:IN,US ai:IN,US finance:US,IN",IN US
-Hammerspace,https://ats.rippling.com/hammerspace/jobs,"engineering:US,GB sales:US",US GB
-nesto,https://ats.rippling.com/nesto/jobs,engineering:CA legal:CA,CA
-Nesto Group(e),https://ats.rippling.com/nestogroup/jobs,engineering:CA projects:CA legal:CA finance:CA,CA
-Radian Generation,https://ats.rippling.com/radian-generation/jobs,"engineering:US,MX,IN projects:MX,US,IN legal:MX,US,IN finance:IN,MX",US IN MX
-Branch,https://ats.rippling.com/branch/jobs,"sales:IN,GB,US,ID,MY engineering:CN,NZ,ID support:CN,NZ,US marketing:IN,US projects:IN finance:US,IN",IN US GB CN NZ ID MY
-Space Dinosaurs,https://ats.rippling.com/spacedinosaurs/jobs,"engineering:ES,MX,CA projects:CA,US",CA ES MX US
 Astrolab,https://astrolab.pinpointhq.com,engineering:US projects:US design:US,US
 Clearview AI,https://clearview.pinpointhq.com,sales:US,US
 Emumba,https://emumba.pinpointhq.com,"engineering:US,PK,AE ai:US,PK projects:US",US PK AE
@@ -1686,14 +1617,6 @@ Long Wave Inc.,https://longwaveinc.bamboohr.com/careers,engineering:US sales:US 
 Viking S.A.,https://vikingemea.bamboohr.com/careers,"sales:LU,TR,DE,SE support:ES,TR,DE,GB,SE,LU,IT engineering:IT,TR,LU",LU DE ES GB SE IT TR AE PL
 STABL Energy GmbH,https://stabl-energy-gmbh.jobs.personio.com,engineering:DE sales:AT support:DE,DE AT
 42watt,https://42watt.jobs.personio.com,sales:DE projects:DE,DE
-Camlin,https://ats.rippling.com/camlin-careers/jobs,"engineering:PL,GB,IT,RS,ES,US,DE data:IT,RS,GB,ES sales:DE,US,GB,SA,MA product:GB,IT projects:GB",GB IT PL US DE RS ES SA MA
-Evotix Limited,https://ats.rippling.com/evotix-limited/jobs,"support:IN,AU,US sales:US,GB projects:US,GB",IN AU US GB
-GenLogs Corporation,https://ats.rippling.com/genlogs-corporation/jobs,engineering:US sales:US marketing:US,US
-LawVu,https://ats.rippling.com/lawvu-careers/jobs,"marketing:GB,US engineering:NZ,US",US NZ GB
-PDW,https://ats.rippling.com/pdwcareers/jobs,engineering:US,US
-American Avenue Property Management,https://ats.rippling.com/aapm-llc/jobs,people:US,US PH
-VB Spine,https://ats.rippling.com/vbspineco/jobs,"sales:US,GB,IT,CA,FR engineering:US,IN,IL projects:CA,US finance:PL,US legal:US people:DE,US data:US product:US",US FR PL CA IN GB DE IT IL
-Eagle Wireless,https://ats.rippling.com/eagle-wireless/jobs,"engineering:US,RS,DE,CA sales:US,CA product:US projects:US legal:RS,US",US RS DE CA
 Reconomy,https://reconomy.pinpointhq.com,"sales:GB,DE finance:RO,GB,DE support:US,GB projects:RO,DE",GB DE RO US
 Thought Logic Consulting,https://thoughtlogic.pinpointhq.com,"engineering:US,GB ai:US data:US finance:US sales:US",US GB
 WealthPlus,https://wealthplus-inc.pinpointhq.com,engineering:US sales:US marketing:US,US

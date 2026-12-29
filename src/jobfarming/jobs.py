@@ -239,6 +239,9 @@ def tells_jobs_apart(key: str, value: str) -> bool:
     return not _TRACKING.fullmatch(key) and not (_MAYBE_TRACKING.fullmatch(key) and not re.search(r"\d", value))
 
 
+_CASE_MATTERS = {"jobs.jobvite.com"}  # sites where two postings' ids can differ by case alone
+
+
 def posting_key(url) -> str:
     """What a posting's link names, written one way however the link is written: scheme, case, `www.`, a trailing slash,
     tracking parameters and an apply page don't count. Greenhouse ids are global, so a company page's `?gh_jid=` names
@@ -264,7 +267,7 @@ def posting_key(url) -> str:
         return greenhouse_key(gh_jid)
     kept = sorted((k, v) for k, v in query if tells_jobs_apart(k, v))
     route = f"#{parts.fragment}" if parts.fragment.startswith(("/", "!")) else ""  # a one-page site's address for the job
-    return f"https://{host}{path.lower()}" + (f"?{urlencode(kept)}" if kept else "") + route
+    return f"https://{host}{path if host in _CASE_MATTERS else path.lower()}" + (f"?{urlencode(kept)}" if kept else "") + route
 
 
 def _free_or_interrupted_save(folder: Path, description: str) -> bool:

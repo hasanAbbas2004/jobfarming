@@ -34,13 +34,15 @@ from jobfarming.search.filters import (
     TITLE_CHARACTERS,
     company_key,
     filter_result,
+    hits_when_asked,
     only_meta_lines,
-    passes_filters,
     reasons_in,
     short_reason,
 )
-from jobfarming.search.job_systems import SYSTEMS, JobSystem, find_board
+from jobfarming.search.job_systems import SYSTEMS, JobSystem, board_key, closed_to_tools, find_board, web_address
 from jobfarming.search.pipeline import SCAN_KEYS, NotPlain, Pipeline, split_entries, unalias
+from jobfarming.search.public_list import SYSTEMS as LISTED_SYSTEMS
+from jobfarming.search.public_list import ListedCompany, PublicList, PublicListError
 
 
 def _key(url) -> str:
@@ -74,6 +76,8 @@ class Found:
     filter: str  # passed or skipped
     reason: str | None = None  # why it was skipped
     via: str | None = None  # the job feed it was found on: its location is the feed's, often broader than the employer's; or PUBLIC_LIST
+    careers_page: str | None = None  # that of the tracked company whose jobs the public list gave: its link alone can't tell
+    asked_in: str | None = None  # the countries the user asked `find` for, when it isn't in their remote_regions: that filter lets it by
 
 
 @dataclass
@@ -341,6 +345,43 @@ def _yaml_problem(file: str, error: YAMLError, fix: str) -> str:
             f"too. {fix}")
 
 
+def _on_the_list(public: Callable[[], PublicList], link: str) -> ListedCompany | BoardFailure:
+    """The company at a link that is no board jobfarming reads, from the public job list."""
+    if not web_address(link):
+        return read_board(link)  # says what a board's link looks like
+    try:
+        company = public().at(link)
+    except PublicListError as e:
+        return BoardFailure(f"`{link}` isn't a job board jobfarming reads itself, and the public job list couldn't be searched for it. {e}")
+    return company or BoardFailure(f"No company's list of jobs that jobfarming knows is at `{link}`. Look for the company by name with "
+                                   "`jobfarming companies`, or give the link of its list of jobs, like https://jobs.lever.co/acme.")
+
+
+def _read_listed(public: Callable[[], PublicList], link: str) -> Board | BoardFailure:
+    company = _on_the_list(public, link)
+    return company if isinstance(company, BoardFailure) else public().read(company)
+
+
+def _once(make: Callable[[], PublicList]) -> Callable[[], PublicList]:
+    """A function that gets the public list ready the first time it is asked for, once, whichever thread asks; one that can't be
+    read is asked for only once too."""
+    turn, made, failed = threading.Lock(), [], []
+
+    def get():
+        with turn:
+            if failed:
+                raise failed[0]
+            if not made:
+                try:
+                    made.append(make())
+                except PublicListError as e:
+                    failed.append(e)
+                    raise
+            return made[0]
+
+    return get
+
+
 def _load_pipeline(path: Path) -> Pipeline:
     """The pipeline, read fast when it is written as a scan writes it, else through ruamel's round trip (which says what is wrong)."""
     text = _read_text(path, newline="")  # an entry kept as it was keeps its line endings
@@ -419,8 +460,8 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
             now = [(key, text) for key, text in old if key != "saved_role"]
         else:
             location = entry.get("location") if isinstance(entry.get("location"), str) else None
-            hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
-            now = [pair for hit in _ruling_out(hits, entry) for pair in reasons_in(hit.reason) or []]
+            job = {"company": company, "role": role, "description": "", "location": location}
+            now = [pair for hit in _ruling_out(job, preferences, today, entry) for pair in reasons_in(hit.reason) or []]
             now += [(key, kept) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)
                     and (kept := _restated(key, text, preferences, _days_since(entry.get("found"), today or date.today())))]
             days = _days_since(entry.get("found"), today or date.today())
@@ -459,10 +500,13 @@ def _still_out_by_text(now: Found, entry, preferences, today: date) -> Found:
     return replace(now, filter="skipped", reason=" ".join(said[key] for key in _ORDER if key in said))
 
 
-def _ruling_out(hits: list, entry) -> list:
-    """The filter hits that skip an entry: all, but for one `find` added or let through, whose title the user asked for, not its title."""
-    asked_for = entry is not None and (entry.get("via") == PUBLIC_LIST or entry.get("asked_for") is True)
-    return [hit for hit in hits if not (asked_for and hit.preference == "title_keywords")]
+def _ruling_out(job: dict, preferences, today: date | None, entry) -> list:
+    """The filter hits that skip an entry: all, but for one `find` added or let through, whose title the user asked for, not its
+    title, nor its place for one in a country they asked for."""
+    asked = entry if entry is not None else {}
+    hits = hits_when_asked(job, preferences, one_line(asked.get("asked_in")) or None, today)
+    title_asked_for = asked.get("via") == PUBLIC_LIST or asked.get("asked_for") is True
+    return [hit for hit in hits if not (title_asked_for and hit.preference == "title_keywords")]
 
 
 def _on_a_feed(entry) -> bool:
@@ -481,9 +525,11 @@ def _days_since(found, today: date) -> int | None:
 
 
 def _source(entry) -> str | None:
-    """Where a scan reads an entry: its feed's name, else its board's link (lowercase); None for neither."""
+    """Where a scan reads an entry: its feed's name, else its board's `board_key`; None for neither."""
     if _on_a_feed(entry):
         return str(entry["via"])
+    if isinstance(entry.get("careers_page"), str):
+        return board_key(entry["careers_page"])
     found = find_board(entry["url"]) if isinstance(entry.get("url"), str) else None
     return found[1].link.lower() if found else None
 
@@ -610,13 +656,13 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         """The posting as the pipeline lists it, checked with the search filters as they are now."""
         job = {"company": company_name, "role": posting.role, "description": posting.description, "location": posting.location,
                "posted": posting.posted}
-        hits = passes_filters(job, preferences, today)[1]  # in a scan, every hit is skipped: a title without the keywords too
-        result, reason = filter_result(_ruling_out(hits, known))
+        # in a scan, every hit is skipped: a title without the keywords too
+        result, reason = filter_result(_ruling_out(job, preferences, today, known))
         if len(posting.role) > TITLE_CHARACTERS:
             result, reason = "skipped", " ".join(filter(None, [SCAN_REASONS["long_title"], reason]))
         return Found(posting.url, company_name, posting.role, posting.location, found, result, reason, via)
 
-    def take(posting, company_name: str, via: str | None) -> bool:
+    def take(posting, company_name: str, via: str | None, page: str | None = None) -> bool:
         """Add one posting, or bring the filter result of one found earlier up to date. Whether the pipeline changed."""
         key, same = _key(posting.url), same_job(company_name, posting.role)
         known = earlier.pop(key, None)  # once a scan: a second board listing it has no say
@@ -633,11 +679,15 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
         if listed is not None and listed.get("via") not in (None, "", PUBLIC_LIST):  # found on a feed first: the company's own board has the better link
             earlier.pop(_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
             by_scan = _filtered_by_scan(listed)
+            before = dict(listed)
             _adopt_board_link(listed, posting)
+            _note_page(listed, page)
             touched.add(id(listed))
             seen.add(key)
             if by_scan:  # checked again with the board's text, which may differ from the feed's
                 now = checked(posting, str(listed.get("company") or company_name), str(listed.get("found")), None)
+                if only_meta_lines(posting.description):  # as for one found earlier, below
+                    now = _still_out_by_text(now, before, preferences, today or date.today())
                 if now.filter != listed["filter"]:
                     report.rechecked.append(now)
                 _recheck(listed, now)
@@ -660,8 +710,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             was = known["filter"]
             if entry.filter != was:
                 report.rechecked.append(entry)
-            return _recheck(known, entry)
-        entry = replace(entry, url=untracked(entry.url))
+            return _recheck(known, entry) | _note_page(known, page)
+        entry = replace(entry, url=untracked(entry.url), careers_page=page)
         report.added.append(entry)
         new = CommentedMap((k, v) for k, v in vars(entry).items() if v is not None)
         entries.append(new)
@@ -688,6 +738,8 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     # time; the postings are taken in the order of the files, so the pipeline reads the same whatever answers first.
     # Each step is (name, the company its postings are from: None for a feed's, the feed's name, its read or a problem).
     steps: list[tuple[str, str | None, str | None, int | str]] = []
+    public = _once(lambda: PublicList(root))  # read only if a company needs it
+    listed: dict[int, str] = {}  # the reads of a company on the public job list, with its link
     sources: dict[int, str] = {}  # each read's board link (lowercase) or feed name, as _source gives an entry's
     reads: list[tuple[object, Callable[[], object]]] = []
     for name, link, problem in (_company(company) for company in companies):
@@ -695,9 +747,13 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             steps.append((name or link or "an entry", None, None, problem))
             continue
         found = find_board(link)
-        reads.append((found[0].name if found else None, lambda link=link: read_board(link, opener)))
+        if found or closed_to_tools(link):
+            reads.append((found[0].name if found else None, lambda link=link: read_board(link, opener)))
+        else:
+            listed[len(reads)] = link
+            reads.append(((PUBLIC_LIST, len(listed) % 4), lambda link=link: _read_listed(public, link)))  # plain files: four at a time
         steps.append((name, name, None, len(reads) - 1))
-        sources[len(reads) - 1] = found[1].link.lower() if found else link.lower()
+        sources[len(reads) - 1] = board_key(link)
     read_feeds = set()
     for entry in feeds:
         fid = feed_id(entry) if isinstance(entry, str) else None
@@ -734,10 +790,10 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 report.partial.append((name, board.partial))
                 unread.add(sources[step])
             elif board.postings and (via is None or any(feed.complete for feed in FEEDS.values() if feed.name == via)):
-                listings.append(_listing(board, via))  # an empty answer closes nothing: some systems give one for a board they lost
+                listings.append(_listing(board, via or sources[step], via))  # an empty answer closes nothing: some systems give one for a board they lost
             whole = False  # a scan stopped while it takes a board's postings doesn't save half of them
             for n, posting in enumerate(board.postings, 1):
-                unsaved |= take(posting, company or posting.company, via)
+                unsaved |= take(posting, company or posting.company, via, listed.get(step))
                 if progress and n % PROGRESS_POSTINGS == 0 and n < len(board.postings):
                     progress(f"{n:,} of {len(board.postings):,} postings checked")
             whole = True
@@ -747,7 +803,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
                 unsaved, written = False, time.monotonic()
                 took = written - started
         unsaved |= _recheck_the_rest(entries, touched, preferences, saved, saved_names, today, report, unread,
-                                     {listing.via or listing.link.lower() for listing in listings})
+                                     {listing.link for listing in listings})
         report.closed, report.dropped, changed = _close_taken_down(pipe, listings, today or date.today())
         unsaved |= changed
     finally:
@@ -772,8 +828,8 @@ class Listing:
     names: frozenset
 
 
-def _listing(board: Board, via: str | None) -> Listing:
-    return Listing(board.link, via, frozenset(_key(p.url) for p in board.postings),
+def _listing(board: Board, link: str, via: str | None) -> Listing:
+    return Listing(link, via, frozenset(_key(p.url) for p in board.postings),
                    frozenset(same_job(p.company, p.role) if via else _role(p.role) for p in board.postings))
 
 
@@ -782,7 +838,7 @@ def _close_taken_down(pipe: Pipeline, listings: list[Listing], today: date) -> t
     longer lists it, by its link or by its role; take the mark off one listed again. Then drop the entries closed
     CLOSED_KEPT_DAYS ago or more whose filter result is the scan's own and that carry no comment. Entries from boards and
     feeds not read in full are left as they are. Returns how many were closed now, how many dropped, and whether any changed."""
-    boards = {listing.link.lower(): listing for listing in listings if listing.via is None}
+    boards = {listing.link: listing for listing in listings if listing.via is None}
     feeds = {listing.via: listing for listing in listings if listing.via}
     closed, changed, entries = 0, False, pipe.entries
     for entry in entries:
@@ -791,8 +847,7 @@ def _close_taken_down(pipe: Pipeline, listings: list[Listing], today: date) -> t
         if _on_a_feed(entry):
             board, name = feeds.get(str(entry["via"])), same_job(entry.get("company"), entry.get("role"))
         else:
-            found = find_board(entry["url"])
-            board, name = boards.get(found[1].link.lower()) if found else None, _role(entry.get("role"))
+            board, name = boards.get(_source(entry)), _role(entry.get("role"))
         if board is None:
             continue
         on = _key(entry["url"]) in board.keys or (name is not None and name in board.names)
@@ -833,6 +888,16 @@ def _closed_long_ago(pipe: Pipeline, entry, today: date) -> bool:
     return (today - day).days >= CLOSED_KEPT_DAYS
 
 
+def _note_page(entry: CommentedMap, page: str | None) -> bool:
+    """Keep which tracked company an entry's posting came from, when its link can't tell; whether that changed the entry."""
+    if not page or entry.get("careers_page") == page:
+        return False
+    last = list(entry)[-1]
+    entry["careers_page"] = page
+    _keep_trailing_comments(entry, last)
+    return True
+
+
 def _adopt_board_link(listed: CommentedMap, posting) -> None:
     """Give a pipeline entry found on a feed the link and location of the same posting on its company's board, which are
     better: a feed's location was often too broad."""
@@ -864,6 +929,8 @@ class Tracked:
     name: str
     link: str
     postings: int | None  # how many the board lists now; None when it was already tracked (not read again)
+    listed_on: str | None = None  # the job system it uses, when its jobs are read from the public job list
+    read_first: int | None = None  # how many of its postings a scan reads, when its job system allows only few
 
 
 def add_company(root: Path, link: str, name: str | None = None, opener: Opener | None = None,
@@ -871,18 +938,27 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
     """Track a company's board: read it first, and save it to data/companies.yaml only if its jobs can be read."""
     path = companies_file(root)
     companies, text = _read_companies(path)
-    found = find_board(link)
+    found, listed = find_board(link), None
+    public = _once(lambda: PublicList(root))
+    if found is None and web_address(link) and not closed_to_tools(link):
+        listed = _on_the_list(public, link)
+        if isinstance(listed, BoardFailure):
+            return listed
+        link = listed.board
     for company in companies or []:
-        if found is not None and isinstance(company, dict) and _same_board(company.get("board"), found[1].link):
+        if isinstance(company, dict) and _same_board(company.get("board"), link):
             return Tracked(str(company.get("name")), str(company.get("board")), None)
-    board = read_board(link, _throttled(opener or fetch.open_board, wait or time.sleep), whole=False)
+    if listed:
+        board = public().read(listed)
+    else:
+        board = read_board(link, _throttled(opener or fetch.open_board, wait or time.sleep), whole=False)
     if isinstance(board, BoardFailure):
         return board
-    if not board.count and found[0].empty_is_unknown:
+    if found and not board.count and found[0].empty_is_unknown:
         system = found[0].name
         return BoardFailure(f"{system} lists no jobs for `{board.name}`, and answers the same for a company it doesn't have. Check the "
                             "name in the link; if it is right, track the company once it has a job open.")
-    name = one_line(name)
+    name = one_line(name) or (listed.name if listed else "")
     if not name:
         named = next((p.company for p in board.postings if p.company), None)
         slug = board.name
@@ -890,7 +966,8 @@ def add_company(root: Path, link: str, name: str | None = None, opener: Opener |
     companies = companies or _new_list(text)
     companies.append(_entry(name, board.link))
     write_yaml(path, companies)
-    return Tracked(name, board.link, board.count)
+    return Tracked(name, board.link, board.count, LISTED_SYSTEMS[listed.system] if listed else None,
+                   found[0].newest_only if found else None)
 
 
 def _new_list(text: str) -> CommentedSeq:
@@ -929,15 +1006,15 @@ def remove_company(root: Path, which: str) -> Tracked:
     if _has_anchor_or_alias(raw.replace("\r\n", "\n")):  # `- *a` repeats an entry written elsewhere: its lines aren't its own
         raise ScanError(cant)
     which = one_line(which)
-    board, key = find_board(which), company_key(which)
+    key = company_key(which)
     entries = [c for c in companies or []]
-    by_link = [i for i, c in enumerate(entries) if board and isinstance(c, dict) and _same_board(c.get("board"), board[1].link)]
+    by_link = [i for i, c in enumerate(entries) if isinstance(c, dict) and _same_board(c.get("board"), which)]
     by_name = [i for i, c in enumerate(entries) if key and isinstance(c, dict) and isinstance(c.get("name"), str)
                and company_key(c["name"]) == key]
     matches = by_link or by_name
     if not matches:
         names = [str(c.get("name")) for c in entries if isinstance(c, dict)]
-        closest = sorted(names, key=lambda n: -difflib.SequenceMatcher(None, which.casefold(), n.casefold()).ratio())[:5]
+        closest = sorted(names, key=lambda n: (which.casefold() not in n.casefold(), -difflib.SequenceMatcher(None, which.casefold(), n.casefold()).ratio()))[:5]
         raise ScanError(f"No tracked company is called {which} or has that board: the closest names tracked are "
                         f"{', '.join(closest) or 'none'}. Nothing was changed.")
     if len(matches) > 1:
@@ -964,18 +1041,19 @@ def remove_company(root: Path, which: str) -> Tracked:
 
 
 def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str], list[tuple[str, str]], list[str]]:
-    """Track companies whose boards another tool already reads, without reading them again: each (name, board link)
-    on a job system jobfarming reads. Returns the names tracked, (name, why not) for each whose board already was under
+    """Track companies whose boards are known to work, without reading them: each (name, board link). Returns the names tracked, (name, why not) for each whose board already was under
     another name or is another wanted company's, and the names already tracked as they are, as by an earlier import."""
     path = companies_file(root)
     companies, text = _read_companies(path)
-    known = [(str(c.get("name")), found[1].link.lower(), False) for c in companies or []
-             if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))]
+    known = [(str(c.get("name")), board_key(c["board"]), False) for c in companies or []
+             if isinstance(c, dict) and isinstance(c.get("board"), str)]
     companies = companies or _new_list(text)
     tracked, left, already = [], [], []
     for name, link in wanted:
-        board = find_board(link)[1].link
-        same = next(((n, new) for n, saved, new in known if saved == board.lower()), None)
+        found = find_board(link)
+        board = found[1].link if found else link
+        key = board_key(board)
+        same = next(((n, new) for n, saved, new in known if saved == key), None)
         if same:
             if not same[1] and same[0] == name:
                 already.append(name)
@@ -983,7 +1061,7 @@ def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str
                 left.append((name, f"the same board as {same[0]}" if same[1] else f"already tracked as {same[0]}"))
             continue
         companies.append(_entry(name, board))
-        known.append((name, board.lower(), True))
+        known.append((name, key, True))
         tracked.append(name)
     if tracked:
         write_yaml(path, companies)
@@ -991,9 +1069,9 @@ def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str
 
 
 def tracked_boards(root: Path) -> set[str]:
-    """The boards tracked now, each by its link written one way, in lowercase."""
-    return {found[1].link.lower() for c in _read_companies(companies_file(root))[0] or []
-            if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))}
+    """The boards tracked now, each by its `board_key`."""
+    return {board_key(c["board"]) for c in _read_companies(companies_file(root))[0] or []
+            if isinstance(c, dict) and isinstance(c.get("board"), str)}
 
 
 def untracked(link: str) -> str:
@@ -1051,39 +1129,42 @@ def add_to_pipeline(root: Path, postings: list[Found], as_scan: bool = False) ->
     return added
 
 
-def not_in_pipeline(root: Path, postings: list[Found], titles_asked_for: bool = False) -> list[Found]:
+def not_in_pipeline(root: Path, postings: list[Found], asked: frozenset[str] = frozenset()) -> list[Found]:
     """The postings that are new to the user: neither the link nor the company and role is in the pipeline, saved as a job, or
-    (the link) in data/seen.txt. With `titles_asked_for`, a role a scan skipped only for its title doesn't count: the same
+    (the link) in data/seen.txt. A role a scan skipped only by the filters the user now `asked` past doesn't count: the same
     role elsewhere, under its own link, is one the user hasn't been shown."""
     entries = [e for e in _load_pipeline(pipeline_file(root)).entries if isinstance(e, dict)]
     links = {posting_key(link) for link in [*(e.get("url") for e in entries), *saved_links(root), *_seen_links(root)]}
-    roles = {same_job(e.get("company"), e.get("role")) for e in entries if not (titles_asked_for and _skipped_for_its_title(e))} | {same_job(s["company"], s["role"]) for s in saved_states(root)}
+    roles = {same_job(e.get("company"), e.get("role")) for e in entries if not _skipped_only_by(e, asked)} | {same_job(s["company"], s["role"]) for s in saved_states(root)}
     return [p for p in postings if posting_key(p.url) not in links and (same_job(p.company, p.role) or p.url) not in roles]
 
 
-def _skipped_for_its_title(entry) -> bool:
-    """Whether a scan skipped an open entry only for its title, not for anything else."""
+def _skipped_only_by(entry, filters: frozenset[str]) -> bool:
+    """Whether a scan skipped an open entry only by these search filters, such as `title_keywords`, and by no other."""
     return (isinstance(entry, CommentedMap) and "closed" not in entry and _skipped_by_scan(entry)
-            and {key for key, _ in reasons_in(entry["reason"]) or []} == {"title_keywords"})
+            and bool(why := {key for key, _ in reasons_in(entry["reason"]) or []}) and why <= filters)
 
 
-def bring_back(root: Path, wanted: list[Found], most: int) -> tuple[list[Found], int]:
-    """Let through the entries a scan skipped only for their title, when the user now asked for that title: those with the link
-    of one `wanted` (which pass every other filter), the first `most` of them. Each is marked `asked_for`, so its title no
-    longer rules it out, and every other filter still can. Returns them, and how many more there are."""
+def bring_back(root: Path, wanted: list[Found], most: int, asked: frozenset[str]) -> tuple[list[Found], int]:
+    """Let through the entries a scan skipped only for their title, or their place, when the user now `asked` for that title or
+    country: those with the link of one `wanted` (which pass every other filter), the first `most` of them. Each is marked
+    `asked_for`, or `asked_in` the country, so that filter no longer rules it out, and every other still can. Returns them, and how many more there are."""
     path = pipeline_file(root)
     pipe = _load_pipeline(path)
     order = {posting_key(p.url): n for n, p in reversed(list(enumerate(wanted)))}
     saved = {posting_key(link) for link in saved_links(root)}
     saved_roles = {same_job(state["company"], state["role"]) for state in saved_states(root)}
-    fits = [(order[key], entry) for entry in pipe.entries if _skipped_for_its_title(entry) and (key := posting_key(entry.get("url"))) in order
+    fits = [(order[key], entry) for entry in pipe.entries if _skipped_only_by(entry, asked) and (key := posting_key(entry.get("url"))) in order
             and key not in saved and same_job(entry.get("company"), entry.get("role")) not in saved_roles]
     fits.sort(key=lambda fit: fit[0])
     back = []
     for n, entry in fits[:most]:
         _recheck(entry, replace(wanted[n], filter="passed", reason=None))
         last = list(entry)[-1]
-        entry["asked_for"] = True
+        if "title_keywords" in asked:
+            entry["asked_for"] = True
+        if wanted[n].asked_in:
+            entry["asked_in"] = wanted[n].asked_in
         _keep_trailing_comments(entry, last)
         back.append(Found(str(entry["url"]), one_line(entry.get("company")), one_line(entry.get("role")), one_line(entry.get("location")) or None,
                           str(entry.get("found")), "passed", via=entry.get("via")))
@@ -1106,8 +1187,8 @@ def matches(root: Path, preferences, today: date) -> list[Found]:
         if not url or not role or posting_key(url) in seen:
             continue
         if _filtered_by_scan(entry):  # one the user passed by hand stays, whatever the filters say
-            hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
-            if _ruling_out(hits, entry):  # how long ago it was found is left to a scan, which knows if it is still listed
+            job = {"company": company, "role": role, "description": "", "location": location}
+            if _ruling_out(job, preferences, today, entry):  # how long ago it was found is left to a scan, which knows if it is still listed
                 continue
         waiting.append(Found(url, company, role, location, str(entry.get("found")), "passed", via=entry.get("via")))
     first = {}
@@ -1145,7 +1226,6 @@ def rule_out(root: Path, skipped: dict[str, str], closed: list[str], today: date
         _write_pipeline(path, pipe)
 
 
-def _same_board(saved, board_link: str) -> bool:
-    """Whether a saved board link names the same board: find_board writes a board's link one way, so only case can differ."""
-    other = find_board(saved) if isinstance(saved, str) else None
-    return other is not None and other[1].link.lower() == board_link.lower()
+def _same_board(saved, link: str) -> bool:
+    """Whether a saved board link names the same board as another."""
+    return isinstance(saved, str) and board_key(saved) == board_key(link)

@@ -1,5 +1,6 @@
 """The job store's commands: add-job, add-jobs, check-open, status and jobs."""
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from jobfarming.search import (
     Closed,
     Fetched,
     Open,
+    PageText,
     ScanError,
     check_open,
     fetch_job,
@@ -47,7 +49,7 @@ def _names(root: Path, names_file: str | None) -> dict | str:
         names = parse_json(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return fix
-    if not isinstance(names, dict) or set(names) - {"company", "role", "location"} or not all(isinstance(v, str) for v in names.values()):
+    if not isinstance(names, dict) or set(names) - {"company", "role", "location", "link"} or not all(isinstance(v, str) for v in names.values()):
         return fix
     return names
 
@@ -71,7 +73,7 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         if isinstance(found, Closed):
             return fail(f"[CLOSED] {found.reason} Nothing was saved.")
         if not isinstance(found, Fetched):
-            return fail(f"[FALLBACK] {found.reason}")
+            return fail(f"[FALLBACK] {found.reason}{_keep_page(root, found, '_page.txt')}")
         description, company, role = found.text, company or found.company, role or found.title
         if not company:
             return fail(f"[FAIL] {found.source} doesn't name the company. Ask the user for it, and give it in a names file.")
@@ -83,11 +85,12 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
             return fail(cant("read", e, path))
         if not description.strip():
             return fail(f"[FAIL] {path} is empty. Save the job description in it first.")
+        link = link or names.get("link")
         if link and link.strip():
             url = web_address(link)
             if url is None:
-                return fail("[FAIL] --link should be the job's web address, like https://careers.globex.com/jobs/42. "
-                            "Copy it from the browser's address bar, or leave --link out.")
+                return fail("[FAIL] The link should be the job's web address, like https://careers.globex.com/jobs/42. "
+                            "Copy it from the browser's address bar, or leave it out.")
     try:
         job = add_job(root, company or "", role or "", description, url=url, location=None if found else names.get("location"))
         if job.created and found is not None and found.listed:
@@ -98,8 +101,31 @@ def _add_job(root: Path, company: str | None, role: str | None, description_file
         return fail(cant("write", e, root / "data" / "jobs"))
     if job.created:
         print(f"Saved the job in {job.folder}")
+        if found is not None and found.note:
+            print(f"[NOTE] {found.note}")
+        if found is not None and found.moved_to:
+            print(f"[NOTE] The link led to {found.moved_to}, whose job is “{role}”: check that it is the one you meant.")
         return 0
     return _already_saved(job)
+
+
+def _same_role(listed: str, title: str) -> bool:
+    """Whether a page's title is the listed role's: it shares at least half of its words."""
+    words = set(re.findall(r"\w+", listed.casefold()))
+    return len(words & set(re.findall(r"\w+", title.casefold()))) * 2 >= len(words)
+
+
+def _keep_page(root: Path, found, name: str) -> str:
+    """Save the text of a page that couldn't be read as a posting, and say where it is; '' when there is none."""
+    if not isinstance(found, PageText):
+        return ""
+    path = root / "data" / "jobs" / name
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(found.text, encoding="utf-8")
+    except OSError as e:
+        return " " + cant("write", e, path)
+    return f" All its text is in {path}: take the job description from it word for word."
 
 
 def _already_saved(job) -> int:
@@ -152,7 +178,12 @@ def _add_jobs(root: Path, file: str) -> int:
                     print(f"[CLOSED] {called}: {found.reason}", flush=True)
                     continue
                 if not isinstance(found, Fetched):
-                    print(f"[FALLBACK] {called}: {found.reason}", flush=True)
+                    kept = _keep_page(root, found, f"_page-{links.index(url) + 1}.txt")
+                    print(f"[FALLBACK] {called}: {found.reason}{kept}", flush=True)
+                    continue
+                if found.moved_to and role and not _same_role(role, found.title):
+                    print(f"[FALLBACK] {called}: Its link now leads to another job, “{found.title}” ({found.moved_to}), so this one may be "
+                          "gone. Nothing was saved.", flush=True)
                     continue
                 company, role = company or found.company, found.title or role
                 if not company:
@@ -174,6 +205,8 @@ def _add_jobs(root: Path, file: str) -> int:
                 print(f"[SAVED] {company}: {role} in {job.folder}", flush=True)
                 for hit in hits:
                     print(f"  [WARN] {hit.reason}")
+                if found.note:
+                    print(f"  [WARN] {found.note}")
             except JobError as e:
                 failed = True
                 print(f"[FAIL] {called}: {e}", flush=True)

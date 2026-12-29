@@ -2,6 +2,7 @@
 Parquet files here, read by the real DuckDB, so only the network is left out."""
 
 import json
+import shutil
 import time
 from datetime import date, timedelta
 
@@ -10,7 +11,7 @@ from test_cli import repo
 from test_scan import pipeline as entries_of
 
 from jobfarming.jobs import add_job
-from jobfarming.search import find
+from jobfarming.search import find, public_list
 from jobfarming.search.scan import scan
 from jobfarming.tools import main
 
@@ -27,17 +28,32 @@ def job(title, company, n=1, **more):
             "posted_at": ago(2), "url": f"https://jobs.lever.co/{company.lower()}/{n}", "is_stale": False} | more
 
 
-def published(tmp_path, monkeypatch, **systems):
-    """The public job list, holding these jobs for each system named and none for the others."""
+def published(tmp_path, monkeypatch, companies=(), **systems):
+    """The public job list, holding these jobs for each system named and none for the others, and these companies, each
+    (system, name, link, open jobs)."""
     source = tmp_path / "public-list"
-    for system in find.SYSTEMS:
-        (source / system).mkdir(parents=True)
-        db = duckdb.connect()
-        db.execute(f"create table jobs ({', '.join(f'{name} {kind}' for name, kind in COLUMNS.items())})")
-        for row in systems.get(system, []):
+    source.mkdir(exist_ok=True)
+    db = duckdb.connect()
+
+    def write(rows, file):
+        db.execute(f"create or replace table jobs ({', '.join(f'{name} {kind}' for name, kind in COLUMNS.items())})")
+        for row in rows:
             db.execute(f"insert into jobs values ({', '.join('?' * len(COLUMNS))})", [row[name] for name in COLUMNS])
-        db.execute(f"copy jobs to '{(source / system / 'jobs.parquet').as_posix()}' (format parquet)")
-    monkeypatch.setattr(find, "SOURCE", source.as_posix() + "/")
+        db.execute(f"copy jobs to '{file.as_posix()}' (format parquet)")
+
+    write([], source / "none.parquet")
+    for system in public_list.SYSTEMS:
+        (source / system).mkdir(exist_ok=True)
+        if system in systems:
+            write(systems[system], source / system / "jobs.parquet")
+        else:
+            shutil.copyfile(source / "none.parquet", source / system / "jobs.parquet")
+    db.execute("create table companies (ats varchar, name varchar, url varchar, jobs bigint)")
+    for company in companies:
+        db.execute("insert into companies values (?, ?, ?, ?)", company)
+    db.execute(f"copy (select ats, name, url from companies) to '{(source / 'companies.parquet').as_posix()}' (format parquet)")
+    db.execute(f"copy companies to '{(source / 'tenant_status.parquet').as_posix()}' (format parquet)")
+    monkeypatch.setattr(public_list, "SOURCE", source.as_posix() + "/")
 
 
 def ask(root, **request):
@@ -114,7 +130,7 @@ def test_jobs_the_search_filters_rule_out_are_counted_and_not_kept(tmp_path, mon
 
     assert main(["find"]) == 0
 
-    assert "1 more was ruled out by your search filters." in capsys.readouterr().out
+    assert "1 more was ruled out by your search filters: 1 by" in capsys.readouterr().out
     assert [e["company"] for e in entries_of(root)] == ["Globex"]
 
 
@@ -131,7 +147,7 @@ def test_a_job_system_that_cant_be_searched_is_named_and_the_rest_go_on(tmp_path
 
 def test_when_the_list_cant_be_read_it_says_what_to_do_and_leaves_the_pipeline(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, preferences="title_keywords: [Engineer]\n")
-    monkeypatch.setattr(find, "SOURCE", (tmp_path / "nowhere").as_posix() + "/")
+    monkeypatch.setattr(public_list, "SOURCE", (tmp_path / "nowhere").as_posix() + "/")
     capsys.readouterr()
 
     assert main(["find"]) == 1
@@ -250,7 +266,7 @@ def test_a_role_open_in_several_places_is_saved_with_a_link_the_filters_let_thro
     assert main(["find"]) == 0
 
     assert [(e["url"], e["location"]) for e in entries_of(root)] == [("https://jobs.lever.co/globex/2", "Remote, Pakistan")]
-    assert "1 more was ruled out by your search filters." in capsys.readouterr().out  # Acme's role, once
+    assert "1 more was ruled out by your search filters: 1 by" in capsys.readouterr().out  # Acme's role, once
 
 
 def test_a_job_open_worldwide_isnt_narrowed_to_the_country_the_list_gives_it(tmp_path, monkeypatch):
@@ -342,7 +358,7 @@ def test_jobs_seen_or_saved_before_dont_take_the_place_of_new_ones(tmp_path, mon
 def test_a_system_that_takes_too_long_is_named_and_the_rest_are_kept(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch)
     published(tmp_path, monkeypatch, lever=[job("Engineer", "Globex")])
-    monkeypatch.setattr(find, "LONGEST_SECONDS", 3)
+    monkeypatch.setattr(find, "LONGEST_SECONDS", 8)
     listed = find._listed
     published_ashby = tmp_path / "public-list" / "ashby" / "jobs.parquet"
     db = duckdb.connect()
@@ -350,10 +366,10 @@ def test_a_system_that_takes_too_long_is_named_and_the_rest_are_kept(tmp_path, m
     db.execute(f"copy (select 'Engineer' as title, 'Slow' as company, 'Berlin' as location, 'DE' as country_iso, false as is_remote, null::varchar as workplace_type, "
                f"'{ago(2)}' as posted_at, 'https://jobs.ashbyhq.com/slow/1' as url, false as is_stale) to '{published_ashby.as_posix()}' (format parquet)")
 
-    def slow(url, company, *rest):
-        if company == "Slow":
-            time.sleep(5)
-        return listed(url, company, *rest)
+    def slow(system, row):
+        if row[1] == "Slow":
+            time.sleep(12)
+        return listed(system, row)
     monkeypatch.setattr(find, "_listed", slow)
     capsys.readouterr()
 
@@ -444,3 +460,78 @@ def test_a_job_a_scan_skipped_for_its_text_too_isnt_brought_back(tmp_path, monke
 
     assert ask(root, titles=["Product Owner"]) == 0
     assert {e["filter"] for e in entries_of(root)} == {"skipped"}
+
+
+REGIONS = "title_keywords: [Product Manager]\nremote_regions: [Pakistan]\nonly_remote_regions: true\n"
+
+
+def test_a_country_asked_for_wins_over_the_remote_regions_and_stays_asked_for(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences=REGIONS)
+    published(tmp_path, monkeypatch, lever=[job("Product Manager", "Globex", location="Leeds", country_iso="GB"),
+                                            job("Product Manager", "Acme", location="Remote, US", country_iso="GB", is_remote=True)])
+    assert ask(root, countries=["GB"]) == 0
+    out = capsys.readouterr().out
+    assert "[NEW] Globex: Product Manager (Leeds, United Kingdom)" in out
+    entry = next(e for e in entries_of(root) if e["company"] == "Globex")
+    assert entry["asked_in"] == "United Kingdom"
+    assert main(["matches"]) == 0
+    assert "Globex: Product Manager" in capsys.readouterr().out
+
+
+def test_a_job_skipped_for_its_place_is_brought_back_when_its_country_is_asked_for(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences=REGIONS)
+    (root / "data" / "pipeline.yaml").write_text(
+        "- url: https://jobs.lever.co/globex/1\n  company: Globex\n  role: Product Manager\n  location: Leeds, United Kingdom\n  found: 2026-12-01\n"
+        "  filter: skipped\n  reason: The posting's location, Leeds, United Kingdom, names none of your remote regions.\n", encoding="utf-8")
+    published(tmp_path, monkeypatch, lever=[job("Product Manager", "Globex", location="Leeds", country_iso="GB")])
+    assert ask(root, countries=["GB"]) == 0
+    assert "[PASSES NOW] Globex: Product Manager" in capsys.readouterr().out
+    entry = entries_of(root)[0]
+    assert (entry["filter"], entry["asked_in"], "asked_for" in entry) == ("passed", "United Kingdom", False)
+
+
+def test_the_filters_that_ruled_jobs_out_are_named(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch, preferences=REGIONS + "blocked_companies: [{name: Acme, reason: No}]\n")
+    published(tmp_path, monkeypatch, lever=[job("Product Manager", "Globex"), job("Product Manager", "Initech"), job("Product Manager", "Acme")])
+    assert main(["find"]) == 0
+    assert "3 more were ruled out by your search filters: 2 by their place (remote_regions), 1 by their company (blocked_companies)." in capsys.readouterr().out
+
+
+def test_jobs_where_the_user_can_work_come_first_and_those_that_dont_say_where_last(tmp_path, monkeypatch, capsys):
+    repo(tmp_path, monkeypatch, preferences="title_keywords: [Product Manager]\nremote_regions: [Pakistan]\n")
+    published(tmp_path, monkeypatch, lever=[
+        job("Product Manager", "Blank", location=None, country_iso=None, posted_at=ago(1)), job("Product Manager", "Remotely", location="Remote", country_iso=None, posted_at=ago(1)),
+        job("Product Manager", "Berliner", posted_at=ago(2)), job("Product Manager", "Karachi", location="Karachi", country_iso="PK", posted_at=None)])
+    assert main(["find"]) == 0
+    out = capsys.readouterr().out
+    assert [line.split()[1].rstrip(":") for line in out.splitlines() if line.startswith("[NEW]")] == ["Karachi", "Berliner", "Blank", "Remotely"]
+    assert "[NEW] Blank: Product Manager (no location given)" in out
+    assert "[NOTE] 1 of these has no date on the list, so it may be older than 30 days." in out
+
+
+def test_a_title_no_open_job_has_says_so(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    published(tmp_path, monkeypatch, lever=[job("Accountant", "Acme")])
+    assert ask(root, titles=["Dragon Tamer"], countries=["GB"]) == 0
+    assert "No open job on the list matches Dragon Tamer there. Try other names for the title, more countries." in capsys.readouterr().out
+
+
+def test_a_request_with_a_part_find_doesnt_take_names_it(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    assert ask(root, titles=["PM"], country="GB") == 1
+    assert "What's wrong: it takes no country." in capsys.readouterr().out
+
+
+def test_one_company_with_many_jobs_doesnt_fill_the_answer(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch)
+    published(tmp_path, monkeypatch, lever=[*(job(f"Engineer {n}", "Globex", n, posted_at=ago(1)) for n in range(5)), job("Engineer", "Acme", posted_at=ago(9))])
+    assert ask(root, titles=["Engineer"]) == 0
+    assert [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith("[NEW]")] == ["Globex:"] * 3 + ["Acme:"] + ["Globex:"] * 2
+
+
+def test_a_blocked_location_in_a_country_asked_for_is_still_ruled_out(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, preferences=REGIONS + "blocked_locations: [Berlin]\n")
+    published(tmp_path, monkeypatch, lever=[job("Product Manager", "Globex"), job("Product Manager", "Acme", location="Bonn")])
+    assert ask(root, countries=["DE"]) == 0
+    assert "ruled out by your search filters: 1 by their place (blocked_locations)" in capsys.readouterr().out
+    assert [e["company"] for e in entries_of(root)] == ["Acme"]
