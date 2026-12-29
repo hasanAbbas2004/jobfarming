@@ -1,0 +1,41 @@
+[
+ {
+  "uuid": "1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+  "name": "Backend Engineer",
+  "department": {
+   "id": "Platform",
+   "label": "Platform"
+  },
+  "url": "https://ats.rippling.com/globex/jobs/1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+  "workLocation": {
+   "label": "Lisbon, Portugal",
+   "id": "Lisbon, Portugal"
+  }
+ },
+ {
+  "uuid": "2c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+  "name": "Designer",
+  "department": {
+   "id": "Platform",
+   "label": "Platform"
+  },
+  "url": "https://ats.rippling.com/globex/jobs/2c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+  "workLocation": {
+   "label": "Porto, Portugal",
+   "id": "Porto, Portugal"
+  }
+ },
+ {
+  "uuid": "1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+  "name": "Backend Engineer",
+  "department": {
+   "id": "Platform",
+   "label": "Platform"
+  },
+  "url": "https://ats.rippling.com/globex/jobs/1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+  "workLocation": {
+   "label": "Remote (Portugal)",
+   "id": "Remote (Portugal)"
+  }
+ }
+]

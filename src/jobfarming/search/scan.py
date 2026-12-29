@@ -990,6 +990,12 @@ def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str
     return tracked, left, already
 
 
+def tracked_boards(root: Path) -> set[str]:
+    """The boards tracked now, each by its link written one way, in lowercase."""
+    return {found[1].link.lower() for c in _read_companies(companies_file(root))[0] or []
+            if isinstance(c, dict) and isinstance(c.get("board"), str) and (found := find_board(c["board"]))}
+
+
 def untracked(link: str) -> str:
     """A link without its tracking parameters (`utm_source`, `gh_src`, `ref=linkedin`), the rest as written: posting_key
     leaves them out already, so the link names the same posting."""

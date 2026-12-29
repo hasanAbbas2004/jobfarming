@@ -19,3 +19,4 @@ Tests go only at these seams, agreed with the user beforehand (the rule itself i
 - #6: `print_pdf(html)` with real Chromium (marked `chromium`; `tests/conftest.py` fakes it everywhere else, and always fakes the download), setup, the health check, and the CLI.
 - Finding jobs (`find`): the CLI only. `jobfarming.search.find.SOURCE` points at a temp folder of small Parquet files, read by the real DuckDB; the network is the only thing left out.
 - Checking several postings (`matches`, `add-jobs`): the CLI, replacing `jobfarming.search.fetch._urlopen` as #8 does.
+- Suggested companies (`companies`, `add-companies`): the CLI, with `jobfarming.search.companies.FILE` pointed at a small list; one test reads the shipped list.

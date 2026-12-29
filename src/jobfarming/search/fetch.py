@@ -19,6 +19,7 @@ from jobfarming.search.job_systems import (
     Closed,
     Gone,
     JobSystem,
+    NoText,
     NotOnBoard,
     Posting,
     Unreadable,
@@ -195,6 +196,8 @@ def _fetch(url: str, opener: Opener | None, now: datetime | None) -> Fetched | C
         if url is None:
             break
         before = data
+    if isinstance(read, NoText):
+        return _Blank(read.reason)
     if isinstance(read, NotOnBoard) and at.page_url:
         if _page_gone(at.page_url, opener):
             return Gone(f"{name} no longer lists this posting, and its page is gone: it was taken down, or the link is wrong.")
@@ -297,8 +300,8 @@ def _ask_board(system: JobSystem, at: BoardAt, offset: int, opener: Opener):
             return BoardFailure(f"{name}'s answer for this board is larger than jobfarming reads at once ({e}). Add its jobs one at a "
                                 "time with add-job instead.")
         return BoardFailure(f"Couldn't reach {name} ({e or type(e).__name__}). Check the internet connection, then run this again.")
-    if status == 404:
-        return BoardFailure(f"{name} has no {system.board_word} called `{at.name}` (HTTP 404). Open the company's careers page, follow it "
+    if status in system.no_board:
+        return BoardFailure(f"{name} has no {system.board_word} called `{at.name}` (HTTP {status}). Open the company's careers page, follow it "
                             "to its list of jobs, and use that link. If it's a board you track, it is gone: stop tracking it with "
                             f"`jobfarming remove-company {at.link}`, or track its new board with `jobfarming add-company <link>`.")
     if status != 200:

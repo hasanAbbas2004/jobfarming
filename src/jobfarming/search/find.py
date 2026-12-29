@@ -18,7 +18,7 @@ from jobfarming.search.scan import PUBLIC_LIST, same_job
 NAME = PUBLIC_LIST
 SOURCE = "https://storage.stapply.ai/jobs/v1/"
 
-# The job systems searched, by their name in the list. The first ten jobfarming also reads by link.
+# The job systems searched, by their name in the list. All but Paylocity and JazzHR jobfarming also reads by link.
 SYSTEMS = {
     "greenhouse": "Greenhouse", "ashby": "Ashby", "lever": "Lever", "recruitee": "Recruitee", "teamtailor": "Teamtailor",
     "workable": "Workable", "smartrecruiters": "SmartRecruiters", "workday": "Workday", "breezy": "Breezy HR", "gem": "Gem",
@@ -83,12 +83,17 @@ def read_request(given, usual_titles: list[str]) -> Wanted:
         raise ValueError("countries are two-letter codes, and remote is true or false")
     if type(days) is not int or not 1 <= days <= MOST_DAYS:
         raise ValueError("days is a whole number")
+    return Wanted(tuple(t.strip() for t in titles), remote, country_codes(countries), days)
+
+
+def country_codes(countries: list[str]) -> tuple[str, ...]:
+    """The codes as the lists write them (GB for UK). FindError, with what to do, for one that is no country's."""
     codes = tuple("GB" if c.strip().upper() == "UK" else c.strip().upper() for c in countries)
     for code in codes:
         if code not in COUNTRIES:
             raise FindError(f"{code} isn't a country's two-letter code. Name each country by its own, such as DE or FR: a region "
                             "such as Europe has none.")
-    return Wanted(tuple(t.strip() for t in titles), remote, codes, days)
+    return codes
 
 
 def find_jobs(wanted: Wanted, today: date, done: Callable[[str, int], None] | None = None) -> tuple[list[Listed], list[str]]:

@@ -61,7 +61,7 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 
 ## Finding and tracking jobs
 
-**Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR and Gem are read through their public APIs (a Breezy HR posting's text from its own page). For other sites Claude reads the page, or asks you to paste it.
+**Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio, Rippling and Pinpoint are read through their public APIs (a Breezy HR posting's text from its own page). For other sites Claude reads the page, or asks you to paste it.
 
 **Your writing rules.** Tell Claude how you want your documents written ("keep the summary to two sentences", "cover letters: three short paragraphs", "never call me a founder") and it saves each rule in `data/profile/preferences.yaml`. Every CV, cover letter and application answer follows them after that. A rule can change wording and what is left out, never the facts.
 
@@ -77,6 +77,8 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 
 **Checking ten at once.** Say "check my best 10 matches". Claude picks the closest matches waiting in your pipeline, saves them, writes a checked fit report for each and gives you one ranked table. Ten is the most at a time, so each still gets a proper read.
 
+**Companies to start with.** Say "suggest companies hiring product managers in the UK". jobfarming comes with a list of companies that hire for office and remote jobs, each with its job board, the kinds of job it lists and the countries it hires in. Pick the ones you like and Claude tracks them, so your next scan reads their boards. The list shows what each company was hiring for when it was built, so some will have nothing for you today.
+
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), or just its name ("find Globex's job board"), and Claude looks for its board on each system. Then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
 - **Postings from anywhere else.** Paste a LinkedIn or Indeed job alert, or a list of links, and the postings go into your pipeline through the same search filters.
@@ -86,7 +88,7 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 - Set `title_keywords` in `preferences.yaml` before your first scan, and the location, title-word and posting-age filters if you can only work from some places. Without them, every open posting on every board passes.
 - A large board can take a minute or more, and a very large one is read only in part, which the scan says: the first 5,000 postings, or the newest 100 on Workday.
 - Workday limits how often it can be asked, so each company there takes about a minute and a half. If it refuses altogether (HTTP 429), try again later or paste the job's text.
-- SmartRecruiters, Workday and Breezy HR boards don't give descriptions, so your years-of-experience limit is checked when you add a job, not during the scan.
+- SmartRecruiters, Workday, Breezy HR, BambooHR and Rippling boards don't give descriptions, so your years-of-experience limit is checked when you add a job, not during the scan.
 - If you change your filters, the next scan checks the postings it already found again, as long as they are still listed.
 - A role one company posts many times (once per country, or again under a new link) is listed once, with its other locations. A posting with the company and role of a job you saved is never new.
 - Tracked companies are in `data/companies.yaml`, and everything found is in `data/pipeline.yaml`, marked passed or skipped with the reason. To overrule a filter for one posting, change its `filter` there: `skipped` without a `reason` (or with your own) rules it out for good, and `passed` with its `reason` left in place keeps it.

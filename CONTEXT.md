@@ -108,6 +108,10 @@ _Avoid_: aggregator, job board site
 One read of every tracked company's board and every tracked job feed, run only when the user asks, that adds the postings not seen before to the pipeline.
 _Avoid_: crawl, search, discovery (the feature, not one run)
 
+**Suggested company**:
+A company on the list shipped with jobfarming, with a board it reads, that the user can choose to track.
+_Avoid_: default company (nothing is tracked until the user picks it)
+
 **Public job list**:
 The files of open jobs Stapply publishes each day, which `find` searches by title. Not a job feed: a scan never reads it.
 

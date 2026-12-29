@@ -1,0 +1,62 @@
+{
+ "data": [
+  {
+   "id": "1",
+   "title": "Backend Engineer",
+   "url": "https://globex.pinpointhq.com/en/postings/1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+   "path": "/en/postings/1c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+   "description": "<div><!--block-->Globex moves parcels.</div>",
+   "key_responsibilities": "<div>Build the platform.</div>",
+   "key_responsibilities_header": "Key Responsibilities",
+   "skills_knowledge_expertise": "<ul><li>5+ years of experience with Python</li></ul>",
+   "skills_knowledge_expertise_header": "Skills",
+   "benefits": "<div>Parcels.</div>",
+   "benefits_header": "Benefits",
+   "compensation": "£60,000",
+   "compensation_visible": true,
+   "deadline_at": "2027-01-31T23:59:00Z",
+   "employment_type_text": "Full Time",
+   "workplace_type_text": "Hybrid",
+   "job": {
+    "department": {
+     "id": "1",
+     "name": "Platform"
+    }
+   },
+   "location": {
+    "city": "Lisbon",
+    "name": "Lisbon",
+    "province": "Lisboa"
+   }
+  },
+  {
+   "id": "1",
+   "title": "Designer",
+   "url": "https://globex.pinpointhq.com/en/postings/2c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+   "path": "/en/postings/2c9f7a52-3b1d-4c77-9a53-0d1f2e3a4b5c",
+   "description": "<div><!--block-->Globex moves parcels.</div>",
+   "key_responsibilities": "<div>Build the platform.</div>",
+   "key_responsibilities_header": "Key Responsibilities",
+   "skills_knowledge_expertise": "<ul><li>5+ years of experience with Python</li></ul>",
+   "skills_knowledge_expertise_header": "Skills",
+   "benefits": "<div>Parcels.</div>",
+   "benefits_header": "Benefits",
+   "compensation": "£60,000",
+   "compensation_visible": false,
+   "deadline_at": null,
+   "employment_type_text": "Full Time",
+   "workplace_type_text": "Hybrid",
+   "job": {
+    "department": {
+     "id": "1",
+     "name": "Platform"
+    }
+   },
+   "location": {
+    "city": "Porto",
+    "name": "Porto",
+    "province": "Lisboa"
+   }
+  }
+ ]
+}
