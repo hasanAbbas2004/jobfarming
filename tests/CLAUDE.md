@@ -17,3 +17,4 @@ Tests go only at these seams, agreed with the user beforehand (the rule itself i
 - #13 (chosen by analogy with #12): `check_mock(document, profile)`, `render_mock`, and the CLI (`mock`).
 - #14: `tests/test_prompts.py` reads the skill's files and fails if a prompt that reads job text loses its untrusted-data rule.
 - #6: `print_pdf(html)` with real Chromium (marked `chromium`; `tests/conftest.py` fakes it everywhere else, and always fakes the download), setup, the health check, and the CLI.
+- Finding jobs (`find`): the CLI only. `jobfarming.search.find.SOURCE` points at a temp folder of small Parquet files, read by the real DuckDB; the network is the only thing left out.

@@ -73,6 +73,8 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 
 **Is it still open?** Ask "is the Globex job still open?". It says closed only when the job system says so for certain. Otherwise the answer is unknown, which is common for a Lever or SmartRecruiters job that was taken down, and for a Teamtailor job when the company shows its jobs on its own domain. A Breezy HR job also reads as closed if the company changes its Breezy address, since Breezy answers both the same way: open its link to be sure.
 
+**Finding jobs from day one.** Say "find me remote product manager jobs", with no company tracked. jobfarming searches a public list of open jobs, published every day by [Stapply](https://github.com/kalil0321/ats-scrapers), from 16 job systems, and adds the newest 50 that pass your search filters to your pipeline. Ask again for the next 50. It takes a minute or two. Many jobs there say only "Remote" and turn out to be open to one country: the posting says so once you add it.
+
 **Scanning companies.** Give the link of a company's job board on one of those systems ("track Globex: https://jobs.lever.co/globex"), or just its name ("find Globex's job board"), and Claude looks for its board on each system. Then say "scan for jobs" whenever you like. Claude lists the best new matches and adds the ones you pick.
 
 - **Postings from anywhere else.** Paste a LinkedIn or Indeed job alert, or a list of links, and the postings go into your pipeline through the same search filters.
@@ -116,6 +118,7 @@ Type `/jobfarming doctor` (or ask "is jobfarming working?") at any time, for exa
 - Your profile leaves only through your own Claude Code session: what Claude reads to do a task goes to Anthropic, under your account's terms. jobfarming has no server, no account and no tracking, and makes no AI calls of its own.
 - When you add a job by link, or check whether it is still open, the job system it is on is asked for that posting and receives nothing about you. For a link on any other site, or when the job system can't give the posting, Claude fetches the page.
 - Tracking a company or scanning asks its job system for its open jobs, and sends nothing about you or what you are looking for.
+- Finding jobs downloads parts of Stapply's public job files. The search runs on your machine, so your titles and filters aren't sent. The first search also downloads a small add-on for DuckDB, which reads those files.
 - Getting ready downloads the Python packages and Chromium. PDFs are printed on your machine, offline.
 
 **Nothing is sent for you.** jobfarming never submits an application, fills in a form or sends a message. You read what it wrote and deliver it yourself.

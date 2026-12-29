@@ -59,6 +59,9 @@ class ScanError(Exception):
 ENTRY_FIX = "Write each company with its name and board link, like `- {name: Acme, board: https://jobs.lever.co/acme}`."
 
 
+PUBLIC_LIST = "Stapply"  # `via` of a posting `find` added: its link is its company's own board's, and its title was asked for
+
+
 @dataclass(frozen=True)
 class Found:
     """A posting in the pipeline, and whether it passed the search filters."""
@@ -69,7 +72,7 @@ class Found:
     found: str
     filter: str  # passed or skipped
     reason: str | None = None  # why it was skipped
-    via: str | None = None  # the job feed it was found on: its location is the feed's, often broader than the employer's
+    via: str | None = None  # the job feed it was found on: its location is the feed's, often broader than the employer's; or PUBLIC_LIST
 
 
 @dataclass
@@ -416,7 +419,7 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
         else:
             location = entry.get("location") if isinstance(entry.get("location"), str) else None
             hits = passes_filters({"company": company, "role": role, "description": "", "location": location}, preferences, today)[1]
-            now = [pair for hit in hits for pair in reasons_in(hit.reason) or []]
+            now = [pair for hit in _ruling_out(hits, entry) for pair in reasons_in(hit.reason) or []]
             now += [(key, kept) for key, text in old if key in _TEXT_ONLY and _TEXT_ONLY[key](preferences)
                     and (kept := _restated(key, text, preferences, _days_since(entry.get("found"), today or date.today())))]
             days = _days_since(entry.get("found"), today or date.today())
@@ -442,6 +445,18 @@ def _recheck_the_rest(entries: list, touched: set[int], preferences, saved: set[
     return changed
 
 
+def _ruling_out(hits: list, entry) -> list:
+    """The filter hits that skip an entry: all, but for one `find` added, whose title the user asked for, not its title."""
+    asked_for = entry is not None and entry.get("via") == PUBLIC_LIST
+    return [hit for hit in hits if not (asked_for and hit.preference == "title_keywords")]
+
+
+def _on_a_feed(entry) -> bool:
+    """Whether a scan reads an entry on the job feed it was found `via`. Any other `via` (the public job list, a LinkedIn
+    alert) says only how it was found: a scan reads it on its company's board."""
+    return any(feed.name == str(entry.get("via")) for feed in FEEDS.values())
+
+
 def _days_since(found, today: date) -> int | None:
     """Days from the day an entry was found, saved as a date or as text, to today; None when it isn't a date."""
     try:
@@ -453,7 +468,7 @@ def _days_since(found, today: date) -> int | None:
 
 def _source(entry) -> str | None:
     """Where a scan reads an entry: its feed's name, else its board's link (lowercase); None for neither."""
-    if entry.get("via"):
+    if _on_a_feed(entry):
         return str(entry["via"])
     found = find_board(entry["url"]) if isinstance(entry.get("url"), str) else None
     return found[1].link.lower() if found else None
@@ -577,12 +592,12 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
     added_now: dict[int, int] = {}  # each entry this scan added, by id: its place in report.added
     left_for_saved: set = set()  # roles left out for a saved job's, by company and role: one on a feed and a board counts once
 
-    def checked(posting, company_name: str, found: str, via: str | None) -> Found:
+    def checked(posting, company_name: str, found: str, via: str | None, known=None) -> Found:
         """The posting as the pipeline lists it, checked with the search filters as they are now."""
         job = {"company": company_name, "role": posting.role, "description": posting.description, "location": posting.location,
                "posted": posting.posted}
         hits = passes_filters(job, preferences, today)[1]  # in a scan, every hit is skipped: a title without the keywords too
-        result, reason = filter_result(hits)
+        result, reason = filter_result(_ruling_out(hits, known))
         if len(posting.role) > TITLE_CHARACTERS:
             result, reason = "skipped", " ".join(filter(None, [SCAN_REASONS["long_title"], reason]))
         return Found(posting.url, company_name, posting.role, posting.location, found, result, reason, via)
@@ -601,7 +616,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             return False
         if listed is not None and via:
             return False  # a feed's posting already in the pipeline, from a board or another feed
-        if listed is not None and listed.get("via"):  # found on a feed first: the company's own board has the better link
+        if listed is not None and listed.get("via") not in (None, "", PUBLIC_LIST):  # found on a feed first: the company's own board has the better link
             earlier.pop(_key(listed.get("url")), None)  # the feed's copy, read later in this scan, has no say
             by_scan = _filtered_by_scan(listed)
             _adopt_board_link(listed, posting)
@@ -623,7 +638,7 @@ def scan(root: Path, opener: Opener | None = None, wait: Callable[[float], None]
             # Skipped where it was first found, it passes here: its own entry, so it is reported, and the role's from now on.
         seen.add(key)
         company_name = str(known.get("company") or company_name) if known else company_name  # another board may list it too
-        entry = entry or checked(posting, company_name, str(known.get("found")) if known else found_on, via)
+        entry = entry or checked(posting, company_name, str(known.get("found")) if known else found_on, via, known)
         if known:
             touched.add(id(known))
             was = known["filter"]
@@ -757,7 +772,7 @@ def _close_taken_down(pipe: Pipeline, listings: list[Listing], today: date) -> t
     for entry in entries:
         if not isinstance(entry, CommentedMap) or not isinstance(entry.get("url"), str):
             continue
-        if entry.get("via"):
+        if _on_a_feed(entry):
             board, name = feeds.get(str(entry["via"])), same_job(entry.get("company"), entry.get("role"))
         else:
             found = find_board(entry["url"])
@@ -1012,6 +1027,15 @@ def add_to_pipeline(root: Path, postings: list[Found], as_scan: bool = False) ->
     if added:
         _write_pipeline(path, pipe)
     return added
+
+
+def not_in_pipeline(root: Path, postings: list[Found]) -> list[Found]:
+    """The postings that are new to the user: neither the link nor the company and role is in the pipeline, saved as a job, or
+    (the link) in data/seen.txt."""
+    entries = [e for e in _load_pipeline(pipeline_file(root)).entries if isinstance(e, dict)]
+    links = {posting_key(link) for link in [*(e.get("url") for e in entries), *saved_links(root), *_seen_links(root)]}
+    roles = {same_job(e.get("company"), e.get("role")) for e in entries} | {same_job(s["company"], s["role"]) for s in saved_states(root)}
+    return [p for p in postings if posting_key(p.url) not in links and (same_job(p.company, p.role) or p.url) not in roles]
 
 
 def _same_board(saved, board_link: str) -> bool:

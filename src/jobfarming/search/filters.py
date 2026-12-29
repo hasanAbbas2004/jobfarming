@@ -571,6 +571,16 @@ def _named(terms: list[str], text: str) -> str | None:
     return None
 
 
+def names_place(place: str, text: str) -> bool:
+    """Whether the text names the place, by this name or another of its area ("UK" names the United Kingdom)."""
+    return _named([place], text) is not None
+
+
+def places_in(text: str) -> int:
+    """How many places a location names: two in "Berlin; Paris", none in "Any Location / Remote"."""
+    return sum(_names_a_place(piece) for piece in _PLACES.split(text))
+
+
 def _counts(term: str, text: str, match: re.Match) -> bool:
     if " ".join(term.casefold().split()) not in _ANYWHERE:
         return True

@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from ruamel.yaml import YAML
 
 PLUGIN = Path(__file__).parents[1]
 SKILL = PLUGIN / "skills" / "jobfarming"
@@ -22,6 +23,13 @@ def test_the_skill_lists_every_prompt_and_no_other():
 
     assert named == {p.name for p in PROMPTS}
 
+
+
+def test_the_skills_header_is_yaml_claude_code_can_read():
+    header = YAML(typ="safe").load((SKILL / "SKILL.md").read_text(encoding="utf-8").split("---\n")[1])
+
+    assert header["name"] == "jobfarming" and "find me remote product manager jobs" in header["description"]
+    assert header["allowed-tools"].startswith("Bash(uv run")
 
 
 def test_the_plugin_manifest_names_jobfarming_and_its_marketplace_lists_it():

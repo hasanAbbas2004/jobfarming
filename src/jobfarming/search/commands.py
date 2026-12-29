@@ -184,6 +184,68 @@ def _add_postings(root: Path, file: str) -> int:
     return 0
 
 
+FIND_EXAMPLE = '{"titles": ["Product Manager"], "remote": true, "countries": ["GB"], "days": 30}'
+ADDED_AT_ONCE = 50  # a common title matches thousands: the newest are added, and the next ones the next time
+
+
+def _find(root: Path, file: str | None) -> int:
+    """Jobs from the public list, at companies not tracked too: the newest that pass the search filters join the pipeline."""
+    from datetime import date
+
+    from jobfarming.output import parse_json, user_path
+    from jobfarming.search import add_to_pipeline
+    from jobfarming.search.find import MOST_DAYS, NAME, SYSTEMS, FindError, find_jobs, one_per_role, read_request
+    from jobfarming.search.scan import Found, not_in_pipeline
+
+    path = user_path(root, file) if file is not None else None
+    try:
+        given = parse_json(path.read_bytes().decode("utf-8-sig")) if path else {}
+        preferences = load_profile(root).preferences
+        wanted = read_request(given, preferences.title_keywords if preferences else [])
+    except OSError as e:
+        return fail(cant("read", e, path))
+    except (ProfileInvalid, FindError) as e:
+        return fail(f"[FAIL] {e}")
+    except ValueError:
+        return fail(f"[FAIL] The request should be a JSON object like {FIND_EXAMPLE}, each part optional (countries as two-letter "
+                    f"codes, days from 1 to {MOST_DAYS}): fix {path}.")
+    if not wanted.titles:
+        return fail(f"[FAIL] Say which job titles to look for, in the request ({FIND_EXAMPLE}) or as title_keywords in preferences.yaml.")
+    print(f"Searching open jobs on {len(SYSTEMS)} job systems for {', '.join(wanted.titles)}. This takes a minute or two...", flush=True)
+    today = date.today()
+    try:
+        jobs, unread = find_jobs(wanted, today, lambda system, n: print(f"  {system}: {plural(n, 'match', 'matches')}", flush=True))
+    except FindError as e:
+        return fail(f"[FAIL] {e}")
+    passed = []  # each posting is checked on its own, so the link kept for a role is one the filters let through
+    for job in jobs:
+        hits = passes_filters({"company": job.company, "role": job.role, "location": job.location, "description": "",
+                               "posted": job.posted}, preferences, today)[1]
+        if all("titles" in given and hit.preference == "title_keywords" for hit in hits):  # titles asked for win over the usual ones
+            passed.append(job)
+    passed = one_per_role(passed)
+    try:
+        new = not_in_pipeline(root, [Found(job.url, job.company, job.role, job.location, today.isoformat(), "passed", via=NAME)
+                                     for job in passed])
+        added = add_to_pipeline(root, new[:ADDED_AT_ONCE], as_scan=True)
+    except ScanError as e:
+        return fail(f"[FAIL] {e}")
+    except OSError as e:
+        return fail(cant("write", e, root / "data" / "pipeline.yaml"))
+    for found in added:
+        print(f"[NEW] {found.company}: {found.role}" + (f" ({found.location})" if found.location else "") + f" {found.url}")
+    if not added:
+        print("No jobs found that aren't in your pipeline already.")
+    ruled_out, left = len(one_per_role(jobs)) - len(passed), len(new) - len(added)
+    if ruled_out:
+        print(f"{ruled_out} more {verb(ruled_out, 'was', 'were')} ruled out by your search filters.")
+    if left:
+        print(f"{left} more {verb(left, 'matches', 'match')}: run find again to add the next ones.")
+    for system in unread:
+        print(f"[NOTE] {system} couldn't be searched this time, so its jobs are missing. Run find again later.")
+    return 0
+
+
 def _sponsor(root: Path, company: str | None, company_file: str | None = None) -> int:
     from jobfarming.search.sponsors import SponsorError, find_sponsor
 
@@ -283,6 +345,7 @@ COMMANDS = {
     "form": lambda root, args: _form(root, args.job),
     "sponsor": lambda root, args: _sponsor(root, args.company, args.company_file),
     "add-postings": lambda root, args: _add_postings(root, args.file),
+    "find": lambda root, args: _find(root, args.file),
     "filters": lambda root, args: _filters(root, args.job),
     "add-company": lambda root, args: _add_company(root, args.link, args.name),
     "remove-company": lambda root, args: _remove_company(root, args.company),

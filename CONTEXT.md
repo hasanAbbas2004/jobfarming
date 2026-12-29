@@ -108,6 +108,9 @@ _Avoid_: aggregator, job board site
 One read of every tracked company's board and every tracked job feed, run only when the user asks, that adds the postings not seen before to the pipeline.
 _Avoid_: crawl, search, discovery (the feature, not one run)
 
+**Public job list**:
+The files of open jobs Stapply publishes each day, which `find` searches by title. Not a job feed: a scan never reads it.
+
 **Pipeline**:
 The postings that scans have found, each marked passed or skipped by the search filters, from which the user picks the ones to add as jobs.
 _Avoid_: shortlist, queue, inbox
