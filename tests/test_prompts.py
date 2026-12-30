@@ -43,7 +43,7 @@ def test_the_plugin_manifest_names_jobfarming_and_its_marketplace_lists_it():
 
 def test_nothing_tells_anyone_to_type_a_command_and_there_is_no_command_to_type():
     pyproject = (PLUGIN / "pyproject.toml").read_text(encoding="utf-8")
-    texts = [SKILL / "SKILL.md", *PROMPTS, PLUGIN / "README.md", *(PLUGIN / "src").rglob("*.py"), *(PLUGIN / "src").rglob("*.md")]
+    texts = [SKILL / "SKILL.md", *PROMPTS, PLUGIN / "README.md", PLUGIN / "docs" / "guide.md", *(PLUGIN / "src").rglob("*.py"), *(PLUGIN / "src").rglob("*.md")]
 
     assert "[project.scripts]" not in pyproject
     assert [str(f) for f in texts if "uv run jobfarming" in f.read_text(encoding="utf-8")] == []
