@@ -6,27 +6,27 @@ import pytest
 from jobfarming.profile import ProfileInvalid, add_bullet, add_entry, add_never_use, add_writing_rule, load_profile, validate
 
 EXPERIENCE = """\
-- id: saynt
-  organization: Saynt AI
+- id: wonka
+  organization: Wonka Labs
   location: Karachi, Pakistan (remote)
   start: 2024-03
   end: present
   titles: [Co-Founder, Product Manager, AI Engineer]
   bullets:
-    - id: saynt-signup
+    - id: wonka-signup
       text: Cut onboarding time 40% by redesigning signup
 """
 
 SKILLS = """\
 - id: python
   name: Python
-  proof: [saynt-signup]
+  proof: [wonka-signup]
 """
 
 STORIES = """\
 - id: signup-redesign
   kind: story
-  role: saynt
+  role: wonka
   title: Redesigning signup
   situation: New users dropped off during a long signup.
   action: Cut the form to three fields and moved the rest after first use.
@@ -51,9 +51,9 @@ def test_valid_profile_loads_and_any_entry_is_found_by_id(tmp_path):
 
     profile = load_profile(tmp_path)
 
-    assert profile.get("saynt").organization == "Saynt AI"
-    assert profile.get("saynt-signup").text == "Cut onboarding time 40% by redesigning signup"
-    assert profile.get("signup-redesign").role == "saynt"
+    assert profile.get("wonka").organization == "Wonka Labs"
+    assert profile.get("wonka-signup").text == "Cut onboarding time 40% by redesigning signup"
+    assert profile.get("signup-redesign").role == "wonka"
 
 
 def test_valid_profile_has_no_problems(tmp_path):
@@ -74,21 +74,21 @@ def test_yaml_syntax_error_names_the_file(tmp_path):
 
 def test_missing_required_field_names_file_entry_and_field(tmp_path):
     valid_profile(tmp_path)
-    write_profile(tmp_path, experience=EXPERIENCE.replace("  organization: Saynt AI\n", ""))
+    write_profile(tmp_path, experience=EXPERIENCE.replace("  organization: Wonka Labs\n", ""))
 
     problems = validate(tmp_path)
 
-    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "wonka")]
     assert "organization" in problems[0].message
 
 
 def test_duplicate_id_is_reported_with_both_places(tmp_path):
     valid_profile(tmp_path)
-    write_profile(tmp_path, skills=SKILLS + "- id: saynt-signup\n  name: Product design\n")
+    write_profile(tmp_path, skills=SKILLS + "- id: wonka-signup\n  name: Product design\n")
 
     problems = validate(tmp_path)
 
-    assert [(p.file, p.entry) for p in problems] == [("skills.yaml", "saynt-signup")]
+    assert [(p.file, p.entry) for p in problems] == [("skills.yaml", "wonka-signup")]
     assert "experience.yaml" in problems[0].message
 
 
@@ -96,8 +96,8 @@ def test_proof_and_role_pointing_to_unknown_ids_are_reported(tmp_path):
     valid_profile(tmp_path)
     write_profile(
         tmp_path,
-        skills=SKILLS.replace("[saynt-signup]", "[saynt-signup, no-such-bullet]"),
-        stories=STORIES.replace("role: saynt", "role: no-such-role"),
+        skills=SKILLS.replace("[wonka-signup]", "[wonka-signup, no-such-bullet]"),
+        stories=STORIES.replace("role: wonka", "role: no-such-role"),
     )
 
     problems = validate(tmp_path)
@@ -118,7 +118,7 @@ def test_bad_dates_are_reported_in_plain_words(tmp_path):
 
     assert len(problems) == 2
     for p in problems:
-        assert (p.file, p.entry) == ("experience.yaml", "saynt")
+        assert (p.file, p.entry) == ("experience.yaml", "wonka")
         assert "YYYY-MM" in p.message
 
 
@@ -126,7 +126,7 @@ def test_added_entry_is_saved_and_existing_entries_and_comments_survive(tmp_path
     valid_profile(tmp_path)
     folder = write_profile(tmp_path, skills="# Skills I want recruiters to see\n" + SKILLS)
 
-    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL", "proof": ["saynt-signup"]})
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL", "proof": ["wonka-signup"]})
 
     profile = load_profile(tmp_path)
     assert profile.get("sql").name == "SQL"
@@ -237,7 +237,7 @@ def test_end_date_before_start_date_is_reported(tmp_path):
 
     problems = validate(tmp_path)
 
-    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "wonka")]
     assert "2023-11" in problems[0].message and "2024-03" in problems[0].message
 
 
@@ -247,7 +247,7 @@ def test_start_date_in_the_future_is_reported(tmp_path):
 
     problems = validate(tmp_path, today=date(2026, 12, 8))
 
-    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "wonka")]
     assert "future" in problems[0].message
 
 
@@ -256,8 +256,8 @@ def test_dates_can_be_just_a_year_when_the_month_is_unknown(tmp_path):
     write_profile(
         tmp_path,
         education="""\
-        - id: giki
-          institution: GIKI
+        - id: riverside
+          institution: Riverside University
           degree: BSc Computer Science
           start: 2022
           end: 2026
@@ -278,10 +278,10 @@ def test_role_can_have_a_url(tmp_path):
     valid_profile(tmp_path)
     write_profile(
         tmp_path,
-        experience=EXPERIENCE.replace("  location:", "  url: https://saynt.org\n  location:"),
+        experience=EXPERIENCE.replace("  location:", "  url: https://wonka.example\n  location:"),
     )
 
-    assert load_profile(tmp_path).get("saynt").url == "https://saynt.org"
+    assert load_profile(tmp_path).get("wonka").url == "https://wonka.example"
 
 
 def test_education_can_have_a_location(tmp_path):
@@ -289,14 +289,14 @@ def test_education_can_have_a_location(tmp_path):
     write_profile(
         tmp_path,
         education="""\
-        - id: giki
-          institution: GIKI
-          location: Topi, KPK, Pakistan
+        - id: riverside
+          institution: Riverside University
+          location: Leeds, Yorkshire, UK
           degree: BSc Computer Science
         """,
     )
 
-    assert load_profile(tmp_path).get("giki").location == "Topi, KPK, Pakistan"
+    assert load_profile(tmp_path).get("riverside").location == "Leeds, Yorkshire, UK"
 
 
 def test_upcoming_education_can_start_in_the_future(tmp_path):
@@ -305,7 +305,7 @@ def test_upcoming_education_can_start_in_the_future(tmp_path):
         tmp_path,
         education="""\
         - id: msc
-          institution: GIKI
+          institution: Riverside University
           degree: MSc Computer Science
           start: 2027-09
         """,
@@ -320,18 +320,18 @@ def test_a_number_that_is_not_written_as_a_plain_year_is_not_a_date(tmp_path):
 
     problems = validate(tmp_path)
 
-    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "saynt")]
+    assert [(p.file, p.entry) for p in problems] == [("experience.yaml", "wonka")]
     assert "YYYY" in problems[0].message
 
 
 def test_an_added_entry_matches_a_file_written_one_entry_per_line(tmp_path):
     valid_profile(tmp_path)
-    folder = write_profile(tmp_path, skills="- {id: python, name: Python, proof: [saynt-signup]}\n")
+    folder = write_profile(tmp_path, skills="- {id: python, name: Python, proof: [wonka-signup]}\n")
 
-    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL", "proof": ["saynt-signup"]})
+    add_entry(tmp_path, "skills", {"id": "sql", "name": "SQL", "proof": ["wonka-signup"]})
 
     assert (folder / "skills.yaml").read_text(encoding="utf-8") == (
-        "- {id: python, name: Python, proof: [saynt-signup]}\n- {id: sql, name: SQL, proof: [saynt-signup]}\n"
+        "- {id: python, name: Python, proof: [wonka-signup]}\n- {id: sql, name: SQL, proof: [wonka-signup]}\n"
     )
 
 
@@ -445,36 +445,36 @@ def test_a_wrong_search_filter_says_how_to_write_it(tmp_path, preferences, messa
     assert problems[0].message.endswith(message)
 
 
-NEW_BULLET = {"id": "saynt-cost", "text": "Cut hosting cost 30%: moved to one region"}
+NEW_BULLET = {"id": "wonka-cost", "text": "Cut hosting cost 30%: moved to one region"}
 
 
 def test_a_bullet_is_added_after_the_last_one_of_its_role_and_nothing_else_changes(tmp_path):
     later = "\n# An older role\n- id: acme\n  organization: Acme\n  start: 2020\n  end: 2023  # a guess\n  titles: [Analyst]\n"
     folder = write_profile(tmp_path, experience=EXPERIENCE + later)
 
-    add_bullet(tmp_path, "saynt", NEW_BULLET)
+    add_bullet(tmp_path, "wonka", NEW_BULLET)
 
     assert (folder / "experience.yaml").read_text(encoding="utf-8") == (
-        EXPERIENCE + "    - id: saynt-cost\n      text: 'Cut hosting cost 30%: moved to one region'\n" + later)
-    assert [b.id for b in load_profile(tmp_path).get("saynt").bullets] == ["saynt-signup", "saynt-cost"]
+        EXPERIENCE + "    - id: wonka-cost\n      text: 'Cut hosting cost 30%: moved to one region'\n" + later)
+    assert [b.id for b in load_profile(tmp_path).get("wonka").bullets] == ["wonka-signup", "wonka-cost"]
 
 
-HEAD = "organization: Saynt AI\n  start: 2024-03\n  end: present\n  titles: [Founder]\n"
-OLD = "{id: saynt-signup, text: Cut signup}"
+HEAD = "organization: Wonka Labs\n  start: 2024-03\n  end: present\n  titles: [Founder]\n"
+OLD = "{id: wonka-signup, text: Cut signup}"
 
 
 @pytest.mark.parametrize("entry, had", [
-    (f"- id: saynt\n  {HEAD}", 0),
-    (f"- id: saynt\n  {HEAD}".rstrip("\n"), 0),  # no line break at the end of the file
-    (f"- id: saynt\n  bullets: []  # none yet\n  {HEAD}", 0),
-    (f"- id: saynt\n  {HEAD}  url:\n\n# the end\n", 0),
-    (f"- id: saynt\n  {HEAD}  bullets:\n  - {OLD}  # kept\n", 1),
-    (f"- id: saynt\n  {HEAD}  bullets: [{OLD}]\n", 1),
-    (f"- id: saynt\n  bullets:\n    - id: saynt-signup\n      text: |\n        Cut signup\n        a lot\n\n  {HEAD}", 1),
-    (f"- id: saynt\n  bullets:\n    - id: saynt-signup\n      text: Cut signup\n        a lot   # why\n    # more to come\n  {HEAD}", 1),
-    ("- {id: saynt, organization: Saynt AI, start: 2024-03, end: present, titles: [Founder]}\n", 0),
-    ("- {id: saynt, organization: Saynt AI, start: 2024-03, end: present, titles: [Founder], bullets: []}\n", 0),
-    (f"- {{id: saynt, organization: Saynt AI, start: 2024-03, end: present, titles: [Founder], bullets: [{OLD}]}}\n", 1),
+    (f"- id: wonka\n  {HEAD}", 0),
+    (f"- id: wonka\n  {HEAD}".rstrip("\n"), 0),  # no line break at the end of the file
+    (f"- id: wonka\n  bullets: []  # none yet\n  {HEAD}", 0),
+    (f"- id: wonka\n  {HEAD}  url:\n\n# the end\n", 0),
+    (f"- id: wonka\n  {HEAD}  bullets:\n  - {OLD}  # kept\n", 1),
+    (f"- id: wonka\n  {HEAD}  bullets: [{OLD}]\n", 1),
+    (f"- id: wonka\n  bullets:\n    - id: wonka-signup\n      text: |\n        Cut signup\n        a lot\n\n  {HEAD}", 1),
+    (f"- id: wonka\n  bullets:\n    - id: wonka-signup\n      text: Cut signup\n        a lot   # why\n    # more to come\n  {HEAD}", 1),
+    ("- {id: wonka, organization: Wonka Labs, start: 2024-03, end: present, titles: [Founder]}\n", 0),
+    ("- {id: wonka, organization: Wonka Labs, start: 2024-03, end: present, titles: [Founder], bullets: []}\n", 0),
+    (f"- {{id: wonka, organization: Wonka Labs, start: 2024-03, end: present, titles: [Founder], bullets: [{OLD}]}}\n", 1),
 ])
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 def test_a_bullet_can_be_added_however_the_role_is_written(tmp_path, entry, had, newline):
@@ -483,9 +483,9 @@ def test_a_bullet_can_be_added_however_the_role_is_written(tmp_path, entry, had,
     path.write_bytes(("# My roles\n" + entry).replace("\n", newline).encode("utf-8"))
     comments = path.read_text(encoding="utf-8").count("#")
 
-    add_bullet(tmp_path, "saynt", NEW_BULLET)
+    add_bullet(tmp_path, "wonka", NEW_BULLET)
 
-    bullets = load_profile(tmp_path).get("saynt").bullets
+    bullets = load_profile(tmp_path).get("wonka").bullets
     assert len(bullets) == had + 1 and bullets[-1].model_dump() == NEW_BULLET
     after = path.read_bytes().decode("utf-8")
     assert after.count("#") == comments
@@ -496,7 +496,7 @@ def test_a_bullet_that_would_break_the_profile_is_refused_and_nothing_changes(tm
     folder = valid_profile(tmp_path)
 
     with pytest.raises(ProfileInvalid) as err:
-        add_bullet(tmp_path, "saynt", {"id": "python", "text": "Used Python"})
+        add_bullet(tmp_path, "wonka", {"id": "python", "text": "Used Python"})
 
     assert "already used" in err.value.problems[0].message
     assert (folder / "experience.yaml").read_text(encoding="utf-8") == EXPERIENCE
@@ -505,20 +505,20 @@ def test_a_bullet_that_would_break_the_profile_is_refused_and_nothing_changes(tm
 def test_a_bullet_for_an_entry_that_cannot_hold_one_names_those_that_can(tmp_path):
     valid_profile(tmp_path)
 
-    for entry_id in ("nobody", "python", "saynt-signup"):
-        with pytest.raises(ValueError, match="saynt"):
+    for entry_id in ("nobody", "python", "wonka-signup"):
+        with pytest.raises(ValueError, match="wonka"):
             add_bullet(tmp_path, entry_id, NEW_BULLET)
 
 
 @pytest.mark.parametrize("experience, entry", [
-    ("- id: saynt\n  titles: [Founder\n", None),  # the file can't be read
-    (EXPERIENCE.split("  bullets:")[0] + "  bullets:\n", "saynt"),  # the role itself has a problem
+    ("- id: wonka\n  titles: [Founder\n", None),  # the file can't be read
+    (EXPERIENCE.split("  bullets:")[0] + "  bullets:\n", "wonka"),  # the role itself has a problem
 ])
 def test_a_bullet_is_not_added_to_a_broken_role_and_the_problem_is_named(tmp_path, experience, entry):
     folder = write_profile(tmp_path, experience=experience)
 
     with pytest.raises(ProfileInvalid) as err:
-        add_bullet(tmp_path, "saynt", NEW_BULLET)
+        add_bullet(tmp_path, "wonka", NEW_BULLET)
 
     assert [(p.file, p.entry) for p in err.value.problems] == [("experience.yaml", entry)]
     assert (folder / "experience.yaml").read_text(encoding="utf-8") == experience
@@ -528,16 +528,16 @@ def test_a_bullet_for_a_role_whose_other_bullet_is_broken_names_that_bullet(tmp_
     write_profile(tmp_path, experience=EXPERIENCE.replace("text: Cut", "txt: Cut"))
 
     with pytest.raises(ProfileInvalid) as err:
-        add_bullet(tmp_path, "saynt", NEW_BULLET)
+        add_bullet(tmp_path, "wonka", NEW_BULLET)
 
-    assert {p.entry for p in err.value.problems} == {"saynt-signup"}
+    assert {p.entry for p in err.value.problems} == {"wonka-signup"}
 
 
 @pytest.mark.parametrize("stray", ["-\n", "- oops\n", "- [a, b]\n"])
 def test_a_bullet_can_be_added_beside_a_stray_line(tmp_path, stray):
     folder = write_profile(tmp_path, experience=stray + EXPERIENCE)
 
-    add_bullet(tmp_path, "saynt", NEW_BULLET)
+    add_bullet(tmp_path, "wonka", NEW_BULLET)
 
     assert (folder / "experience.yaml").read_text(encoding="utf-8").startswith(stray + EXPERIENCE)
 
@@ -568,7 +568,7 @@ def test_an_entry_that_cannot_be_added_to_a_valid_file_says_to_add_it_by_hand(tm
 
 
 @pytest.mark.parametrize("add", [
-    lambda root: add_bullet(root, "saynt", {"id": "saynt-x"}),
+    lambda root: add_bullet(root, "wonka", {"id": "wonka-x"}),
     lambda root: add_entry(root, "experience", {"id": "acme"}),
 ])
 def test_a_refused_entry_is_never_written_even_for_a_moment(tmp_path, monkeypatch, add):
@@ -628,13 +628,13 @@ def test_the_first_entry_makes_the_profile_folder(tmp_path):
 
 def test_a_bullet_that_would_change_the_text_of_another_is_refused(tmp_path):
     # Without a final line break, anything put after the block text adds one to it.
-    text = f"- id: saynt\n  {HEAD}  bullets:\n    - id: saynt-signup\n      text: |\n        Cut signup"
+    text = f"- id: wonka\n  {HEAD}  bullets:\n    - id: wonka-signup\n      text: |\n        Cut signup"
     path = profile_file(tmp_path, "experience", text)
 
     with pytest.raises(ProfileInvalid) as err:
-        add_bullet(tmp_path, "saynt", NEW_BULLET)
+        add_bullet(tmp_path, "wonka", NEW_BULLET)
 
-    assert err.value.problems[0].entry == "saynt" and "by hand" in err.value.problems[0].message
+    assert err.value.problems[0].entry == "wonka" and "by hand" in err.value.problems[0].message
     assert path.read_bytes().decode() == text
 
 
@@ -646,39 +646,39 @@ def test_a_bullet_is_added_to_a_project_or_education_entry(tmp_path, section, en
     path = profile_file(tmp_path, section, entry)
 
     assert add_bullet(tmp_path, entry_id, NEW_BULLET) == section
-    assert path.read_bytes().decode() == entry + "  bullets:\n    - id: saynt-cost\n      text: 'Cut hosting cost 30%: moved to one region'\n"
+    assert path.read_bytes().decode() == entry + "  bullets:\n    - id: wonka-cost\n      text: 'Cut hosting cost 30%: moved to one region'\n"
 
 
 def test_a_bullet_after_one_line_bullets_is_one_line_too(tmp_path):
-    path = profile_file(tmp_path, "experience", f"- id: saynt\n  {HEAD}  bullets:\n    - {OLD}\n")
+    path = profile_file(tmp_path, "experience", f"- id: wonka\n  {HEAD}  bullets:\n    - {OLD}\n")
 
-    add_bullet(tmp_path, "saynt", {"id": "saynt-cost", "text": "Cut cost 30%"})
+    add_bullet(tmp_path, "wonka", {"id": "wonka-cost", "text": "Cut cost 30%"})
 
-    assert path.read_bytes().decode().endswith(f"    - {OLD}\n    - {{id: saynt-cost, text: Cut cost 30%}}\n")
+    assert path.read_bytes().decode().endswith(f"    - {OLD}\n    - {{id: wonka-cost, text: Cut cost 30%}}\n")
 
 
 def test_a_bullet_after_an_empty_last_field_goes_before_the_comments_that_follow(tmp_path):
-    path = profile_file(tmp_path, "experience", f"- id: saynt\n  {HEAD}  url:\n\n# the end\n")
+    path = profile_file(tmp_path, "experience", f"- id: wonka\n  {HEAD}  url:\n\n# the end\n")
 
-    add_bullet(tmp_path, "saynt", NEW_BULLET)
+    add_bullet(tmp_path, "wonka", NEW_BULLET)
 
-    assert path.read_bytes().decode() == (f"- id: saynt\n  {HEAD}  url:\n  bullets:\n    - id: saynt-cost\n"
+    assert path.read_bytes().decode() == (f"- id: wonka\n  {HEAD}  url:\n  bullets:\n    - id: wonka-cost\n"
                                           "      text: 'Cut hosting cost 30%: moved to one region'\n\n# the end\n")
 
 
 def test_a_bullet_is_added_in_a_list_that_is_indented(tmp_path):
-    profile_file(tmp_path, "experience", textwrap.indent(f"- id: saynt\n  {HEAD}", "  "))
+    profile_file(tmp_path, "experience", textwrap.indent(f"- id: wonka\n  {HEAD}", "  "))
 
-    add_bullet(tmp_path, "saynt", NEW_BULLET)
+    add_bullet(tmp_path, "wonka", NEW_BULLET)
 
-    assert load_profile(tmp_path).get("saynt").bullets[0].id == "saynt-cost"
+    assert load_profile(tmp_path).get("wonka").bullets[0].id == "wonka-cost"
 
 
 def test_a_refused_bullet_names_only_the_files_that_could_hold_its_entry(tmp_path):
-    write_profile(tmp_path, experience="- id: saynt\n  titles: [Founder\n", skills="- {id: [\n")
+    write_profile(tmp_path, experience="- id: wonka\n  titles: [Founder\n", skills="- {id: [\n")
 
     with pytest.raises(ProfileInvalid) as err:
-        add_bullet(tmp_path, "saynt", NEW_BULLET)
+        add_bullet(tmp_path, "wonka", NEW_BULLET)
 
     assert {p.file for p in err.value.problems} == {"experience.yaml"}
 
@@ -870,9 +870,9 @@ def test_a_hand_written_rule_with_a_colon_says_to_quote_it_and_counts_its_place_
 
 
 def test_a_problem_inside_an_entry_names_its_place_counted_from_one(tmp_path):
-    write_profile(tmp_path, experience=EXPERIENCE.replace("    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n",
-                                                          "    - id: saynt-signup\n      text: Cut onboarding time 40% by redesigning signup\n"
-                                                          "    - id: saynt-two\n"))
+    write_profile(tmp_path, experience=EXPERIENCE.replace("    - id: wonka-signup\n      text: Cut onboarding time 40% by redesigning signup\n",
+                                                          "    - id: wonka-signup\n      text: Cut onboarding time 40% by redesigning signup\n"
+                                                          "    - id: wonka-two\n"))
 
     assert [p.message for p in validate(tmp_path)] == ["`bullets` item 2, `text`: this field is required."]
 

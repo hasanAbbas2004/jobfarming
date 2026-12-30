@@ -20,7 +20,7 @@ Write `data/master-cv/cv.json` (create the folder if needed; replace the file if
 
 ```json
 {
-  "headline": {"text": "AI Engineer and Technical Project Manager", "cites": ["headline"]},
+  "headline": {"text": "Product Manager for B2B software", "cites": ["headline"]},
   "sections": [
     {
       "heading": "Summary",
@@ -30,10 +30,10 @@ Write `data/master-cv/cv.json` (create the folder if needed; replace the file if
       "heading": "Experience",
       "items": [
         {
-          "title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt-cofounder"]},
-          "dates": {"text": "Mar 2024 – Present", "cites": ["saynt-cofounder"]},
-          "meta": {"text": "Karachi, Pakistan", "cites": ["saynt-cofounder"]},
-          "bullets": [{"text": "...", "cites": ["saynt-cofounder-growth"]}]
+          "title": {"text": "Product Manager, Wonka Labs", "cites": ["wonka-pm"]},
+          "dates": {"text": "Mar 2024 – Present", "cites": ["wonka-pm"]},
+          "meta": {"text": "Leeds, UK", "cites": ["wonka-pm"]},
+          "bullets": [{"text": "...", "cites": ["wonka-pm-growth"]}]
         }
       ]
     },
@@ -73,7 +73,7 @@ Run `jobfarming trace data/master-cv/cv.json`. For each `[FAIL]` line:
 Write `needs-your-input.txt` only if something was removed (delete an old one otherwise). One line per missing fact, naming the profile entry to update:
 
 ```
-- saynt-tpm-efficiency: the line about client retention needs the retention figure. Add it to this bullet, then run /jobfarming master-cv again.
+- wonka-tpm-efficiency: the line about client retention needs the retention figure. Add it to this bullet, then run /jobfarming master-cv again.
 ```
 
 Never edit the profile to make a line pass.

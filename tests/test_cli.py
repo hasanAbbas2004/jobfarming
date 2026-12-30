@@ -966,13 +966,13 @@ def test_jobs_notes_a_job_whose_link_another_saved_job_has_and_changes_no_file(t
     assert {p: p.read_bytes() for p in (root / "data" / "jobs").rglob("*") if p.is_file()} == before
 
 
-FOUNDER = "- id: saynt\n  organization: Saynt AI\n  start: 2024-03\n  end: present\n  titles: [Co-Founder]\n"
+FOUNDER = "- id: wonka\n  organization: Wonka Labs\n  start: 2024-03\n  end: present\n  titles: [Co-Founder]\n"
 
 
 def test_jobs_notes_a_document_that_no_longer_passes_the_trace_check_and_one_that_isnt_json(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
     folder = add_globex(root)
-    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Wonka Labs", "cites": ["wonka"]}}]}]}
     (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
     assert main(["trace", "data/jobs/globex-backend-engineer/cv.json"]) == 0
     capsys.readouterr()
@@ -997,7 +997,7 @@ def test_jobs_notes_no_outdated_document_of_an_application_that_is_over(tmp_path
     root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON,
                 preferences="never_use: [Co-Founder]\n")
     folder = add_globex(root)
-    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+    cv = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Wonka Labs", "cites": ["wonka"]}}]}]}
     (folder / "cv.json").write_text(json.dumps(cv), encoding="utf-8")
     assert main(["status", "globex-backend-engineer", status]) == 0
     capsys.readouterr()
@@ -2641,7 +2641,7 @@ def test_remove_company_is_not_put_off_by_words_like_an_alias_in_a_comment(tmp_p
     assert path.read_text(encoding="utf-8") == "# *all* remote, & more\n" + REMOVE_PALANTIR
 
 
-FOUNDER_CV = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Saynt AI", "cites": ["saynt"]}}]}]}
+FOUNDER_CV = {"sections": [{"heading": "Experience", "items": [{"title": {"text": "Co-Founder, Wonka Labs", "cites": ["wonka"]}}]}]}
 
 
 def notes_of(capsys) -> list[str]:
@@ -2686,7 +2686,7 @@ def test_jobs_notes_a_cv_of_the_wrong_shape(tmp_path, monkeypatch, capsys, cv):
 def test_jobs_notes_application_answers_that_no_longer_pass(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, experience=FOUNDER, skills=PYTHON)
     folder = add_globex(root)
-    (folder / "answers.json").write_text(answers({"text": "I built Hooli's payments at Initech.", "cites": ["saynt"]}), encoding="utf-8")
+    (folder / "answers.json").write_text(answers({"text": "I built Hooli's payments at Initech.", "cites": ["wonka"]}), encoding="utf-8")
     capsys.readouterr()
 
     assert main(["jobs"]) == 0

@@ -355,7 +355,7 @@ def _plain(err) -> str:
         present = ", or `present`" if last == "end" else ""
         return f"write the date as YYYY-MM (like 2024-03), or just YYYY if you don't know the month{present}."
     if last == "id" and err["type"] == "string_pattern_mismatch":
-        return "IDs use lowercase letters, numbers and single hyphens only (like `saynt-signup`)."
+        return "IDs use lowercase letters, numbers and single hyphens only (like `wonka-signup`)."
     if "blocked_companies" in err["loc"] and err["type"] in ("model_type", "missing", "string_too_short"):
         return "write each blocked company with its reason, like `- {name: Initech, reason: why you won't apply}`."
     if len(err["loc"]) == 2 and first in STYLE_ONLY and (line := _as_written(err.get("input"))):

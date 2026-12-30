@@ -6,7 +6,7 @@ Your profile lives in `data/profile/`, one YAML file per section. Every file is 
 
 Every entry has an `id`. Outputs cite IDs to show where each fact came from, so:
 
-- use lowercase letters, numbers and single hyphens: `saynt`, `saynt-signup`, `python`
+- use lowercase letters, numbers and single hyphens: `wonka`, `wonka-signup`, `python`
 - make each ID unique across the whole profile, not just its file
 - don't change an ID once you've generated outputs that cite it
 
@@ -30,15 +30,15 @@ Short statements about you, such as a headline and a summary.
 ### `experience.yaml`
 One entry per position. If you held several positions at one organization, each with its own dates, make each its own entry. `titles` is for other names of the same position: the first is your main title, and the others are used when they fit a job better. Put metrics in the bullet text.
 ```yaml
-- id: saynt
-  organization: Saynt AI
-  url: https://saynt.org                 # optional
-  location: Karachi, Pakistan (remote)   # optional
+- id: wonka
+  organization: Wonka Labs
+  url: https://wonka.example                 # optional
+  location: Leeds, UK (remote)   # optional
   start: 2024-03
   end: present
-  titles: [Co-Founder, Founder]
+  titles: [Product Manager, Product Owner]
   bullets:
-    - id: saynt-signup
+    - id: wonka-signup
       text: Cut onboarding time 40% by redesigning signup
 ```
 
@@ -56,9 +56,9 @@ One entry per position. If you held several positions at one organization, each 
 
 ### `education.yaml`
 ```yaml
-- id: giki
-  institution: GIK Institute
-  location: Topi, Pakistan   # optional
+- id: riverside
+  institution: Riverside University
+  location: Leeds, UK   # optional
   degree: BSc Computer Science
   start: 2019       # optional: just the year is fine
   end: 2023-06      # optional
@@ -86,7 +86,7 @@ One entry per position. If you held several positions at one organization, each 
 # Programming
 - id: python
   name: Python
-  proof: [saynt-signup, resume-bot-users]
+  proof: [wonka-signup, resume-bot-users]
 ```
 
 ### `stories.yaml`
@@ -94,7 +94,7 @@ Longer accounts for interviews and application answers. `kind` is `story`, or `k
 ```yaml
 - id: signup-redesign
   kind: story
-  role: saynt
+  role: wonka
   title: Redesigning signup
   situation: New users dropped off during a long signup.
   action: Cut the form to three fields and moved the rest after first use.
