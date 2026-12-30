@@ -1,16 +1,40 @@
 # jobfarming
 
-Need a job? Well, I can't help with that, but a tailored resume, interview practice, a clear breakdown of each job's requirements and a personalized cover letter can definitely help.
+Need a job? Well, I can't get you one. But I can find openings, tell you which are worth your time, write a CV and cover letter for each, and help you practise the interview.
 
 jobfarming is a [Claude Code](https://claude.com/claude-code) plugin: you install it once and use it by typing `/jobfarming` in any Claude Code session, or just saying what you want. You build one career profile, and it turns that profile into material for each job you choose. Every line it writes about you cites your profile, and its numbers, dates and names are checked against it (see [Known limits](#known-limits)). It never sends or submits anything: you stay in control of what goes out.
 
-> **Status:** early release. It covers a whole search: find jobs, check fit, apply with a tailored CV, cover letter and answers, write outreach and follow-ups, prepare for every interview stage, handle an offer, and see what's working. See the [PRD](docs/PRD.md).
+> **Status:** early release, free and open source. If you get stuck, [open an issue](https://github.com/hasanAbbas2004/jobfarming/issues) and say where.
+
+## What it does
+
+- **Finds jobs.** Searches about 7 million job listings (some are posted in several places) from about 120 job systems and sites, with no setup. Or pick from about 180,000 companies with open jobs, and each scan shows what's new there.
+- **Tells you if a job is worth it.** Go, Maybe or Skip, with your proof for each thing the job asks for.
+- **Writes the application.** A CV, cover letter and form answers for that job. The numbers, dates and names about you are checked against your profile.
+- **Gets you ready.** Prep for every interview stage, and practice interviews with feedback.
+- **Keeps track.** Who to follow up with, when your interviews are, and what's working.
+
+## What you get
+
+These are real pages jobfarming made, for a made-up person and a made-up job.
+
+**The fit report.** What the job asks for, your proof for each, and what's missing:
+
+![A fit report for a product manager job. The verdict is Maybe, with evidence for 5 of 6 requirements and one gap, subscription pricing](docs/images/fit.png)
+
+**The CV for that job.** One column, so application systems can read it. This one scores 100 out of 100 on jobfarming's own check for that:
+
+![A one-page CV for Arjun Mehta, a made-up product manager](docs/images/cv.png)
+
+**The interview prep.** What to learn for the gap, and likely questions with your own examples (part of the page):
+
+![Part of an interview prep page: how to prepare for the gap in subscription pricing, and likely questions with notes on a good answer](docs/images/prep.png)
 
 ## Before you start
 
 You need:
 
-- [Claude Code](https://claude.com/claude-code), signed in
+- [Claude Code](https://claude.com/claude-code), signed in. It needs a paid Claude plan or API credit. jobfarming itself is free, and its work counts towards your usual Claude usage.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), the Python package manager (it installs the right Python for you)
 
 ## Install
@@ -61,7 +85,7 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 
 ## Finding and tracking jobs
 
-**Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio and Pinpoint are read through their public APIs (a Breezy HR posting's text from its own page). For other sites Claude reads the page, or asks you to paste it. Rippling's terms don't allow a tool to read its job boards, so paste those.
+**Links.** Links on Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio and Pinpoint are read through their public APIs (a Breezy HR posting's text from its own page). For most other careers sites, the posting's text is taken word for word from its page. When a page can't be read, you paste the text. Rippling's terms don't allow a tool to read its job boards, so paste those.
 
 **Your writing rules.** Tell Claude how you want your documents written ("keep the summary to two sentences", "cover letters: three short paragraphs", "never call me a founder") and it saves each rule in `data/profile/preferences.yaml`. Every CV, cover letter and application answer follows them after that. A rule can change wording and what is left out, never the facts.
 
