@@ -4,7 +4,6 @@ Each board is read through its job system's public API (credits in THIRD_PARTY_N
 """
 
 import difflib
-import errno
 import os
 import re
 import threading
@@ -244,13 +243,9 @@ def pipeline_file(root: Path) -> Path:
 
 
 def seen_file(root: Path) -> Path:
-    """Postings found before by another tool's scans (career-ops'): one link a line, never listed as new. Kept apart from
+    """Postings found before by another tool's scans, which an import once saved: one link a line, never listed as new. Kept apart from
     the pipeline, since there are tens of thousands."""
     return Path(root) / "data" / "seen.txt"
-
-
-SEEN_HEADER = ("# Postings found before by career-ops' scans, one link a line: `jobfarming scan` never lists them as new.\n"
-               "# Delete a line to see that posting again.\n")
 
 
 def _seen_links(root: Path) -> list[str]:
@@ -260,26 +255,6 @@ def _seen_links(root: Path) -> list[str]:
 def _links_in(text: str) -> list[str]:
     """The links in data/seen.txt's text, one a line: its comment lines aside."""
     return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-
-
-def add_seen(root: Path, links: list[str]) -> int:
-    """Add the links not in data/seen.txt yet to it, keeping every line already there. Returns how many were added."""
-    path = seen_file(root)
-    text = _read_text(path)
-    known = {posting_key(link) for link in _links_in(text)}
-    new = []
-    for link in links:
-        key = posting_key(link)
-        if key and key not in known:
-            known.add(key)
-            new.append(one_line(link))
-    if new:
-        start = text or SEEN_HEADER
-        start += "" if start.endswith("\n") else "\n"
-        if path.exists() and not os.access(path, os.W_OK):  # as write_yaml: replacing would get round a read-only file
-            raise PermissionError(errno.EACCES, "the file is read-only", str(path))
-        write_atomic(path, (start + "\n".join(new) + "\n").encode("utf-8"))
-    return len(new)
 
 
 def load_companies(root: Path, feeds: list | None = None) -> list:

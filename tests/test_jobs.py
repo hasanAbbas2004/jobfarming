@@ -1,5 +1,4 @@
 import re
-import stat
 from datetime import date
 
 import pytest
@@ -8,9 +7,7 @@ from ruamel.yaml import YAML
 from jobfarming.jobs import (
     JobError,
     add_job,
-    fill_description,
     find_job,
-    link_index,
     list_jobs,
     load_job,
     record_check,
@@ -154,57 +151,6 @@ def test_two_postings_with_the_same_title_are_two_jobs_but_one_posting_is_one_jo
     assert (london_again.folder, london_again.created) == (london.folder, False)
     assert (berlin_again.folder, berlin_again.created) == (berlin.folder, False)
     assert (pasted.folder, pasted.created) == (london.folder, False)  # no link is unknown, never a different posting
-
-
-def test_a_guessed_link_only_fills_a_job_with_the_same_company_and_role_and_never_makes_a_second(tmp_path):
-    london = add_job(tmp_path, "Acme", "Engineer", "London.\n", url="https://job-boards.greenhouse.io/acme/jobs/111")
-    plain = add_job(tmp_path, "Globex", "Engineer", "Text.\n")
-
-    guessed = add_job(tmp_path, "Acme", "Engineer", "", url="https://jobicy.com/jobs/222-engineer", link_guessed=True)
-    filled = add_job(tmp_path, "Globex", "Engineer", "", url="https://jobicy.com/jobs/333-engineer", link_guessed=True)
-
-    assert (guessed.folder, guessed.created, guessed.link_added) == (london.folder, False, False)
-    assert load_job(london.folder)["url"] == "https://job-boards.greenhouse.io/acme/jobs/111"
-    assert (filled.folder, filled.link_added) == (plain.folder, True)
-    assert load_job(plain.folder)["url"] == "https://jobicy.com/jobs/333-engineer"
-    assert sorted(p.name for p in (tmp_path / "data" / "jobs").iterdir()) == ["acme-engineer", "globex-engineer"]
-
-
-def test_a_job_saved_with_no_posting_text_gains_it_and_text_already_there_is_never_replaced(tmp_path):
-    empty = add_job(tmp_path, "Acme", "Engineer", "")
-    pasted = add_job(tmp_path, "Globex", "Engineer", "Pasted.\n")
-
-    assert fill_description(empty.folder, "The posting.\n") and not fill_description(empty.folder, "Another.\n")
-    assert not fill_description(pasted.folder, "The posting.\n")
-    assert (empty.folder / "description.txt").read_text(encoding="utf-8") == "The posting.\n"
-    assert (pasted.folder / "description.txt").read_text(encoding="utf-8") == "Pasted.\n"
-
-
-def test_a_read_only_empty_description_is_never_replaced(tmp_path):
-    empty = add_job(tmp_path, "Acme", "Engineer", "")
-    path = empty.folder / "description.txt"
-    path.chmod(stat.S_IREAD)
-    try:
-        with pytest.raises(PermissionError, match="read-only"):
-            fill_description(empty.folder, "The posting.\n")
-        assert path.read_bytes() == b""
-    finally:
-        path.chmod(stat.S_IREAD | stat.S_IWRITE)
-
-
-def test_add_job_with_a_link_index_reuses_the_same_job_as_without_one(tmp_path):
-    link = "https://job-boards.greenhouse.io/acme/jobs/111"
-    first = add_job(tmp_path, "Acme", "Engineer", "one\n", url=link)
-    second = add_job(tmp_path, "Acme", "Engineer, again", "two\n")
-    set_status(second.folder, "Applied")
-    (second.folder / "state.yaml").write_text((second.folder / "state.yaml").read_text(encoding="utf-8") + f"url: {link}\n",
-                                              encoding="utf-8")  # two jobs saved with one link, as before the fixes
-    assert {first.slug, second.slug} == {"acme-engineer", "acme-engineer-again"}
-
-    without = add_job(tmp_path, "Acme", "Engineer", "three\n", url=link)
-    with_index = add_job(tmp_path, "Acme", "Engineer", "three\n", url=link, links=link_index(tmp_path))
-
-    assert (with_index.folder, with_index.created) == (without.folder, False)
 
 
 def test_lever_and_ashby_postings_are_told_apart_by_their_ids(tmp_path):

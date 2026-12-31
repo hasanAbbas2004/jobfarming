@@ -41,14 +41,11 @@ def slug_for(company: str, role: str) -> str:
 
 
 def add_job(root: Path, company: str, role: str, description: str, today: date | None = None, url: str | None = None,
-            links: dict | None = None, link_guessed: bool = False, location: str | None = None) -> Job:
+            location: str | None = None) -> Job:
     """Save a new job, with the link to its posting if it came from one. A job already there is reused as it is, never
     overwritten, except that one saved without a link gains the link given. It is already there if a saved job's link
     names the same posting, or if one has the same company and role, unless both have links naming different postings
-    (one company can post one title twice, in two cities). `links`, from link_index, saves reading every job's state to
-    find one by its link, and is kept up to date. A `link_guessed` (found for the company and role elsewhere, not given
-    with the posting) can't tell two postings apart, so it never makes a second job: a saved job with the same company
-    and role is the one, and gains the link only if it has none.
+    (one company can post one title twice, in two cities).
 
     Two different jobs whose names make the same folder name (C++ and C# Developer) get `-2`, `-3` and so on."""
     for what, name in (("company", company), ("role", role)):
@@ -57,11 +54,7 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if not slug_for(name, ""):
             raise JobError(f"Can't name a folder from the {what} `{name}`. Give it in Latin letters, as it would appear in an English listing.")
     key = posting_key(url)
-    if links is None:
-        saved_job = find_by_link(root, url)
-    else:
-        saved_job = Job(links[key].name, links[key], created=False) if key in links else None
-    if saved_job:
+    if saved_job := find_by_link(root, url):
         return saved_job
     slug = slug_for(company, role)
     base, n = slug, 1
@@ -70,12 +63,10 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
         if (folder / "state.yaml").exists():
             state = load_job(folder)
             saved = posting_key(state.get("url"))
-            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved and not link_guessed):
+            if _same_name(state["company"], company) and _same_name(state["role"], role) and not (key and saved):
                 if key and not (isinstance(state.get("url"), str) and state["url"].strip()):
                     state["url"] = url
                     _write_state(folder, state)
-                    if links is not None:
-                        links[key] = folder
                     return Job(slug, folder, created=False, link_added=True)
                 return Job(slug, folder, created=False)
         elif _free_or_interrupted_save(folder, description):
@@ -90,8 +81,6 @@ def add_job(root: Path, company: str, role: str, description: str, today: date |
     if url:
         state["url"] = url
     _write_state(folder, state)
-    if links is not None and key:
-        links[key] = folder
     return Job(slug, folder, created=True)
 
 
@@ -130,16 +119,6 @@ def saved_jobs(root: Path) -> list[tuple[Path, dict]]:
         except JobError:
             continue
     return found
-
-
-def link_index(root: Path) -> dict:
-    """Each posting the saved jobs' links name (see posting_key), with the folder of the first job that names it: what
-    find_by_link would find, for `add_job` to keep up to date while it saves many jobs."""
-    index = {}
-    for path in _state_files(root):
-        if key := posting_key(_saved_url(path.parent)):
-            index.setdefault(key, path.parent)
-    return index
 
 
 def find_job(root: Path, job: str) -> Path:
@@ -410,30 +389,6 @@ def record_check(folder: Path, is_open: bool, today: date | None = None) -> None
     state["open"] = is_open
     state["checked"] = (today or date.today()).isoformat()
     _write_state(Path(folder), state)
-
-
-def fill_description(folder: Path, text: str) -> bool:
-    """Give a job saved with no posting text (an empty or blank description.txt) the text given. Text already there is
-    never replaced. Returns whether it was written."""
-    path = Path(folder) / "description.txt"
-    try:
-        if not text.strip() or path.read_bytes().decode("utf-8").strip():
-            return False
-    except FileNotFoundError:
-        pass
-    except UnicodeDecodeError:  # text, in another encoding
-        return False
-    write_atomic(path, text.encode("utf-8"))
-    return True
-
-
-def fill_state(folder: Path, key: str, value) -> None:
-    """Add a line the job's state file doesn't have yet (such as `career_ops_score`); one already there stays as it is.
-    Every other line, comments included, stays as it was."""
-    state = load_job(folder)
-    if state.get(key) is None:
-        state[key] = value
-        _write_state(Path(folder), state)
 
 
 FIT_REPORT = "fit-report"

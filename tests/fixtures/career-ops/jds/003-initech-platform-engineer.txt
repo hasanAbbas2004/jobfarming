@@ -1,3 +1,0 @@
-Platform Engineer at Initech
-
-Run the platform every Initech team ships on. Kubernetes, Terraform.
