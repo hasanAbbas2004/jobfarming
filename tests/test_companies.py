@@ -73,6 +73,17 @@ def test_picked_companies_are_tracked_together_and_no_longer_suggested(tmp_path,
     assert tracked_names(root) == ["Globex", "Acme", "Hooli"]
 
 
+def test_tracking_picked_companies_keeps_the_files_comments_and_entries(tmp_path, monkeypatch, listed):
+    root = repo(tmp_path, monkeypatch)
+    file = root / "data" / "companies.yaml"
+    mine = "# My shortlist\n- {name: Umbrella, board: https://jobs.lever.co/umbrella}  # ask Dana first\n"
+    file.write_text(mine, encoding="utf-8")
+
+    assert ask(root, "add-companies", ["https://jobs.lever.co/globex"]) == 0
+    assert file.read_text(encoding="utf-8").startswith(mine)
+    assert tracked_names(root) == ["Umbrella", "Globex"]
+
+
 def test_a_long_list_shows_fifty_and_counts_the_rest(tmp_path, monkeypatch, capsys, listed):
     repo(tmp_path, monkeypatch)
     companies.FILE.write_text("name,board,kinds,countries\n" + "".join(f"Co{n},https://jobs.lever.co/co{n},sales,US\n" for n in range(60)), encoding="utf-8")

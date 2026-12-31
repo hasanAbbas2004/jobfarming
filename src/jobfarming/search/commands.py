@@ -183,7 +183,7 @@ def _add_postings(root: Path, file: str) -> int:
         hits = passes_filters({"company": company, "role": role, "location": location, "description": ""}, preferences)[1]
         postings.append(Found(url, company, role, location, today, *filter_result(hits), via=via))
     try:
-        added = add_to_pipeline(root, postings, as_scan=True)
+        added = add_to_pipeline(root, postings)
     except ScanError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:
@@ -266,7 +266,7 @@ def _find(root: Path, file: str | None) -> int:
         back, more_back = bring_back(root, found, ADDED_AT_ONCE, asked) if asked else ([], 0)
         kept = {posting_key(posting.url) for posting in back}
         new = [posting for posting in not_in_pipeline(root, found, asked) if posting_key(posting.url) not in kept]
-        added = add_to_pipeline(root, new[:ADDED_AT_ONCE - len(back)], as_scan=True)
+        added = add_to_pipeline(root, new[:ADDED_AT_ONCE - len(back)])
     except ScanError as e:
         return fail(f"[FAIL] {e}")
     except OSError as e:

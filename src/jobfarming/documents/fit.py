@@ -8,6 +8,12 @@ from jobfarming.search import FilterHit, company_key, passes_filters
 VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
 
+# A reason that says nothing is missing, and the words that make it allow for a gap after all.
+NOTHING_MISSING = re.compile(r"\b(?:no|without(?: any)?|zero) gaps?\b|\b(?:meet|match|cover|satisf|fulfil|back)\w* (?:every|all)(?: of)?(?: the| its| their)? "
+                             r"(?:job's )?requirements?\b", re.IGNORECASE)
+ALLOWS_FOR_GAPS = re.compile(r"\b(?:except|but|apart|besides|other than|however|though|although|while|not|never|nearly|almost|must-haves?|nice)\b|n['’]t\b",
+                             re.IGNORECASE)
+
 
 def gaps(report: dict) -> list[str]:
     """The requirements a fit report marks as gaps, each in its own words."""
@@ -97,6 +103,8 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
         fail("verdict", verdict, "a Go has no must-have gaps, and this job has some. Set the verdict to Maybe or Skip.")
 
     line = as_line(report.get("reason"))
+    if line and (missing := gaps(report)) and NOTHING_MISSING.search(line.text) and not ALLOWS_FOR_GAPS.search(line.text):
+        fail("reason", line.text, f"it says nothing is missing, but the report marks a gap: `{missing[0]}`. Name the gap, or say what is met.")
     if line is None:
         fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [profile entry IDs]}.')
     elif not line.cites:

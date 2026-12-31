@@ -1,6 +1,7 @@
 """PDF printing: the rendered HTML page, printed by the headless Chromium that setup downloads."""
 
 import logging
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -35,6 +36,11 @@ def print_pdf(html: str) -> bytes:
             return page.pdf(prefer_css_page_size=True, print_background=True, tagged=True)
         except Error as e:
             raise PdfError(f"Chromium could not print the page ({_first_line(e)}). Run this again.") from e
+
+
+def page_count(printed: bytes) -> int:
+    """How many pages a PDF that print_pdf made has: Chromium writes each page's entry as plain text."""
+    return len(re.findall(rb"/Type\s*/Page\b", printed))
 
 
 def chromium_problem() -> str | None:

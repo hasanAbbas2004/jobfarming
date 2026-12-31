@@ -448,7 +448,8 @@ def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_pa
     ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
      "[FALLBACK] Lever's API doesn't list this posting, and Lever hides some live postings from it. Read the web page instead.\n"),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
-     "[FALLBACK] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio and Pinpoint posting links. Read the web page instead.\n"),
+     "[FALLBACK] The page at this link couldn't be opened: the link may be mistyped, or the site may be down or refuse tools. "
+     "Check the link; if it is right, read the web page instead.\n"),
 ])
 def test_add_job_from_a_closed_or_unreadable_link_says_so_and_saves_nothing(tmp_path, monkeypatch, capsys, url, fixture, status, expected):
     root = repo(tmp_path, monkeypatch)
@@ -1507,6 +1508,17 @@ def cv_job(tmp_path, monkeypatch):
     folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n"))
     (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
     return folder
+
+
+def test_a_pdf_of_more_than_one_page_says_so_with_what_to_check(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.pdf.print_pdf", lambda html: b"%PDF- /Type /Pages /Type /Page\n /Type /Page\n")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert capsys.readouterr().out == (
+        f"Written to {folder / 'cv.pdf'} and {folder / 'cv.html'}\n"
+        "[NOTE] The PDF has 2 pages. Look at the last one: if it holds only a few lines, shorten or cut a line or two and render this again.\n")
 
 
 def test_a_cv_and_a_cover_letter_come_out_as_pdf_and_html(tmp_path, monkeypatch, capsys):

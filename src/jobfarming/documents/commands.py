@@ -366,6 +366,8 @@ def _print_pdf(html: str, page: Path) -> int:
         return fail(f"[FAIL] No PDF was made. {e} Then render this again.")
     _publish(out, printed)
     print(f"Written to {out} and {page}")
+    if (count := pdf.page_count(printed)) > 1:
+        print(f"[NOTE] The PDF has {count} pages. Look at the last one: if it holds only a few lines, shorten or cut a line or two and render this again.")
     return 0
 
 

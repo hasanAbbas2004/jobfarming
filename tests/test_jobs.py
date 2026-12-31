@@ -441,3 +441,10 @@ def test_the_job_list_gives_the_score_career_ops_gave_a_job(tmp_path):
     add_job(tmp_path, "Globex", "QA", "text\n")
 
     assert [row.score for row in list_jobs(tmp_path)] == [4.2, None]
+
+
+def test_a_career_ops_score_that_isnt_a_number_is_not_shown(tmp_path):
+    path = add_job(tmp_path, "Acme", "Backend Engineer", "text\n").folder / "state.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "career_ops_score: n/a\n", encoding="utf-8")
+
+    assert [row.score for row in list_jobs(tmp_path)] == [None]

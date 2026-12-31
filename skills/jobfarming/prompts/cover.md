@@ -48,7 +48,7 @@ Run `jobfarming trace data/jobs/<folder>/cover.json` and follow section 5 of `pr
 
 ## 6. Render
 
-Run `jobfarming render data/jobs/<folder>/cover.json`. It writes `cover.pdf` and `cover.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
+Run `jobfarming render data/jobs/<folder>/cover.json`. It writes `cover.pdf` and `cover.html` next to it. A letter is one page: if a `[NOTE]` says it has more, shorten it, check and render again. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
 ## 7. Hand over
 

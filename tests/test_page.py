@@ -208,3 +208,15 @@ def test_a_host_whose_ipv6_address_holds_a_private_one_is_not_opened(at, monkeyp
     monkeypatch.setattr(page.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (at, 443, 0, 0))])
     monkeypatch.setattr(page, "_get", lambda url: pytest.fail("opened"))
     assert page.open_page(LINK) is None
+
+
+@pytest.mark.parametrize("link, says", [
+    ("not a link", "[FALLBACK] This isn't a web address, like https://careers.globex.com/job/42. Check the link, or paste the posting's text.\n"),
+    ("https://careers.globex.example/job/42", "[FALLBACK] The page at this link couldn't be opened: the link may be mistyped, or the site may be down or "
+                                              "refuse tools. Check the link; if it is right, read the web page instead.\n"),
+])
+def test_a_link_that_leads_nowhere_says_so_instead_of_naming_the_systems_read(root, monkeypatch, capsys, link, says):
+    serve(monkeypatch, at={})
+    capsys.readouterr()
+    assert main(["add-job", "--url", link]) == 1
+    assert capsys.readouterr().out == says

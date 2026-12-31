@@ -1015,32 +1015,19 @@ def remove_company(root: Path, which: str) -> Tracked:
     return Tracked(str(entries[i].get("name")), str(entries[i].get("board")), None)
 
 
-def track_companies(root: Path, wanted: list[tuple[str, str]]) -> tuple[list[str], list[tuple[str, str]], list[str]]:
-    """Track companies whose boards are known to work, without reading them: each (name, board link). Returns the names tracked, (name, why not) for each whose board already was under
-    another name or is another wanted company's, and the names already tracked as they are, as by an earlier import."""
+def track_companies(root: Path, wanted: list[tuple[str, str]]) -> None:
+    """Track companies whose boards are known to work, without reading them: each (name, board link). One tracked already is left as it is."""
     path = companies_file(root)
     companies, text = _read_companies(path)
-    known = [(str(c.get("name")), board_key(c["board"]), False) for c in companies or []
-             if isinstance(c, dict) and isinstance(c.get("board"), str)]
-    companies = companies or _new_list(text)
-    tracked, left, already = [], [], []
+    companies, known, before = companies or _new_list(text), tracked_boards(root), len(companies or [])
     for name, link in wanted:
         found = find_board(link)
         board = found[1].link if found else link
-        key = board_key(board)
-        same = next(((n, new) for n, saved, new in known if saved == key), None)
-        if same:
-            if not same[1] and same[0] == name:
-                already.append(name)
-            else:
-                left.append((name, f"the same board as {same[0]}" if same[1] else f"already tracked as {same[0]}"))
-            continue
-        companies.append(_entry(name, board))
-        known.append((name, key, True))
-        tracked.append(name)
-    if tracked:
+        if (key := board_key(board)) not in known:
+            known.add(key)
+            companies.append(_entry(name, board))
+    if len(companies) > before:
         write_yaml(path, companies)
-    return tracked, left, already
 
 
 def tracked_boards(root: Path) -> set[str]:
@@ -1079,17 +1066,15 @@ def alert_link(link: str) -> str:
     return link
 
 
-def add_to_pipeline(root: Path, postings: list[Found], as_scan: bool = False) -> list[Found]:
-    """Add postings found elsewhere to the pipeline, leaving out those already in it or saved as jobs. `as_scan` also
-    leaves out, as a scan does, a posting with a saved job's company and role and one in data/seen.txt. Returns those added."""
+def add_to_pipeline(root: Path, postings: list[Found]) -> list[Found]:
+    """Add postings found elsewhere to the pipeline, leaving out, as a scan does, those already in it or in
+    data/seen.txt, and those saved as jobs, by link or by company and role. Returns those added."""
     path = pipeline_file(root)
     pipe = _load_pipeline(path)
     entries = pipe.entries
-    seen = {posting_key(e.get("url")) for e in entries if isinstance(e, dict)} | {posting_key(link) for link in saved_links(root)}
-    saved_names = set()
-    if as_scan:
-        seen |= {posting_key(link) for link in _seen_links(root)}
-        saved_names = {same_job(state["company"], state["role"]) for state in saved_states(root)}
+    links = [*(e.get("url") for e in entries if isinstance(e, dict)), *saved_links(root), *_seen_links(root)]
+    seen = {posting_key(link) for link in links}
+    saved_names = {same_job(state["company"], state["role"]) for state in saved_states(root)}
     added = []
     for posting in postings:
         key = posting_key(posting.url)
