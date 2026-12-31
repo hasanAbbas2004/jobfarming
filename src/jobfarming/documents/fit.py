@@ -8,6 +8,12 @@ from jobfarming.search import FilterHit, company_key, passes_filters
 VERDICTS = ("Go", "Maybe", "Skip")
 NICE_TO_HAVE = re.compile(r"\(\s*nice\s+to\s+have\s*\)", re.IGNORECASE)
 
+# A reason that says nothing is missing, and the words that make it allow for a gap after all.
+NOTHING_MISSING = re.compile(r"\b(?:no|without(?: any)?|zero) gaps?\b(?! in\b)|\b(?:meet|match|cover|satisf|fulfil|back)\w* (?:every|all)(?: of)?(?: the| its| their)? "
+                             r"(?:job's )?requirements?\b", re.IGNORECASE)
+ALLOWS_FOR_GAPS = re.compile(r"\b(?:except|but|apart|aside|besides|save for|bar|other than|only|one|two|three|several|some|a few|however|though|although|while|not|cannot|never|nearly|almost|must-haves?|nice)\b|n['’]t\b",
+                             re.IGNORECASE)
+
 
 def gaps(report: dict) -> list[str]:
     """The requirements a fit report marks as gaps, each in its own words."""
@@ -97,6 +103,9 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
         fail("verdict", verdict, "a Go has no must-have gaps, and this job has some. Set the verdict to Maybe or Skip.")
 
     line = as_line(report.get("reason"))
+    if line and (missing := gaps(report)) and NOTHING_MISSING.search(line.text) and not (
+            ALLOWS_FOR_GAPS.search(line.text) or _names_one(line.text, missing)):
+        fail("reason", line.text, f"it says nothing is missing, but the report marks a gap: `{missing[0]}`. Name the gap, or say what is met.")
     if line is None:
         fail("reason", report.get("reason"), 'the reason is one sentence written as a line: {"text": ..., "cites": [profile entry IDs]}.')
     elif not line.cites:
@@ -109,6 +118,12 @@ def check_fit(report: dict, profile: Profile, description: str, job: dict | None
         found.append(("reason", _checked(line, profile, extra_sources={"preferences": Preferences(**profile.preferences.model_dump(exclude=set(STYLE_ONLY)))}, common=" ".join(VERDICTS))))
 
     return found
+
+
+def _names_one(text: str, missing: list[str]) -> bool:
+    """Whether the text names one of these gaps, by any longer word of it: said with its gap, a claim to meet the rest is fair."""
+    said = set(re.findall(r"\w{4,}", text.lower()))
+    return any(said & set(re.findall(r"\w{4,}", gap.lower())) for gap in missing)
 
 
 def _checked(line: Line, profile: Profile, extra_sources: dict | None = None, common: str = "", work: bool = False) -> Result:

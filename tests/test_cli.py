@@ -1,13 +1,11 @@
 import json
-import shutil
 import stat
 from pathlib import Path
 
 import pytest
 
-from jobfarming.jobs import load_job, set_status
+from jobfarming.jobs import load_job
 from jobfarming.profile import load_profile
-from jobfarming.search.scan import SEEN_HEADER
 from jobfarming.tools import main
 
 
@@ -450,7 +448,8 @@ def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_pa
     ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
      "[FALLBACK] Lever's API doesn't list this posting, and Lever hides some live postings from it. Read the web page instead.\n"),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
-     "[FALLBACK] jobfarming reads only Greenhouse, Ashby, Lever, Recruitee, Teamtailor, Workable, SmartRecruiters, Workday, Breezy HR, Gem, BambooHR, Personio and Pinpoint posting links. Read the web page instead.\n"),
+     "[FALLBACK] The page at this link couldn't be opened: the link may be mistyped, the job gone, or the site down or refusing tools. "
+     "Check the link; if it is right, read the web page instead.\n"),
 ])
 def test_add_job_from_a_closed_or_unreadable_link_says_so_and_saves_nothing(tmp_path, monkeypatch, capsys, url, fixture, status, expected):
     root = repo(tmp_path, monkeypatch)
@@ -1391,100 +1390,6 @@ def test_scan_where_every_board_failed_says_none_was_read_and_an_empty_board_get
     assert not (root / "data" / "pipeline.yaml").exists()
 
 
-CAREER_OPS = Path(__file__).parent / "fixtures" / "career-ops"
-
-
-def test_import_career_ops_lists_what_it_imported_and_skipped_and_jobs_then_matches_the_tracker(tmp_path, monkeypatch, capsys):
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    (tmp_path / "repo").mkdir()
-    repo(tmp_path / "repo", monkeypatch)
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert out[:5] == [
-        "[NEW] Acme: Backend Engineer (Applied) as acme-backend-engineer",
-        "[NEW] Globex: Data Engineer (Discarded) as globex-data-engineer",
-        "[NEW] Initech: Platform Engineer (Interview) as initech-platform-engineer",
-        "[NEW] Umbrella: ML Engineer (Rejected) as umbrella-ml-engineer",
-        "[NEW] Hooli: Product Manager (Evaluated) as hooli-product-manager",
-    ]
-    assert ("[NOTE] Umbrella: ML Engineer has no posting text: paste it into data/jobs/umbrella-ml-engineer/description.txt "
-            "before its fit report.") in out
-    assert ("[NOTE] Hooli: Product Manager was `Thinking about it` in career-ops, which jobfarming has no status for, so it "
-            "is Evaluated: set it with `jobfarming status hooli-product-manager <status>`.") in out
-    assert out[-1] == "Imported 5 applications from career-ops."
-
-    assert main(["jobs"]) == 0
-    listed = {line.split()[-1]: line.split()[-3] for line in capsys.readouterr().out.splitlines()[1:]}
-    assert listed == {"acme-backend-engineer": "Applied", "globex-data-engineer": "Discarded",
-                      "hooli-product-manager": "Evaluated", "initech-platform-engineer": "Interview",
-                      "umbrella-ml-engineer": "Rejected"}
-
-    assert ("[SEEN] 2 postings career-ops' scans had found are in data/seen.txt: a scan won't list them as new.") in out
-
-    set_status(tmp_path / "repo" / "data" / "jobs" / "acme-backend-engineer", "Interview")
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert [line for line in out if line.startswith("[SKIP]")] == [
-        "[SKIP] Row 1, Acme: Backend Engineer: already saved as acme-backend-engineer, which is Interview here but is Applied in "
-        "career-ops: run `jobfarming status acme-backend-engineer Applied` to match",
-        "[SKIP] 4 rows were already saved as jobs, by an earlier import or by you: each was left as it was."]
-    assert out[-1] == "Imported 0 applications from career-ops; 5 rows were skipped (above)."
-
-
-def test_import_career_ops_says_how_many_postings_only_career_ops_filters_dropped_it_took_out_of_seen(tmp_path, monkeypatch, capsys):
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    root = tmp_path / "repo"
-    (root / "data").mkdir(parents=True)
-    repo(root, monkeypatch)
-    (root / "data" / "seen.txt").write_text(SEEN_HEADER + "https://jobs.lever.co/vandelay/cccc-0001\n", encoding="utf-8")
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    assert ("[SEEN] 1 posting only career-ops' own search filters had dropped was taken out of data/seen.txt: a scan checks "
-            "it against yours.") in capsys.readouterr().out.splitlines()
-
-
-def test_import_career_ops_from_a_folder_without_a_tracker_says_how_to_fix_it(tmp_path, monkeypatch, capsys):
-    repo(tmp_path, monkeypatch)
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(tmp_path / "nowhere")]) == 1
-    assert capsys.readouterr().out.startswith("[FAIL] There's no career-ops tracker in ")
-
-
-def test_import_career_ops_prints_no_control_characters_from_the_tracker_and_says_how_to_fix_a_failed_write(
-        tmp_path, monkeypatch, capsys):
-    import jobfarming.jobs
-
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    tracker = source / "data" / "applications.md"
-    tracker.write_text(tracker.read_text(encoding="utf-8") + "| 6 | 2026-11-06 | \x1b[2J | Wiper\x1b[31m | 1/5 | Applied |\n",
-                       encoding="utf-8")
-    (tmp_path / "repo").mkdir()
-    repo(tmp_path / "repo", monkeypatch)
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out
-    assert "\x1b" not in out
-    assert "[SKIP] Row 6, " in out
-
-    def locked(src, dst):
-        raise PermissionError(13, "Permission denied", str(dst))
-
-    monkeypatch.setattr(jobfarming.jobs.os, "replace", locked)
-    shutil.rmtree(tmp_path / "repo" / "data" / "jobs")
-    assert main(["import-career-ops", str(source)]) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("[FAIL] Can't read or write ")
-    assert "a second import skips them" in out
-
-
 def answers(*lines, question="Why this company?"):
     return json.dumps({"answers": [{"question": question, "answer": list(lines)}]})
 
@@ -1603,6 +1508,17 @@ def cv_job(tmp_path, monkeypatch):
     folder = add_globex(repo(tmp_path, monkeypatch, skills=PYTHON, contact="name: Maya Lin\n"))
     (folder / "cv.json").write_text(json.dumps(GOOD_CV), encoding="utf-8")
     return folder
+
+
+def test_a_pdf_of_more_than_one_page_says_so_with_what_to_check(tmp_path, monkeypatch, capsys):
+    folder = cv_job(tmp_path, monkeypatch)
+    monkeypatch.setattr("jobfarming.pdf.print_pdf", lambda html: b"%PDF- /Type /Pages /Type /Page\n /Type /Page\n")
+    capsys.readouterr()
+
+    assert main(["render", str(folder / "cv.json")]) == 0
+    assert capsys.readouterr().out == (
+        f"Written to {folder / 'cv.pdf'} and {folder / 'cv.html'}\n"
+        "[NOTE] The PDF has 2 pages. Look at the last one: if it holds only a few lines, shorten or cut a line or two and render this again.\n")
 
 
 def test_a_cv_and_a_cover_letter_come_out_as_pdf_and_html(tmp_path, monkeypatch, capsys):
@@ -2205,56 +2121,6 @@ def test_half_an_emoji_in_a_document_is_reported_not_a_crash(tmp_path, monkeypat
     assert "[FAIL]" in out and "JSON" in out, out
 
 
-def test_importing_again_counts_the_companies_already_tracked_instead_of_listing_each(tmp_path, monkeypatch, capsys):
-    from test_career_ops import fake_boards, with_search
-
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    with_search(source)
-    (tmp_path / "repo").mkdir()
-    repo(tmp_path / "repo", monkeypatch)
-    fake_boards(monkeypatch)
-    assert main(["import-career-ops", str(source)]) == 0
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert "[NOTE] 2 companies career-ops scans were already tracked." in out
-    assert not any(line.startswith(("[LEFT] Acme:", "[LEFT] Globex:", "[TRACK] Now tracking")) for line in out)
-    assert "[LEFT] Acme again: already tracked as Acme" in out  # another name for the same board, so still said
-
-
-def test_import_career_ops_says_which_companies_and_waiting_postings_it_brought_over_and_which_it_left(tmp_path, monkeypatch, capsys):
-    from test_career_ops import fake_boards, with_search
-
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    with_search(source)
-    (tmp_path / "repo").mkdir()
-    repo(tmp_path / "repo", monkeypatch)
-    fake_boards(monkeypatch)
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert out[:2] == ["Reading the Acme board...", "Reading the Globex board..."]  # before tracking them, as add-company does
-    assert "[TRACK] Now tracking 2 companies career-ops scans: Acme, Globex. `jobfarming scan` reads their boards." in out
-    assert "[LEFT] Acme again: the same board as Acme" in out
-    assert ("[LEFT] 1 company career-ops scans has its jobs on a site jobfarming can't read yet, so it isn't tracked: "
-            "Initech (careers.initech.example). Paste a posting from there to add it.") in out
-    assert "[NOTE] 1 company turned off in career-ops was left out." in out
-    assert not any("already tracked" in line for line in out)
-    assert ("[PIPELINE] 2 postings waiting in career-ops' inbox were added to data/pipeline.yaml; 2 passed your search filters. "
-            "`/jobfarming scan` shows them.") in out
-    at = out.index("[NOTE] career-ops' search filters weren't copied, since they're your settings. Set the ones you want in "
-                   "data/profile/preferences.yaml, in the preference after each:")
-    assert out[at + 1:at + 4] == ["[NOTE]   title keywords (title_keywords): Product Manager, AI",
-                                  "[NOTE]   titles to leave out (blocked_title_words): Clinical",
-                                  "[NOTE]   years of experience (max_years_required): your years (not found in config/profile.yml), "
-                                  "plus 0 to stretch"]
-    assert out[-1] == "Imported 5 applications from career-ops."
-
-
 def test_log_adds_a_writing_rule_to_preferences_and_shows_it(tmp_path, monkeypatch, capsys):
     root = repo(tmp_path, monkeypatch, experience=ACME)
     capsys.readouterr()
@@ -2307,25 +2173,6 @@ def test_log_says_a_writing_rule_already_saved_is_there_and_adds_nothing(tmp_pat
     assert (root / "data" / "profile" / "preferences.yaml").read_bytes() == before
 
 
-def test_import_career_ops_says_which_files_it_kept_in_job_folders_and_which_it_left_where_they_are(tmp_path, monkeypatch, capsys):
-    from test_career_ops import sent
-
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    sent(source, "Acme", {"cv.pdf": b"cv"})
-    sent(source, "Wayne", {"cv.pdf": b"cv"})
-    (tmp_path / "repo").mkdir()
-    repo(tmp_path / "repo", monkeypatch)
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert ("[KEPT] 4 files from career-ops copied into job folders: acme-backend-engineer (career-ops-report.md, sent/cv.pdf), "
-            "globex-data-engineer (career-ops-report.md), initech-platform-engineer (career-ops-report.md).") in out
-    assert (f"[LEFT] {source / 'output' / 'applied' / 'Wayne'}: no saved job is for that company. Copy it into the job's "
-            "folder by hand, or keep it somewhere else before career-ops is removed.") in out
-
-
 def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(tmp_path, monkeypatch, capsys):
     repo(tmp_path, monkeypatch)
     monkeypatch.setattr("jobfarming.search.fetch._urlopen",
@@ -2346,25 +2193,6 @@ def test_add_feed_tracks_a_job_feed_and_scan_says_which_postings_came_from_one(t
     assert "Reading Remotive..." in out
     assert ("[NEW] Globex: Backend Engineer (Worldwide, says Remotive) "
             "https://remotive.com/remote-jobs/software-development/backend-engineer-101") in out
-
-
-def test_import_career_ops_says_which_job_feeds_it_brought_over(tmp_path, monkeypatch, capsys):
-    from test_career_ops import PORTALS, fake_boards, with_search
-
-    fake_boards(monkeypatch)
-
-    source = tmp_path / "career-ops"
-    shutil.copytree(CAREER_OPS, source)
-    with_search(source, portals=PORTALS + "job_boards:\n  - {name: Remotive, provider: remotive, enabled: true}\n"
-                                          "  - {name: NoDesk, provider: nodesk, enabled: true}\n")
-    (tmp_path / "repo").mkdir()
-    repo(tmp_path / "repo", monkeypatch)
-    capsys.readouterr()
-
-    assert main(["import-career-ops", str(source)]) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert "[TRACK] Now reading 1 job feed career-ops reads: Remotive. `jobfarming scan` reads it after the boards." in out
-    assert "[LEFT] 1 job feed career-ops reads is one jobfarming can't read yet: NoDesk." in out
 
 
 def test_scan_marks_a_feed_posting_without_a_location_as_from_the_feed(tmp_path, monkeypatch, capsys):

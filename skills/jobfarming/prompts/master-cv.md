@@ -82,7 +82,7 @@ Never edit the profile to make a line pass.
 
 ## 6. Render
 
-Run `jobfarming render data/master-cv/cv.json`. It writes `cv.pdf` and `cv.html` in `data/master-cv/`, and refuses if any line still fails. It exits with `[FAIL] No PDF was made` when only the PDF failed: the HTML is there and up to date. Show the user the fix it gives (usually `jobfarming setup`, which downloads Chromium), run it if they agree, then render again.
+Run `jobfarming render data/master-cv/cv.json`. It writes `cv.pdf` and `cv.html` in `data/master-cv/`, and refuses if any line still fails. If a `[NOTE]` says the PDF has more than one page, open it and look at the last page: when it holds only a few lines, shorten a line or two, check and render again. It exits with `[FAIL] No PDF was made` when only the PDF failed: the HTML is there and up to date. Show the user the fix it gives (usually `jobfarming setup`, which downloads Chromium), run it if they agree, then render again.
 
 ## 7. Hand over
 

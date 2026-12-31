@@ -381,3 +381,24 @@ def test_a_deal_breaker_may_quote_the_location_the_job_was_saved_with(tmp_path):
 
     assert not refused(job)
     assert refused(job | {"location": "Berlin"})
+
+
+@pytest.mark.parametrize("claim", ["You meet every requirement at Acme Corp.", "Python at Acme Corp, and there are no gaps.",
+                                   "Your work at Acme Corp covers all of the requirements."])
+def test_a_reason_that_says_nothing_is_missing_fails_while_the_report_has_a_gap(tmp_path, claim):
+    you, reason = profile(tmp_path), {"text": claim, "cites": ["acme"]}
+
+    assert failures(check_fit(report(reason=reason), you, DESCRIPTION)) == [
+        ("reason", ["it says nothing is missing, but the report marks a gap: `Kubernetes in production`. Name the gap, or say what is met."])]
+    no_gaps = report(reason=reason, verdict="Go")
+    no_gaps["requirements"].pop()
+    assert failures(check_fit(no_gaps, you, DESCRIPTION)) == []
+
+
+@pytest.mark.parametrize("fair", ["You meet every requirement except one at Acme Corp.", "You don't meet all the requirements from Acme Corp alone.",
+                                  "Python at Acme Corp, with no gaps in the must-haves.", "You meet all but one requirement.",
+                                  "You meet all the requirements with one gap.", "No gaps in Python at Acme Corp.",
+                                  "Acme Corp covers all requirements aside from production clusters.", "Acme Corp covers all requirements save for one.",
+                                  "You cannot meet all requirements from Acme Corp.", "Meets all requirements at Acme Corp; running clusters in production is a gap."])
+def test_a_reason_that_allows_for_the_gap_passes(tmp_path, fair):
+    assert failures(check_fit(report(reason={"text": fair, "cites": ["acme"]}), profile(tmp_path), DESCRIPTION)) == []

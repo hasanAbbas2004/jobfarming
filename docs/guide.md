@@ -73,8 +73,6 @@ In Claude Code, from any folder. You can type the requests below or just say wha
 - A role one company posts many times (once per country, or again under a new link) is listed once, with its other locations. A posting with the company and role of a job you saved is never new.
 - Tracked companies are in `data/companies.yaml`, and everything found is in `data/pipeline.yaml`, marked passed or skipped with the reason. To overrule a filter for one posting, change its `filter` there: `skipped` without a `reason` (or with your own) rules it out for good, and `passed` with its `reason` left in place keeps it.
 
-**Coming from career-ops?** Say "import my career-ops search" and give its folder. Each application in its tracker becomes a job with its status, history and posting text. The companies it scans are tracked, if their boards are on a job system jobfarming reads, and the postings waiting in its inbox go to your pipeline; it lists every company it couldn't bring over, with why. The postings career-ops' scans had already found are kept in `data/seen.txt`, so a scan doesn't offer them again; those only career-ops' own search filters had dropped aren't, so your filters decide about them. Jobs you already saved are left as they are (one with no link gets career-ops' link for it), and your profile and search filters are your own, never copied from career-ops: it lists each of career-ops' filters, and Claude offers to set the ones you want.
-
 ## Known limits
 
 The fact check covers lines about you. In a prep document those are marked "From your profile", and in a mock summary "Better answer"; the rest there is general advice nothing was checked against, so look up anything you would repeat as a fact.

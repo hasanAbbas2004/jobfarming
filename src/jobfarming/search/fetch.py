@@ -149,8 +149,8 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
         on_feed = fetch_posting(url, opener or _open_posting)
         if on_feed is not None:
             return on_feed
-        if opener is None and (on_page := _read_page(url)):
-            return on_page
+        if opener is None:
+            return _read_page(url)
     found = _fetch(url, opener, now)
     if isinstance(found, NotOnBoard):  # unlisted postings can still be open by their link: only the page can tell
         return Unreadable(f"{found.reason} An unlisted posting can still be open by its link. {READ_PAGE}")
@@ -161,12 +161,15 @@ def fetch_job(url: str, opener: Opener | None = None, now: datetime | None = Non
     return found
 
 
-def _read_page(url: str) -> Fetched | NotSupported | None:
-    """A posting on a site jobfarming has no reader for, from its own page; None when the page can't be opened."""
+def _read_page(url: str) -> Fetched | NotSupported:
+    """A posting on a site jobfarming has no reader for, from its own page."""
     from jobfarming.search import page  # only for such a link
-    opened = page.open_page(url) if web_address(url) else None
+    if not web_address(url):
+        return NotSupported("This isn't a web address, like https://careers.globex.com/job/42. Check the link, or paste the posting's text.")
+    opened = page.open_page(url)
     if opened is None:
-        return None
+        return NotSupported("The page at this link couldn't be opened: the link may be mistyped, the job gone, or the site down or refusing tools. "
+                            "Check the link; if it is right, read the web page instead.")
     shown, at = opened
     moved_to = at if at != url else None
     if posting := page.posting_on(shown):

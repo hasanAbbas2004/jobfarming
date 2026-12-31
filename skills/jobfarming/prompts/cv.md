@@ -42,7 +42,7 @@ Run `jobfarming trace data/jobs/<folder>/cv.json` and follow section 5 of `promp
 
 ## 6. Render
 
-Run `jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.pdf` and `cv.html` next to it. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
+Run `jobfarming render data/jobs/<folder>/cv.json`. It writes `cv.pdf` and `cv.html` next to it. If a `[NOTE]` says the PDF has more than one page, open `cv.pdf` and look at the last page: when it holds only a few lines, cut or shorten what says least to this job (never a role), check and render again, so the CV ends on a full page. If it says no PDF was made, follow section 6 of `prompts/master-cv.md`.
 
 ## 6b. Read it as the hiring manager and as an ATS
 

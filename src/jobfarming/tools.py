@@ -77,9 +77,6 @@ def main(argv: list[str] | None = None) -> int:
     removing = sub.add_parser("remove-company", help="Stop tracking a company's board, by its name or board link, keeping the rest of data/companies.yaml.")
     removing.add_argument("company", help="The company's name as tracked, or its board link.")
     sub.add_parser("scan", help="Read every tracked company's board and add the postings not seen before to data/pipeline.yaml.")
-    importer = sub.add_parser("import-career-ops", help="Import a job search kept in career-ops: one job for each application "
-                              "in its tracker, with its status and history. Jobs already saved are left as they are.")
-    importer.add_argument("path", help="The folder career-ops is installed in.")
     contact = sub.add_parser("contact", help="Save someone met for a job (a recruiter, a hiring manager, a referral) with the job.")
     contact.add_argument("job", help="The job's name, like globex-backend-engineer, or its folder.")
     contact.add_argument("--file", required=True, help='A JSON file such as {"name": "Dana Scully", "title": "Recruiter"}, kept off the command line.')
@@ -127,9 +124,8 @@ def _commands(command: str) -> dict:
     which every other feature needs, so the others are imported only when one of them runs."""
     if command in setup.COMMANDS:
         return setup.COMMANDS
-    from jobfarming import career_ops, contacts, followups, insights, job_commands, offers, profile_commands
+    from jobfarming import contacts, followups, insights, job_commands, offers, profile_commands
     from jobfarming.documents import commands as documents
     from jobfarming.search import commands as search
 
-    return {**profile_commands.COMMANDS, **documents.COMMANDS, **job_commands.COMMANDS, **search.COMMANDS, **career_ops.COMMANDS, **contacts.COMMANDS, **followups.COMMANDS, **insights.COMMANDS, **offers.COMMANDS}
-
+    return {**profile_commands.COMMANDS, **documents.COMMANDS, **job_commands.COMMANDS, **search.COMMANDS, **contacts.COMMANDS, **followups.COMMANDS, **insights.COMMANDS, **offers.COMMANDS}

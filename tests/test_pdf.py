@@ -12,7 +12,7 @@ import pytest
 from pypdf import PdfReader
 
 from jobfarming.documents.render import render_cover_letter, render_cv
-from jobfarming.pdf import PdfError, install_chromium, print_pdf
+from jobfarming.pdf import PdfError, install_chromium, page_count, print_pdf
 from jobfarming.profile import Contact, Link
 from jobfarming.setup import health_check, run_setup
 
@@ -176,3 +176,10 @@ def test_the_classic_cv_keeps_a_long_place_and_a_long_address_on_the_page():
         width = page.evaluate("document.documentElement.scrollWidth")
         browser.close()
     assert width == 680
+
+
+@pytest.mark.parametrize("lines, count", [(3, 1), (70, 3)])
+def test_a_printed_pdf_knows_how_many_pages_it_has(lines, count):
+    printed = print_pdf(render_cv({"sections": [{"heading": "Summary", "items": [{"text": line(f"Filler {n}")} for n in range(lines)]}]}, CONTACT))
+
+    assert page_count(printed) == len(pages(printed)) == count
