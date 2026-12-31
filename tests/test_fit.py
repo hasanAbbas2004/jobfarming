@@ -396,6 +396,9 @@ def test_a_reason_that_says_nothing_is_missing_fails_while_the_report_has_a_gap(
 
 
 @pytest.mark.parametrize("fair", ["You meet every requirement except one at Acme Corp.", "You don't meet all the requirements from Acme Corp alone.",
-                                  "Python at Acme Corp, with no gaps in the must-haves.", "You meet all but one requirement."])
+                                  "Python at Acme Corp, with no gaps in the must-haves.", "You meet all but one requirement.",
+                                  "You meet all the requirements with one gap.", "No gaps in Python at Acme Corp.",
+                                  "Acme Corp covers all requirements aside from production clusters.", "Acme Corp covers all requirements save for one.",
+                                  "You cannot meet all requirements from Acme Corp.", "Meets all requirements at Acme Corp; running clusters in production is a gap."])
 def test_a_reason_that_allows_for_the_gap_passes(tmp_path, fair):
     assert failures(check_fit(report(reason={"text": fair, "cites": ["acme"]}), profile(tmp_path), DESCRIPTION)) == []

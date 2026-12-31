@@ -448,7 +448,7 @@ def test_add_job_from_a_link_that_names_no_company_asks_for_it_then_saves(tmp_pa
     ("https://jobs.lever.co/palantir/123", "lever-not-found.json", 404,
      "[FALLBACK] Lever's API doesn't list this posting, and Lever hides some live postings from it. Read the web page instead.\n"),
     ("https://www.linkedin.com/jobs/view/1", "greenhouse-posting.json", 200,
-     "[FALLBACK] The page at this link couldn't be opened: the link may be mistyped, or the site may be down or refuse tools. "
+     "[FALLBACK] The page at this link couldn't be opened: the link may be mistyped, the job gone, or the site down or refusing tools. "
      "Check the link; if it is right, read the web page instead.\n"),
 ])
 def test_add_job_from_a_closed_or_unreadable_link_says_so_and_saves_nothing(tmp_path, monkeypatch, capsys, url, fixture, status, expected):

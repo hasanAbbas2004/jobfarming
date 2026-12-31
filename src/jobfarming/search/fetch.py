@@ -168,7 +168,7 @@ def _read_page(url: str) -> Fetched | NotSupported:
         return NotSupported("This isn't a web address, like https://careers.globex.com/job/42. Check the link, or paste the posting's text.")
     opened = page.open_page(url)
     if opened is None:
-        return NotSupported("The page at this link couldn't be opened: the link may be mistyped, or the site may be down or refuse tools. "
+        return NotSupported("The page at this link couldn't be opened: the link may be mistyped, the job gone, or the site down or refusing tools. "
                             "Check the link; if it is right, read the web page instead.")
     shown, at = opened
     moved_to = at if at != url else None
