@@ -1,0 +1,31 @@
+name: Something is broken
+description: jobfarming did something wrong or stopped
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Please leave out your CV, contact details and anything else personal.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you type or ask for?
+      description: Include the link of the job or board if the problem is with one.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does `/jobfarming doctor` say?
+      description: Remove your user name from any folder it shows.
+  - type: input
+    id: system
+    attributes:
+      label: Windows, macOS or Linux?
+    validations:
+      required: true
