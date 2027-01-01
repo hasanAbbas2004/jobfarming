@@ -54,7 +54,9 @@ The [guide](docs/guide.md) covers everything else: tracking companies, search fi
 
 ## For contributors
 
-Clone the repo, run the tests with `uv run pytest`, and try your copy with `claude --plugin-dir <your clone>`. [CLAUDE.md](CLAUDE.md) explains how it's built, and [the prompt cases](tests/prompt-cases/README.md) how to test a changed prompt.
+Help is welcome, and not only with code: [CONTRIBUTING.md](CONTRIBUTING.md) says how to start, and the [good first issues](https://github.com/hasanAbbas2004/jobfarming/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are a good place to look.
+
+In short: clone the repo, run the tests with `uv run pytest`, and try your copy with `claude --plugin-dir <your clone>`. [CLAUDE.md](CLAUDE.md) explains how it's built, and [the prompt cases](tests/prompt-cases/README.md) how to test a changed prompt.
 
 ## License
 
