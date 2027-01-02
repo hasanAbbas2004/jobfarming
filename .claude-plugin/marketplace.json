@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "A whole job search inside Claude Code: finding jobs, tailored CVs, cover letters, application answers, outreach and follow-ups, interview prep for every stage and offers, from one traced career profile. Every fact in them comes from your profile.",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "plugins": [
     {
@@ -14,7 +14,7 @@
       "source": "./",
       "description": "A whole job search inside Claude Code: finding jobs, tailored CVs, cover letters, application answers, outreach and follow-ups, interview prep for every stage and offers, from one traced career profile. Every fact in them comes from your profile.",
       "category": "productivity",
-      "version": "0.2.0"
+      "version": "0.3.0"
     }
   ]
 }
