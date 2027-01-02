@@ -90,7 +90,11 @@ def _who(state: dict) -> str:
 ORDER = ("INTERVIEW", "REPLY", "THANK", "CLOSING", "OVERDUE", "DUE", "COLD", "WAITING")
 CLOSING_SOON = 14  # days: a stated closing date within this is listed
 MONTHS = {m: n for n, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
-_MARKER = r"(?:closes|closing\s+date|closing|deadline|apply\s+by|applications?\s+close)\s*(?::|on|by|is)?\s*"
+_MARKER = (
+    r"(?:closes|closing\s+date|closing|deadline|apply\s+(?:by|before)|applications?\s+close|last\s+day\s+to\s+apply)"
+    r"\s*(?::|on|by|is)?\s*"
+    r"(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday),?\s+)?"
+)
 _MONTH = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 CLOSING = [
     re.compile(_MARKER + r"(\d{4})-(\d\d)-(\d\d)", re.I),
