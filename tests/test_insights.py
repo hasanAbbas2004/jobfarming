@@ -64,3 +64,37 @@ def test_a_gap_written_two_ways_counts_once_per_job(tmp_path, monkeypatch, capsy
 
     main(["insights"])
     assert "Kubernetes (1 job)" in capsys.readouterr().out
+
+
+def test_insights_name_a_source_only_when_the_link_is_on_its_own_domain(tmp_path, monkeypatch, capsys):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    links = [
+        "https://careers.unilever.com/jobs/1", "https://www.stratagem.com/jobs/1",
+        "https://job-boards.greenhouse.io/acme/jobs/1", "https://jobs.ashbyhq.com/acme/1",
+        "https://jobs.lever.co/acme/1", "https://acme.recruitee.com/o/job",
+        "https://acme.teamtailor.com/jobs/1", "https://apply.workable.com/acme/j/1",
+        "https://jobs.smartrecruiters.com/Acme/1", "https://acme.wd1.myworkdayjobs.com/acme/job/1",
+        "https://acme.breezy.hr/p/1", "https://jobs.gem.com/acme/1",
+        "https://acme.bamboohr.com/careers/1", "https://acme.jobs.personio.com/job/1",
+        "https://acme.jobs.personio.de/job/1", "https://ats.rippling.com/acme/jobs/1",
+        "https://acme.pinpointhq.com/jobs/1", "https://remotive.com/remote-jobs/1",
+        "https://himalayas.app/jobs/1", "https://remoteok.com/remote-jobs/1",
+        "https://jobicy.com/jobs/1", "https://weworkremotely.com/remote-jobs/1",
+        "https://workingnomads.com/jobs/1", "https://news.ycombinator.com/item?id=1",
+    ]
+    for number, url in enumerate(links):
+        job(root, f"Company {number}", "Go", [("Applied", 1)], url=url)
+    capsys.readouterr()
+
+    assert main(["insights"]) == 0
+    out = capsys.readouterr().out
+    assert "careers.unilever.com: 1 applied," in out
+    assert "stratagem.com: 1 applied," in out
+    for source in (
+        "Greenhouse", "Ashby", "Lever", "Recruitee", "Teamtailor", "Workable",
+        "SmartRecruiters", "Workday", "Breezy", "Gem", "BambooHR", "Personio",
+        "Rippling", "Pinpoint", "Remotive", "Himalayas", "RemoteOK", "Jobicy",
+        "We Work Remotely", "Working Nomads", "Hacker News",
+    ):
+        assert f"{source}: {2 if source == 'Personio' else 1} applied," in out
+

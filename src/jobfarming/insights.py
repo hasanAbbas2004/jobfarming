@@ -16,11 +16,17 @@ from jobfarming.jobs import saved_jobs, shown_status
 AFTER_APPLYING = ("Applied", "Responded", "Assessment", "Interview", "Offer", "Hired", "Rejected")
 ANSWERED = ("Responded", "Assessment", "Interview", "Offer", "Hired", "Rejected")
 INTERVIEWED = ("Interview", "Offer", "Hired")
-SOURCES = {"greenhouse": "Greenhouse", "ashbyhq": "Ashby", "lever": "Lever", "recruitee": "Recruitee", "teamtailor": "Teamtailor",
-           "workable": "Workable", "smartrecruiters": "SmartRecruiters", "myworkdayjobs": "Workday", "breezy": "Breezy", "gem.com": "Gem",
-           "bamboohr": "BambooHR", "personio": "Personio", "rippling": "Rippling", "pinpointhq": "Pinpoint",
-           "remotive": "Remotive", "himalayas": "Himalayas", "remoteok": "RemoteOK", "jobicy": "Jobicy", "weworkremotely": "We Work Remotely",
-           "workingnomads": "Working Nomads", "ycombinator": "Hacker News"}
+# A source is named only when the link's host is its domain or a subdomain of it.
+SOURCES = {
+    "greenhouse.io": "Greenhouse", "ashbyhq.com": "Ashby", "lever.co": "Lever",
+    "recruitee.com": "Recruitee", "teamtailor.com": "Teamtailor", "workable.com": "Workable",
+    "smartrecruiters.com": "SmartRecruiters", "myworkdayjobs.com": "Workday",
+    "breezy.hr": "Breezy", "gem.com": "Gem", "bamboohr.com": "BambooHR",
+    "personio.com": "Personio", "personio.de": "Personio", "rippling.com": "Rippling",
+    "pinpointhq.com": "Pinpoint", "remotive.com": "Remotive", "himalayas.app": "Himalayas",
+    "remoteok.com": "RemoteOK", "jobicy.com": "Jobicy", "weworkremotely.com": "We Work Remotely",
+    "workingnomads.com": "Working Nomads", "ycombinator.com": "Hacker News",
+}
 
 
 def _source(state: dict) -> str:
@@ -28,7 +34,7 @@ def _source(state: dict) -> str:
     if not isinstance(url, str) or not url.strip():
         return "Pasted"
     host = (urlsplit(url).hostname or "").lower()
-    return next((name for key, name in SOURCES.items() if key in host), host.removeprefix("www.") or "Pasted")
+    return next((name for domain, name in SOURCES.items() if host == domain or host.endswith("." + domain)), host.removeprefix("www.") or "Pasted")
 
 
 def _statuses(state: dict) -> list[tuple[str, date | None]]:
