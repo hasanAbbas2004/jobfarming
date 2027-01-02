@@ -4,6 +4,7 @@ interviews booked. Through the CLI."""
 import json
 from datetime import date, timedelta
 
+import pytest
 from test_cli import PYTHON, add_globex, repo
 
 from jobfarming.jobs import load_job, set_status
@@ -175,6 +176,47 @@ def test_a_posting_that_states_its_closing_date_is_listed_until_the_user_applies
     out = capsys.readouterr().out
     assert f"[CLOSING] globex-engineer: the posting says it closes {soon.isoformat()}, in 4 days, and you haven't applied yet." in out
     assert "acme-engineer: the posting" not in out and "initech" not in out and "hooli-engineer: the posting" not in out
+
+
+@pytest.mark.parametrize("wording", [
+    "Applications close on {weekday} {date}",
+    "Apply before {date}",
+    "Last day to apply: {date}",
+])
+def test_a_posting_with_another_closing_date_wording_is_listed(tmp_path, monkeypatch, capsys, wording):
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    soon = TODAY + timedelta(days=4)
+    text = wording.format(weekday=soon.strftime("%A"), date=f"{soon.day} {soon.strftime('%B')} {soon.year}")
+    (root / "p.txt").write_text(text, encoding="utf-8")
+    assert main(["add-job", "--company", "Globex", "--role", "Engineer", "--description-file", "p.txt"]) == 0
+    capsys.readouterr()
+
+    assert main(["followups"]) == 0
+    assert f"[CLOSING] globex-engineer: the posting says it closes {soon.isoformat()}, in 4 days, and you haven't applied yet." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("day, unambiguous", [
+    (date(2026, 4, 6), "11 April 2026"),
+    (date(2026, 10, 30), "4 November 2026"),
+])
+def test_a_posting_with_an_ambiguous_numeric_closing_date_is_not_listed(tmp_path, monkeypatch, capsys, day, unambiguous):
+    # Exercise both interpretations of 04/11/2026, five days before each possible deadline.
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(day.year, day.month, day.day)
+
+    monkeypatch.setattr("jobfarming.followups.date", FixedDate)
+    root = repo(tmp_path, monkeypatch, skills=PYTHON)
+    for company, text in [("Globex", "Closing date: 04/11/2026"), ("Acme", f"Closing date: {unambiguous}")]:
+        (root / "p.txt").write_text(text, encoding="utf-8")
+        assert main(["add-job", "--company", company, "--role", "Engineer", "--description-file", "p.txt"]) == 0
+    capsys.readouterr()
+
+    assert main(["followups"]) == 0
+    out = capsys.readouterr().out
+    assert "globex-engineer" not in out
+    assert f"[CLOSING] acme-engineer: the posting says it closes {(day + timedelta(days=5)).isoformat()}, in 5 days" in out
 
 
 def test_an_interview_day_written_by_hand_is_read_as_a_day(tmp_path, monkeypatch, capsys):
